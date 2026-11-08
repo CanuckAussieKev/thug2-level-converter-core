@@ -12,6 +12,7 @@ import {
     emptyCounts,
     estimate,
     LIMIT_NAMES,
+    MARGINS,
     RETAIL_LIMITS,
 } from "./retail_budget.ts";
 
@@ -148,10 +149,12 @@ test("the calibration's levels are estimated within a few percent of what was me
     // (without the front end's floor: what was measured is the level's own use, which is less there)
     const zero = Object.fromEntries(LIMIT_NAMES.map((l) => [l, 0])) as typeof CALIBRATION.frontEnd;
     const e = estimate(chopper, 10, { ...CALIBRATION, frontEnd: zero });
-    const measured = CALIBRATION.measurements.find((m) => m.level === "thps2_chopperdrop")!.used;
+    const run = CALIBRATION.measurements.find((m) => m.level === "thps2_chopperdrop")!;
+    const measured = run.used;
     for (const limit of LIMIT_NAMES) {
         const m = measured[limit];
-        if (m === undefined) continue;
+        // (measured from its archives: the main block's estimate is for a level loaded loose)
+        if (m === undefined || (limit === "main block" && run.archives)) continue;
         assert.ok(Math.abs(e[limit] - m) <= m * 0.03, `${limit}: estimated ${e[limit]}, measured ${m}`);
     }
 });
@@ -171,4 +174,46 @@ test("a small level fits; one with too many nodes or symbols doesn't", () => {
         Object.entries(RETAIL_LIMITS).map(([k, v]) => [k, v * 4]),
     ) as typeof RETAIL_LIMITS;
     assert.equal(checkBudget(big, 1, raised).ok, true);
+});
+
+test("the installed levels' additions counted, in place of perInstalled", () => {
+    const level = { ...emptyCounts(), symbols: 500, structs: 800, components: 9000 };
+    const people = { ...emptyCounts(), symbols: 250, structs: 1200, components: 2400 };
+    const plain = estimate(level, 3);
+    const counted = estimate(level, 3, CALIBRATION, people);
+    assert.equal(
+        counted.CSymbolTableEntry - plain.CSymbolTableEntry,
+        250 - CALIBRATION.perInstalled.CSymbolTableEntry * 3,
+    );
+    assert.equal(counted.CStruct - plain.CStruct, 1200 - CALIBRATION.perInstalled.CStruct * 3);
+    assert.equal(counted["main block"], plain["main block"]);
+});
+
+test("a scene archive's bytes beyond the top-down room are the main block's", () => {
+    const loose = { ...emptyCounts(), sceneBytes: 30e6 };
+    const packed = { ...loose, archiveBytes: CALIBRATION.archiveRoom + 20e6 };
+    assert.equal(estimate(packed)["main block"] - estimate(loose)["main block"], 20e6);
+    assert.equal(estimate({ ...loose, archiveBytes: 1e6 })["main block"], estimate(loose)["main block"]);
+});
+
+test("a game measured has its own factors; another takes the shared ones", () => {
+    const level = { ...emptyCounts(), vectors: 5000 };
+    const own = CALIBRATION.games.THUG1?.CVector;
+    assert.ok(own !== undefined);
+    const shared = estimate(level).CVector;
+    const thug1 = estimate(level, 1, CALIBRATION, undefined, "thug1").CVector;
+    assert.ok(Math.abs(thug1 - shared - (own - CALIBRATION.factors.CVector) * 5000) <= 1);
+    assert.equal(estimate(level, 1, CALIBRATION, undefined, "not a game").CVector, shared);
+});
+
+test("the symbol table's margin is the estimate's error alone", () => {
+    assert.ok(MARGINS.CSymbolTableEntry < MARGINS.CComponent);
+    // (a level the estimate puts at 97% of the symbol table: in with the table's margin, out with one of 5%)
+    const target = RETAIL_LIMITS.CSymbolTableEntry * 0.97;
+    const symbols = Math.ceil(
+        (target - CALIBRATION.baseline.CSymbolTableEntry - 2) / CALIBRATION.factors.CSymbolTableEntry,
+    );
+    const level = { ...emptyCounts(), symbols };
+    assert.ok(!checkBudget(level).over.includes("CSymbolTableEntry"));
+    assert.ok(checkBudget(level, 1, RETAIL_LIMITS, 0.05).over.includes("CSymbolTableEntry"));
 });

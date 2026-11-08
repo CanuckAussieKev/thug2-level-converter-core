@@ -13,14 +13,15 @@
 //   - the script heap: each script's code LZSS-packed (+ its 12-byte header), every string, every array's cells;
 //   - the node array's nodes (the node manager's name hash, 0x4000 slots) and its rail nodes (RailNode /
 //     ClimbingNode: the rail manager's name table, 0x4000 slots - full, the original's adding loops for ever);
-// and from the size of its scene, textures and collision (with its sky's: the main block, which holds them while they
-// load - the caller adds them, `sceneBytes`).
-// The estimate is what THUG2's own scripts take with a level up (`baseline`) plus each level installed (its level
-// structure and level select sign: `perInstalled`) plus the level's counts times a factor per limit (the objects a
-// level's nodes make at run time copy some of their structures: `factors`) - never less than the front end takes before
-// any level (`frontEnd`, the pools' peaks there). All measured in this project's engine with the original's sizes
+// and from the size of its scene, textures and collision (with its sky's: `sceneBytes`) and, for a level loaded from a
+// scene archive, what the archive holds while it loads (`archiveBytes`; the caller adds both).
+// The estimate is what THUG2's own scripts take with a level up (`baseline`) plus what the installed levels add to
+// THUG2's scripts (their level structures, signs and people: counted exactly when the caller gives them, `scripts`,
+// else `perInstalled` per level) plus the level's counts times a factor per limit (the objects a level's nodes make at
+// run time copy some of their structures: `factors`) - never less than the front end takes before any level
+// (`frontEnd`, the pools' peaks there). All measured in this project's engine with the original's sizes
 // (thug2-decomp.ini [memory] original_sizes=1) and no data overlay, a level up and settled - CALIBRATION says which
-// levels. An estimate, not a promise: a level within MARGIN of a limit is reported as too big.
+// levels. An estimate, not a promise: a level within MARGINS of a limit is reported as too big.
 
 import { lzssEncode } from "./prx.ts";
 import { checksum, tokens } from "./qb.ts";
@@ -87,6 +88,7 @@ export interface QbCounts {
     nodes: number;
     railNodes: number;
     sceneBytes: number; // its .scn.xbx, .tex.xbx and .col.xbx files' and its sky's (not from the scripts: the caller's)
+    archiveBytes: number; // loaded from a scene archive: the archive packed plus its biggest file unpacked (else 0)
 }
 
 export function emptyCounts(): QbCounts {
@@ -101,6 +103,7 @@ export function emptyCounts(): QbCounts {
         nodes: 0,
         railNodes: 0,
         sceneBytes: 0,
+        archiveBytes: 0,
     };
 }
 
@@ -272,19 +275,28 @@ export function countQb(data: Uint8Array, nodeArray?: string): QbCounts {
 // heap" log lines (in use; the main block: its size less its least free).
 export interface Measurement {
     level: string;
+    installed: string; // the levels of ours in the install with it
+    archives?: boolean; // loaded from its archives (else loose)
+    raised?: boolean; // at the retail-limits DLL's sizes (no script heap; the main block less what the raises take)
     used: Partial<Record<LimitName, number>>;
 }
 
 // What THUG2's own scripts take with a level up and no level of ours installed (`baseline`), what each installed level
-// adds to that for every level (its level structure and sign: `perInstalled`), what a level's counts take (`factors`:
-// per counted item; HashItem per node; the script heap per byte; the main block per byte of the level's scene, textures
-// and collision), and the least the front end takes before any level (`frontEnd`, with no level of ours installed).
-// `measurements`: what they were fitted to.
+// adds to that for every level when the additions aren't counted (its level structure and sign: `perInstalled`), what a
+// level's counts take (`factors`: per counted item; HashItem per node; the script heap per byte; the main block per
+// byte of the level's scene, textures and collision), and the least the front end takes before any level (`frontEnd`,
+// with no level of ours installed). A scene archive's bytes beyond `archiveRoom` (what the main block's top-down heap
+// already peaks at before any level) are the main block's too. `games`: a game's own factors where its levels were
+// measured (the steepest of them from the same baseline; a level's `game` as its converter names it: THPS3,
+// THUG1...) - the levels of one game make objects alike; others take `factors`. `measurements`: what they were fitted
+// to.
 export interface Calibration {
     baseline: Record<LimitName, number>;
     perInstalled: Record<LimitName, number>;
     factors: Record<LimitName, number>;
+    games: Readonly<Record<string, Partial<Record<LimitName, number>>>>;
     frontEnd: Record<LimitName, number>;
+    archiveRoom: number;
     measurements: readonly Measurement[];
 }
 
@@ -316,29 +328,38 @@ export function driver(counts: QbCounts, limit: LimitName): number {
     }
 }
 
-// Fitted 2026-11-08: a line per limit through THPS2's Chopper Drop (the smallest level) and the steeper of THAW's
-// Kyoto and THUG1's Moscow (big levels with people and scripts) - so the estimate errs on the safe side; the main block
-// through Chopper Drop and THPS2's Hangar. Measured with THPS2's ten levels installed (Kyoto's and Moscow's runs:
-// twelve; their level structures and signs, n x perInstalled, taken out of the baseline and the front end), in a
-// workspace's copy of THUG2's data exported by the content pipeline's retail export, free skate, one skater. The
-// estimate of each measured level, against what was measured: Kyoto CComponent +3%, CStruct +6%, CSymbolTableEntry
-// +1%, the rest within 0.5%; Moscow within 1%; THPS2's Bullring and Hangar over by up to 2% (CVector 12%, HashItem
-// 50%: those follow a level's people and objects more than its counts); the main block +5% to +7%.
-// perInstalled is counted from what the export adds per level (2 symbols, 2 structures with 24 entries, the sign's
-// dot_pos pair, ~500 bytes of strings and script).
+// Fitted 2026-11-08 (again: the installed levels' additions counted exactly - `scripts` - and levels loaded loose).
+// Measured levels: THPS2's Chopper Drop, Bullring and Hangar, THPS3's Rio and Shipyard, THPS4's Junkyard, THUG1's
+// Moscow and New York, THAW's Kyoto and Santa Monica, Project 8's Beaver Valley and Proving Ground's World (those two
+// at the raised sizes: their pools, not their script heap) - in a workspace's copy of THUG2's data exported by the
+// content pipeline's retail export, free skate, one skater, with `installed` levels of ours in.
+// The pools and the script heap: a line per limit through Chopper Drop (the smallest level) and the steepest of the
+// others, as they settle; a game's own factors from the same baseline through its steepest level - its peak where that
+// rose above the front end's (Beaver Valley's and World's loads peak up to 11% above where they settle). The main
+// block: the levels loaded loose, a line through the smallest and the biggest scene (Junkyard, World), a game's own
+// factor where its levels lie above it (THUG1's people and cars, Project 8) - loaded loose, a level's use of it hardly
+// follows its scene (the scene's textures and geometry aren't kept there). So the estimate errs on the safe side: each
+// measured level is estimated at what was measured or above - the symbol table up to 2% over, the other pools and the
+// script heap up to 7% (CVector and HashItem, which follow a level's people and objects more than its counts, up to
+// 15%), the main block within 1% (Moscow 14% over).
+// A level loaded from a scene archive holds the archive and its files unpacked beside it in the main block while it
+// loads: THPS3's Rio ran out of it that way (archiveBytes).
+// perInstalled (for a caller that doesn't count the additions) is what the export adds per level without people (2
+// symbols, 2 structures with 24 entries, the sign's dot_pos pair, ~500 bytes of strings and script); the people of a
+// converter's staging folder add more (THUG1's: 242 profiles - symbols - and their CAS parts).
 export const CALIBRATION: Calibration = {
     baseline: {
-        CComponent: 49103,
-        CStruct: 12117,
-        CVector: 841,
+        CComponent: 49067,
+        CStruct: 12128,
+        CVector: 772,
         CPair: 251,
         CArray: 2662,
-        CSymbolTableEntry: 10427,
-        HashItem: 1146,
-        "script heap": 3437777,
+        CSymbolTableEntry: 10437,
+        HashItem: 1117,
+        "script heap": 3435567,
         "node names": 0,
         "rail names": 0,
-        "main block": 10975766,
+        "main block": 31180191,
     },
     perInstalled: {
         CComponent: 24,
@@ -354,17 +375,76 @@ export const CALIBRATION: Calibration = {
         "main block": 0,
     },
     factors: {
-        CComponent: 1.0191,
-        CStruct: 1.2676,
-        CVector: 0.6285,
+        CComponent: 1.0642,
+        CStruct: 1.1653,
+        CVector: 0.9612,
         CPair: 1,
-        CArray: 1.0292,
-        CSymbolTableEntry: 1.2978,
-        HashItem: 1.0574,
-        "script heap": 1.7643,
+        CArray: 1.0452,
+        CSymbolTableEntry: 1.0794,
+        HashItem: 1.337,
+        "script heap": 2.2052,
         "node names": 1,
         "rail names": 1,
-        "main block": 2.1048,
+        "main block": 0.0444,
+    },
+    games: {
+        THAW: {
+            CComponent: 0.8992,
+            CStruct: 1.0628,
+            CVector: 0.6608,
+            CArray: 1.0307,
+            CSymbolTableEntry: 1.0078,
+            HashItem: 1.0614,
+            "script heap": 4.6491,
+        },
+        THP8: {
+            CComponent: 0.9182,
+            CStruct: 1.0184,
+            CVector: 0.6155,
+            CArray: 1.0043,
+            CSymbolTableEntry: 1.0153,
+            HashItem: 1.337,
+            "main block": 0.0946,
+        },
+        THPG: {
+            CComponent: 0.9132,
+            CStruct: 1.0286,
+            CVector: 0.6289,
+            CArray: 1.0007,
+            CSymbolTableEntry: 1.0007,
+            HashItem: 1.2119,
+            "main block": 0.0444,
+        },
+        THPS3: {
+            CComponent: 1.0305,
+            CStruct: 1.1729,
+            CVector: 0.6633,
+            CArray: 1.0487,
+            CSymbolTableEntry: 1.0283,
+            HashItem: 0.9781,
+            "script heap": 2.2052,
+            "main block": 0.0549,
+        },
+        THPS4: {
+            CComponent: 1.0686,
+            CStruct: 1.1002,
+            CVector: 0.9774,
+            CArray: 1.0065,
+            CSymbolTableEntry: 1.0054,
+            HashItem: 1.0155,
+            "script heap": 4.6532,
+            "main block": 0.0444,
+        },
+        THUG1: {
+            CComponent: 0.9879,
+            CStruct: 1.112,
+            CVector: 0.6796,
+            CArray: 1.0359,
+            CSymbolTableEntry: 1.082,
+            HashItem: 1.0664,
+            "script heap": 2.9334,
+            "main block": 1.2662,
+        },
     },
     frontEnd: {
         CComponent: 56494,
@@ -379,9 +459,13 @@ export const CALIBRATION: Calibration = {
         "rail names": 0,
         "main block": 0,
     },
+    // (the top-down heap's peak before any level: every log's "name=Top Down" peak, 10,400,800)
+    archiveRoom: 10400800,
     measurements: [
         {
             level: "thps2_chopperdrop",
+            installed: "THPS2's ten",
+            archives: true,
             used: {
                 CComponent: 50128,
                 CStruct: 12269,
@@ -396,6 +480,8 @@ export const CALIBRATION: Calibration = {
         },
         {
             level: "thps2_bullring",
+            installed: "THPS2's ten",
+            archives: true,
             used: {
                 CComponent: 55350,
                 CStruct: 13140,
@@ -410,6 +496,8 @@ export const CALIBRATION: Calibration = {
         },
         {
             level: "thps2_hangar",
+            installed: "THPS2's ten",
+            archives: true,
             used: {
                 CComponent: 51509,
                 CStruct: 12530,
@@ -424,6 +512,8 @@ export const CALIBRATION: Calibration = {
         },
         {
             level: "kyoto",
+            installed: "THPS2's ten, Kyoto, Moscow",
+            archives: true,
             used: {
                 CComponent: 71137,
                 CStruct: 17057,
@@ -438,6 +528,8 @@ export const CALIBRATION: Calibration = {
         },
         {
             level: "ru",
+            installed: "THPS2's ten, Kyoto, Moscow",
+            archives: true,
             used: {
                 CComponent: 76175,
                 CStruct: 18493,
@@ -451,16 +543,124 @@ export const CALIBRATION: Calibration = {
             },
         },
         {
-            level: "tr",
+            level: "rio",
+            installed: "four",
             used: {
-                CComponent: 62344,
-                CStruct: 14356,
-                CVector: 4520,
-                CPair: 261,
-                CArray: 3647,
-                CSymbolTableEntry: 11268,
-                HashItem: 2959,
-                "script heap": 3599040,
+                CComponent: 60996,
+                CStruct: 14851,
+                CVector: 3272,
+                CPair: 255,
+                CArray: 3830,
+                CSymbolTableEntry: 11415,
+                HashItem: 3158,
+                "script heap": 3607904,
+                "main block": 32609280,
+            },
+        },
+        {
+            level: "shp",
+            installed: "four",
+            used: {
+                CComponent: 65061,
+                CStruct: 16005,
+                CVector: 4369,
+                CPair: 255,
+                CArray: 4230,
+                CSymbolTableEntry: 12095,
+                HashItem: 3643,
+                "script heap": 3662336,
+                "main block": 32588800,
+            },
+        },
+        {
+            level: "jnk",
+            installed: "four",
+            used: {
+                CComponent: 66144,
+                CStruct: 16471,
+                CVector: 4687,
+                CPair: 255,
+                CArray: 4603,
+                CSymbolTableEntry: 11367,
+                HashItem: 4779,
+                "script heap": 3626976,
+                "main block": 31617024,
+            },
+        },
+        {
+            level: "z_sm",
+            installed: "four",
+            archives: true,
+            used: {
+                CComponent: 66742,
+                CStruct: 16385,
+                CVector: 5132,
+                CPair: 255,
+                CArray: 5033,
+                CSymbolTableEntry: 11105,
+                HashItem: 4412,
+                "script heap": 3627408,
+                "main block": 32139264,
+            },
+        },
+        {
+            level: "ru",
+            installed: "seven",
+            used: {
+                CComponent: 76879,
+                CStruct: 18717,
+                CVector: 6812,
+                CPair: 258,
+                CArray: 5448,
+                CSymbolTableEntry: 11976,
+                HashItem: 6048,
+                "script heap": 3681184,
+                "main block": 39169024,
+            },
+        },
+        {
+            level: "ny",
+            installed: "seven",
+            used: {
+                CComponent: 81501,
+                CStruct: 19756,
+                CVector: 7278,
+                CPair: 258,
+                CArray: 5673,
+                CSymbolTableEntry: 12077,
+                HashItem: 6512,
+                "script heap": 3708416,
+                "main block": 44685312,
+            },
+        },
+        {
+            level: "thp8_net_beavervalley",
+            installed: "seven",
+            raised: true,
+            used: {
+                CComponent: 253428,
+                CStruct: 43210,
+                CVector: 36957,
+                CPair: 258,
+                CArray: 19683,
+                CSymbolTableEntry: 14358,
+                HashItem: 40316,
+                "main block": 47704544,
+            },
+        },
+        {
+            level: "thpg_net_wholeworld",
+            installed: "one",
+            raised: true,
+            used: {
+                CComponent: 259423,
+                CStruct: 43008,
+                CVector: 39113,
+                CPair: 252,
+                CArray: 21358,
+                CSymbolTableEntry: 17237,
+                HashItem: 37544,
+                "main block": 54239712,
             },
         },
     ],
@@ -468,6 +668,12 @@ export const CALIBRATION: Calibration = {
 
 // A level within this share of a limit counts as too big (the estimate's error, and what playing adds).
 export const MARGIN = 0.05;
+// Per limit: the symbol table's use doesn't grow while a level is played (measured: 3 entries at most), so only the
+// estimate's error counts there.
+export const MARGINS: Readonly<Record<LimitName, number>> = {
+    ...(Object.fromEntries(LIMIT_NAMES.map((l) => [l, MARGIN])) as Record<LimitName, number>),
+    CSymbolTableEntry: 0.02,
+};
 
 export interface BudgetLine {
     limit: LimitName;
@@ -483,35 +689,50 @@ export interface Budget {
     over: LimitName[];
 }
 
-// A level's use of each limit with `installed` levels of ours in the install (this one among them).
+// What the installed levels' additions to THUG2's own scripts take of a limit (`scripts`: their counts, as countQb
+// gives them; HashItem, the names and the main block: nothing).
+function added(scripts: QbCounts, limit: LimitName): number {
+    return ["HashItem", "node names", "rail names", "main block"].includes(limit) ? 0 : driver(scripts, limit);
+}
+
+// A level's use of each limit with `installed` levels of ours in the install (this one among them) - or, given
+// `scripts`, with what they add to THUG2's scripts counted (the export's); `game`: the level's (its own factors).
 export function estimate(
     counts: QbCounts,
     installed = 1,
     calibration: Calibration = CALIBRATION,
+    scripts?: QbCounts,
+    game?: string,
 ): Record<LimitName, number> {
     const out = {} as Record<LimitName, number>;
+    const own = game === undefined ? undefined : calibration.games[game.toUpperCase()];
     for (const limit of LIMIT_NAMES) {
-        const scripts = calibration.perInstalled[limit] * Math.max(0, installed);
-        const level = calibration.baseline[limit] + scripts + calibration.factors[limit] * driver(counts, limit);
-        out[limit] = Math.round(Math.max(level, calibration.frontEnd[limit] + scripts));
+        const ours = scripts ? added(scripts, limit) : calibration.perInstalled[limit] * Math.max(0, installed);
+        const factor = own?.[limit] ?? calibration.factors[limit];
+        let level = calibration.baseline[limit] + ours + factor * driver(counts, limit);
+        if (limit === "main block") level += Math.max(0, counts.archiveBytes - calibration.archiveRoom);
+        out[limit] = Math.round(Math.max(level, calibration.frontEnd[limit] + ours));
     }
     return out;
 }
 
 // A level's estimate against the limits (`installed`: the levels of ours in the install with it; `limits`: the
-// original's; `margin`: MARGIN).
+// original's; `margin`: one for every limit, else MARGINS'; `scripts`, `game`: estimate's).
 export function checkBudget(
     counts: QbCounts,
     installed = 1,
     limits: Readonly<Record<LimitName, number>> = RETAIL_LIMITS,
-    margin = MARGIN,
+    margin?: number,
     calibration: Calibration = CALIBRATION,
+    scripts?: QbCounts,
+    game?: string,
 ): Budget {
-    const estimates = estimate(counts, installed, calibration);
+    const estimates = estimate(counts, installed, calibration, scripts, game);
     const lines = LIMIT_NAMES.map((limit): BudgetLine => {
         const max = limits[limit];
         const value = estimates[limit];
-        return { limit, estimate: value, max, share: value / max, ok: value <= max * (1 - margin) };
+        const room = 1 - (margin ?? MARGINS[limit]);
+        return { limit, estimate: value, max, share: value / max, ok: value <= max * room };
     });
     const over = lines.filter((l) => !l.ok).map((l) => l.limit);
     return { ok: over.length === 0, lines, over };

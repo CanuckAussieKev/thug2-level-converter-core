@@ -4,7 +4,15 @@ Used by `thug2-thps4-level-converter/thps4_levels` (THPS4), `thug2-thug1-level-c
 `thug2-content-pipeline/menu_level/make_menu_level.ts`, which installs what they convert.
 
 - `binio.ts` - little-endian reading / writing.
-- `prx.ts` - THUG2 `.prx` / THUG1 `.pre` archives (same format), LZSS.
+- `prx.ts` - THUG2 `.prx` / THUG1 `.pre` archives (same format), LZSS - read and written: `readArchive` /
+  `writeArchive` keep every byte (THUG2's archives written back are the same files), `makeEntry` makes a new file as
+  THUG2's archives store them and `lzssEncode` packs as the game packs (THUG2's packed files packed again are the same
+  bytes, but for some files shorter than a match, which the game's tool packed against its window's leftovers).
+- `retail_budget.ts` - whether a converted level fits the original game's fixed limits (its script pools, script heap,
+  node-name hash and rail-name table): counted from the level's compiled scripts as the game's loader allocates, plus
+  what THUG2's own scripts take, calibrated against levels measured in the game with the original's sizes
+  (`checkBudget`, `budgetText`: "retail OK" / "too big for retail: ..."). The content pipeline's retail export
+  refuses levels that don't fit.
 - `thug2_scene.ts`, `thug2_col.ts`, `tex.ts` - THUG2's scene, collision (version 10; reads THUG1's 9) and texture
   files, read and written field by field: THUG2's own files come out byte-identical (each tool's `selfcheck`).
 - `thug2_skeleton.ts` - THUG2's skeletons (.ske.xbx) and animations (.ska.xbx, the plain key forms) written and read

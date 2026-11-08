@@ -1,6 +1,6 @@
 {
   "name": "thug2-level-converter-core",
-  "version": "5.2.1",
+  "version": "5.3.0",
   "private": true,
   "type": "module",
   "description": "THUG2 Level Converter Core: THUG2's formats and what the THUG2 level converters share (TypeScript, Node 24).",
@@ -103,6 +103,10 @@
     "./level_port/ramp_collision.ts": {
       "types": "./level_port/ramp_collision.ts",
       "default": "./level_port/ramp_collision.js"
+    },
+    "./level_port/retail_budget.ts": {
+      "types": "./level_port/retail_budget.ts",
+      "default": "./level_port/retail_budget.js"
     },
     "./level_port/script_check.ts": {
       "types": "./level_port/script_check.ts",

@@ -5,7 +5,10 @@
 // The levels are read from a staging folder the converter wrote (<game>\thug2-decomp-<port>\levels\<level>), the game
 // folder from THUG2_ZFIGHT_GAME (default C:\Games\THUG2\Game, the main install). A level is checked only when its
 // scene is the one the converter resolved (zfight_resolve.ts' note, <staging>\zfight\<level>.json, written after the
-// scene); without it - no such conversion, or one before z-fighting was resolved - the test is skipped.
+// scene); without it - no such conversion, or one before z-fighting was resolved - the test is skipped. So is a level
+// whose scripts aren't there as <level>.qb (a game unpacked to loose files and TypeScript, the .qb moved away): the
+// hidden sectors and the scripts' toggles come from the .qb (zfight_raster.ts readLevel), and without them every
+// sector would count as drawn together - pixels the converter never made.
 //
 // The views: GATE_SPOTS skater spots (zfight_raster's ground sampling, seed 1) x 4 headings, rendered on worker
 // threads - fewer than the detector's default 300, so that the gates stay quick; the limits were measured with the
@@ -30,13 +33,23 @@ export function levelsFolder(port: string, game = GAME): string {
     return path.join(game, `thug2-decomp-${port}`, "levels");
 }
 
-// Whether the staged level is one the converter resolved (its note at least as new as its scene).
-export function resolvedLevel(folder: string, level: string): boolean {
+// Why the staged level can't be gated (the test's skip message), or null: one the converter resolved (its note at
+// least as new as its scene) with its scripts as the converter wrote them (its .qb).
+export function gateSkip(folder: string, level: string): string | null {
     const dir = path.join(folder, level);
     const scn = path.join(dir, `${level}.scn.xbx`);
     const note = noteFile(dir, level);
-    if (!fs.existsSync(scn) || !fs.existsSync(note)) return false;
-    return fs.statSync(note).mtimeMs >= fs.statSync(scn).mtimeMs;
+    if (!fs.existsSync(scn)) return `no ${level}.scn.xbx in ${dir}`;
+    if (!fs.existsSync(note) || fs.statSync(note).mtimeMs < fs.statSync(scn).mtimeMs) {
+        return `${level} not resolved (no ${note} as new as its scene)`;
+    }
+    if (!fs.existsSync(path.join(dir, `${level}.qb`))) return `no ${level}.qb in ${dir} (the game unpacked?)`;
+    return null;
+}
+
+// Whether the staged level can be gated (gateSkip).
+export function resolvedLevel(folder: string, level: string): boolean {
+    return gateSkip(folder, level) === null;
 }
 
 // The z-fight pixels of a staged level, with the gate's views - those between alternate states (class `states`: two
@@ -66,7 +79,7 @@ export function zfightGates(port: string, limits: Readonly<Record<string, number
     const folder = levelsFolder(port);
     for (const [level, limit] of Object.entries(limits)) {
         test(`z-fighting gate: ${port} ${level} at most ${limit} pixels`, {
-            skip: !resolvedLevel(folder, level),
+            skip: gateSkip(folder, level) ?? false,
         }, async () => {
             const { fight, top } = await gatePixels(folder, level);
             assert.ok(fight <= limit, `${level}: ${fight} z-fight pixels (at most ${limit}); top pairs ${top}`);

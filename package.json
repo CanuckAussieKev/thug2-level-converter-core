@@ -96,6 +96,14 @@
       "types": "./level_port/qb.ts",
       "default": "./level_port/qb.js"
     },
+    "./level_port/qb_data.ts": {
+      "types": "./level_port/qb_data.ts",
+      "default": "./level_port/qb_data.js"
+    },
+    "./level_port/qb_data_values.ts": {
+      "types": "./level_port/qb_data_values.ts",
+      "default": "./level_port/qb_data_values.js"
+    },
     "./level_port/qb_write.ts": {
       "types": "./level_port/qb_write.ts",
       "default": "./level_port/qb_write.js"

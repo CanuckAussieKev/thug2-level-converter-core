@@ -12,10 +12,16 @@
 // other statement (if / else, a wait, another command). An area's culling script hides a hundred pieces in one run
 // (they come and go together); alternate states are shown and hidden in different runs (if ... Visible A, Invisible
 // B else Invisible A, Visible B).
+//
+// A game unpacked to loose files and TypeScript (thug2-decomp's tools/qbjs/unpack_game.ts) has no .qb: a script file
+// is its <name>.ts - its scripts, as thug2-decomp's tools/qbjs/emit_ts.ts writes them: `yield* Kill({ name: N.X })`,
+// `prefix: "..."` or a translated `prefix: tr("token")` - and <name>.json, its globals (qb_data.ts). The same statements
+// are read from those (addTogglesFromTs): a statement of the .ts is a line of the .qb (but a Random's: see there).
 
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { checksum, Name, QbFile, type QbValue, Struct } from "./qb.ts";
+import { dataGlobals } from "./qb_data_values.ts";
 
 const HIDE = new Set(["Invisible", "Kill", "Shatter", "ShatterAndDie", "Die"].map(checksum));
 const SHOW = new Set(["Visible", "Create"].map(checksum));
@@ -106,9 +112,13 @@ export function addToggles(
             }
         }
     }
-    // (globals other than the node array: lists of sectors some script walks)
+    addGlobals(into, q.globals, sectors);
+}
+
+// (globals other than the node array: lists of sectors some script walks)
+function addGlobals(into: Toggles, globals: readonly [Name, QbValue][], sectors: ReadonlySet<number>): void {
     let nodeArray: QbValue[] | null = null;
-    for (const [, value] of q.globals) {
+    for (const [, value] of globals) {
         if (!Array.isArray(value) || (nodeArray && value.length <= nodeArray.length)) continue;
         if (value.some((v) => v instanceof Struct && v.get("Name") instanceof Name)) nodeArray = value;
     }
@@ -118,7 +128,169 @@ export function addToggles(
         } else if (Array.isArray(v)) for (const x of v) walk(x);
         else if (v instanceof Struct) for (const [, x] of v.entries) walk(x);
     };
-    for (const [, value] of q.globals) if (value !== nodeArray) walk(value);
+    for (const [, value] of globals) if (value !== nodeArray) walk(value);
+}
+
+// --- a game unpacked: the .ts and its .json ---------------------------------------------------------------------------
+
+// The TypeScript's own helpers called in a statement (emit_ts.ts: no command has their names - it calls one so as
+// cmd.X).
+const HELPERS = new Set(
+    (
+        "script call run on callOn global cmd N fn G f fbits vec pair L all params val test is select add sub mul div eq " +
+        "lt gt and or at dot s repeat random random2 randomNoRepeat randomPermute randomRange randomRange2 code branch " +
+        "arm reach tr scriptValue twice again"
+    ).split(" "),
+);
+
+// A name as the TypeScript writes it: its text, or _0x and its checksum.
+const tsName = (text: string): number =>
+    /^_0x[0-9a-fA-F]{8}$/.test(text) ? Number.parseInt(text.slice(3), 16) >>> 0 : checksum(text);
+// A string literal's text (emit_ts.ts: \" \\ \n \t, other bytes \xNN).
+const tsString = (body: string): string =>
+    body.replace(/\\(x[0-9a-fA-F]{2}|.)/g, (_, e: string) =>
+        e.length === 3 ? String.fromCharCode(Number.parseInt(e.slice(1), 16)) : e === "n" ? "\n" : e === "t" ? "\t" : e,
+    );
+
+// The checksum names of a script file's TypeScript: its manifest line (`// qb-file {..., "names": [checksum, text,
+// ...]}`) - a .qb's checksum table.
+export function tsManifestNames(ts: string): Map<number, string> {
+    const names = new Map<number, string>();
+    const line = /^\/\/ qb-file (\{.*\})\s*$/m.exec(ts.slice(ts.lastIndexOf("\n// qb-file ")));
+    if (!line) return names;
+    try {
+        const list = (JSON.parse(line[1]!) as { names?: unknown[] }).names ?? [];
+        for (let i = 0; i + 1 < list.length; i += 2) names.set(Number(list[i]) >>> 0, String(list[i + 1]));
+    } catch {
+        // (no names)
+    }
+    return names;
+}
+
+// The top-level scripts of a script file's TypeScript in its statements: by name, each statement one line of text
+// (a statement over several lines joined), the definition's line first (its defaults, as a .qb's first line).
+function tsScripts(ts: string): Map<number, string[]> {
+    const scripts = new Map<number, string[]>();
+    let current: string[] | null = null;
+    let pending = "";
+    let depth = 0;
+    for (const raw of ts.split(/\r?\n/)) {
+        if (current === null) {
+            const head = /^script\("((?:[^"\\]|\\.)*)",/.exec(raw);
+            if (!head) continue;
+            current = [raw];
+            scripts.set(tsName(JSON.parse(`"${head[1]}"`) as string), current);
+            continue;
+        }
+        if (raw === "});" && !pending) {
+            current = null;
+            continue;
+        }
+        pending = pending ? `${pending} ${raw.trim()}` : raw.trim();
+        // (a statement ends where its brackets close: (), [] - an object literal is inside its call's)
+        for (const m of raw.replace(/"(?:[^"\\]|\\.)*"/g, '""').matchAll(/[()[\]]/g))
+            depth += m[0] === "(" || m[0] === "[" ? 1 : -1;
+        if (depth <= 0) {
+            current.push(pending);
+            pending = "";
+            depth = 0;
+        }
+    }
+    return scripts;
+}
+
+// Adds a script file's TypeScript (`ts`) and its data (`data`: its .json, null when it has no globals) to `into` -
+// as addToggles adds its .qb. `text`: a translated text's English ({"$tr"} / tr(): Data\lang\en.json).
+export function addTogglesFromTs(
+    into: Toggles,
+    ts: string,
+    data: string | null,
+    sectors: ReadonlySet<number>,
+    text: (token: string) => string | undefined = () => undefined,
+    sectorNames: ReadonlyMap<number, string> = new Map(),
+): void {
+    const nameText = new Map<number, string>(sectorNames);
+    for (const [k, v] of tsManifestNames(ts)) if (sectors.has(k) && !nameText.has(k)) nameText.set(k, v);
+    const byPrefix = (prefix: string): number[] => {
+        const low = prefix.toLowerCase();
+        return [...nameText.entries()]
+            .filter(([c, n]) => sectors.has(c) && n.toLowerCase().startsWith(low))
+            .map(([c]) => c);
+    };
+    const add = (map: Map<number, Set<number>>, sector: number, script: number): void => {
+        const set = map.get(sector);
+        if (set) set.add(script);
+        else map.set(sector, new Set([script]));
+    };
+    // (in a statement with its strings blanked: N.x, p.x / G.x / fn.x, a key, a command called, cmd.X, N["..."])
+    const NAME_REF =
+        /\bN\.([A-Za-z_$][\w$]*)|\b(?:p|G|fn)\.([A-Za-z_$][\w$]*)|([A-Za-z_$][\w$]*)\s*:|(?:yield\* |\.)([A-Za-z_$][\w$]*)\(|\bcmd\.([A-Za-z_$][\w$]*)|\bN\[\s*\]/g;
+    const PREFIX_ARG =
+        /(?:^|[{,(\s])([A-Za-z_$][\w$]*|"(?:[^"\\]|\\.)*")\s*:\s*(?:L\()?(?:"((?:[^"\\]|\\.)*)"|tr\("((?:[^"\\]|\\.)*)"\))/g;
+    const keyOf = (key: string) => tsName(key.startsWith('"') ? (JSON.parse(key) as string) : key);
+    for (const [, statements] of [...tsScripts(ts).entries()].sort((a, b) => a[0] - b[0])) {
+        let last = 0;
+        // (a Random's branches - if (pickN === 0) { ... } else if (pickN === 1) { ... } else { ... }: in the .qb every
+        // branch but the first starts its first line with the branch's mark, `@` - that statement isn't a command's)
+        const picks: boolean[] = [];
+        let branchStart = false;
+        for (const [i, line] of statements.entries()) {
+            const marked = branchStart;
+            branchStart = false;
+            const closed = i > 0 && line.startsWith("}") ? (picks.pop() ?? false) : false;
+            if (i > 0 && line.endsWith("{")) {
+                const pick = /\bif \(pick\d+ === \d+\) \{$/.test(line) || (closed && line.startsWith("} else"));
+                picks.push(pick);
+                branchStart = pick && line.startsWith("} else");
+            }
+            const verbMatch = i > 0 && !marked ? /^yield\* (?:cmd\.)?([A-Za-z_$][\w$]*)\(/.exec(line) : null;
+            const verb = verbMatch ? tsName(verbMatch[1]!) : -1;
+            const map = HIDE.has(verb) ? into.hides : SHOW.has(verb) ? into.shows : null;
+            const kind = map === into.hides ? 1 : map ? 2 : 0;
+            if (kind === 0 || kind !== last) into.runs++;
+            last = kind;
+            const script = into.runs;
+            // Every name in the statement but its first (the command, or the object it runs on: `on(N.x)`), as the
+            // .qb's: names as values (N.x), parameters (p.x), globals (G.x, fn.x), members' and arguments' keys, the
+            // commands called; a name after `name:` in a command that shows or hides is what it shows or hides.
+            const code = line.replace(/"(?:[^"\\]|\\.)*"/g, (s) => " ".repeat(s.length));
+            let first = line.startsWith("yield* ") && !marked;
+            for (const m of code.matchAll(NAME_REF)) {
+                if (m[4] !== undefined && HELPERS.has(m[4])) continue;
+                const n =
+                    m[1] ??
+                    m[2] ??
+                    m[3] ??
+                    m[4] ??
+                    m[5] ??
+                    (JSON.parse(line.slice(m.index + 2, m.index + m[0].length - 1)) as string);
+                if (first) {
+                    first = false;
+                    continue;
+                }
+                const c = tsName(n);
+                if (!sectors.has(c)) continue;
+                const key = m[1] !== undefined ? /([A-Za-z_$][\w$]*)\s*:\s*$/.exec(code.slice(0, m.index)) : null;
+                if (map && key && keyOf(key[1]!) === NAME) add(map, c, script);
+                else into.unknown.add(c);
+            }
+            for (const m of line.matchAll(PREFIX_ARG)) {
+                if (keyOf(m[1]!) !== PREFIX) continue;
+                const prefix = m[2] !== undefined ? tsString(m[2]) : (text(tsString(m[3]!)) ?? tsString(m[3]!));
+                for (const c of byPrefix(prefix)) {
+                    if (map) add(map, c, script);
+                    else into.unknown.add(c);
+                }
+            }
+        }
+    }
+    if (data !== null) {
+        try {
+            addGlobals(into, dataGlobals(data, text).globals, sectors);
+        } catch {
+            // (a data file that doesn't read: no globals)
+        }
+    }
 }
 
 const subset = (a: ReadonlySet<number> | undefined, b: ReadonlySet<number> | undefined): boolean =>
@@ -137,15 +309,43 @@ export function thereWhenever(t: Toggles, k: number, v: number): boolean {
     return subset(t.hides.get(k), t.hides.get(v)) && subset(t.shows.get(v), t.shows.get(k));
 }
 
-// Every qb file in a level's folder (<level>.qb and any other: THUG1's <level>_thugpro.qb).
-export function levelToggles(dir: string, scene: { sectors: { checksum: number }[] }): Toggles {
+// Every qb file in a level's folder (<level>.qb and any other: THUG1's <level>_thugpro.qb) - in a game unpacked, every
+// script file's .ts (one with a qb-file manifest) and its .json. `text`: a translated text's English (default: the
+// game's Data\lang\en.json, two folders above the levels folder - <game>\thug2-decomp-<port>\levels).
+export function levelToggles(
+    dir: string,
+    scene: { sectors: { checksum: number }[] },
+    text: (token: string) => string | undefined = englishText(path.join(dir, "..", "..", "..")),
+): Toggles {
     const out = emptyToggles();
     const sectors = new Set(scene.sectors.map((s) => s.checksum));
-    for (const f of fs
-        .readdirSync(dir)
-        .filter((x) => x.toLowerCase().endsWith(".qb"))
-        .sort()) {
-        addToggles(out, fs.readFileSync(path.join(dir, f)), f, sectors);
+    const files = fs.readdirSync(dir).sort();
+    const qb = files.filter((x) => x.toLowerCase().endsWith(".qb"));
+    for (const f of qb) addToggles(out, fs.readFileSync(path.join(dir, f)), f, sectors);
+    if (qb.length) return out;
+    for (const f of files.filter((x) => x.toLowerCase().endsWith(".ts"))) {
+        const ts = fs.readFileSync(path.join(dir, f), "utf8");
+        if (!ts.includes("\n// qb-file {")) continue;
+        const json = files.find((x) => x.toLowerCase() === `${f.slice(0, -3)}.json`.toLowerCase());
+        addTogglesFromTs(out, ts, json ? fs.readFileSync(path.join(dir, json), "utf8") : null, sectors, text);
     }
     return out;
+}
+
+// The translated texts' English: <game>\Data\lang\en.json (a game unpacked - thug2-decomp's tools/qbjs/localize.ts).
+export function englishText(game: string): (token: string) => string | undefined {
+    let table: Record<string, string> | null = null;
+    return (token) => {
+        if (table === null) {
+            try {
+                table = JSON.parse(fs.readFileSync(path.join(game, "Data", "lang", "en.json"), "utf8")) as Record<
+                    string,
+                    string
+                >;
+            } catch {
+                table = {};
+            }
+        }
+        return table[token];
+    };
 }

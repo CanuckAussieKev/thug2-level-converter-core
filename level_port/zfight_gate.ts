@@ -6,9 +6,9 @@
 // folder from THUG2_ZFIGHT_GAME (default C:\Games\THUG2\Game, the main install). A level is checked only when its
 // scene is the one the converter resolved (zfight_resolve.ts' note, <staging>\zfight\<level>.json, written after the
 // scene); without it - no such conversion, or one before z-fighting was resolved - the test is skipped. So is a level
-// whose scripts aren't there as <level>.qb (a game unpacked to loose files and TypeScript, the .qb moved away): the
-// hidden sectors and the scripts' toggles come from the .qb (zfight_raster.ts readLevel), and without them every
-// sector would count as drawn together - pixels the converter never made.
+// with neither <level>.qb nor - a game unpacked to loose files and TypeScript - <level>.json (its globals; its scripts
+// in <level>.ts): the hidden sectors and the scripts' toggles come from those (zfight_raster.ts readLevel,
+// script_toggles.ts), and without them every sector would count as drawn together - pixels the converter never made.
 //
 // The views: GATE_SPOTS skater spots (zfight_raster's ground sampling, seed 1) x 4 headings, rendered on worker
 // threads - fewer than the detector's default 300, so that the gates stay quick; the limits were measured with the
@@ -43,7 +43,8 @@ export function gateSkip(folder: string, level: string): string | null {
     if (!fs.existsSync(note) || fs.statSync(note).mtimeMs < fs.statSync(scn).mtimeMs) {
         return `${level} not resolved (no ${note} as new as its scene)`;
     }
-    if (!fs.existsSync(path.join(dir, `${level}.qb`))) return `no ${level}.qb in ${dir} (the game unpacked?)`;
+    const has = (ext: string) => fs.readdirSync(dir).some((f) => f.toLowerCase() === `${level}${ext}`.toLowerCase());
+    if (!has(".qb") && !has(".json")) return `no ${level}.qb or ${level}.json in ${dir}`;
     return null;
 }
 

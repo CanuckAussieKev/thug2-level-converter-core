@@ -15,7 +15,8 @@
 //
 // The level: <folder>\<level>\<level>.scn.xbx (every sector the game draws at start: sectors whose node is a
 // LevelGeometry without CreatedAtStart, or a LevelObject / GameObject - drawn in their own space by the game - are
-// left out, from <level>.qb's node array; billboards and skinned sectors too; the sky is another scene, not read).
+// left out, from <level>.qb's node array - in a game unpacked to loose files and TypeScript, <level>.json's
+// (qb_data.ts); billboards and skinned sectors too; the sky is another scene, not read).
 // Viewpoints: <level>.col.xbx's up-facing faces (area-weighted, a fixed seed) as the skater's spot, each looked from
 // `--headings` directions; or the explicit `--at` (skater spot, try_spot.ts's x,y,z,heading) / `--camera` (eye and
 // direction, the screenshot sidecar's [camera]).
@@ -73,7 +74,8 @@ import * as zlib from "node:zlib";
 import { exitWith, isMain, parseCli, print, runMain } from "../lib/cli.ts";
 import { expandIncludes } from "./nodes.ts";
 import { checksum, Name, QbFile, type QbValue, Struct } from "./qb.ts";
-import { levelToggles, type Toggles, thereWhenever } from "./script_toggles.ts";
+import { dataGlobals } from "./qb_data_values.ts";
+import { levelToggles, type Toggles, thereWhenever, tsManifestNames } from "./script_toggles.ts";
 import * as thug2Col from "./thug2_col.ts";
 import * as thug2Scene from "./thug2_scene.ts";
 
@@ -1042,13 +1044,32 @@ export function hiddenSectors(qbData: Uint8Array, name = "qb"): { hidden: Set<nu
             return { hidden, names: new Map() };
         }
     }
+    return { hidden: hiddenOf(q.globals), names: q.names };
+}
+
+// The same from a level's data file (<level>.json, a game unpacked - qb_data.ts); its names' text from the file's .ts
+// manifest when there is one (`names`: as a .qb's checksum table), else the data's own.
+export function hiddenSectorsFromData(
+    json: string,
+    names?: Map<number, string>,
+): { hidden: Set<number>; names: Map<number, string> } {
+    try {
+        const data = dataGlobals(json);
+        return { hidden: hiddenOf(data.globals), names: names ?? data.names };
+    } catch {
+        return { hidden: new Set(), names: names ?? new Map() };
+    }
+}
+
+function hiddenOf(globalList: readonly [Name, QbValue][]): Set<number> {
+    const hidden = new Set<number>();
     let array: QbValue[] = [];
-    for (const [, value] of q.globals) {
+    for (const [, value] of globalList) {
         if (!Array.isArray(value) || value.length <= array.length) continue;
         if (value.some((v) => v instanceof Struct && v.get("Name") instanceof Name)) array = value;
     }
     // (shared parts - an unnamed name of a global structure, ncomp_LevelGeometry_1 - put in the nodes)
-    const globals = new Map<number, QbValue>(q.globals.map(([k, v]) => [k.value, v]));
+    const globals = new Map<number, QbValue>(globalList.map(([k, v]) => [k.value, v]));
     for (const node of expandIncludes(array, globals)) {
         if (!(node instanceof Struct)) continue;
         const n = node.get("Name");
@@ -1057,7 +1078,7 @@ export function hiddenSectors(qbData: Uint8Array, name = "qb"): { hidden: Set<nu
         if (CLASS_LOCAL.has(c.value)) hidden.add(n.value);
         else if (c.value === CLASS_GEOMETRY && !node.hasFlag("CreatedAtStart")) hidden.add(n.value);
     }
-    return { hidden, names: q.names };
+    return hidden;
 }
 
 function findFile(dir: string, file: string): string | null {
@@ -1081,10 +1102,18 @@ export function readLevel(folder: string, level: string): Level {
             col = null;
         }
     }
+    // (a game unpacked: <level>.json - its globals - and <level>.ts, its scripts and checksum names)
     const qbFile = findFile(dir, `${level}.qb`);
+    const dataFile = qbFile ? null : findFile(dir, `${level}.json`);
+    const tsFile = findFile(dir, `${level}.ts`);
     const { hidden, names } = qbFile
         ? hiddenSectors(fs.readFileSync(qbFile), qbFile)
-        : { hidden: new Set<number>(), names: new Map() };
+        : dataFile
+          ? hiddenSectorsFromData(
+                fs.readFileSync(dataFile, "utf8"),
+                tsFile ? tsManifestNames(fs.readFileSync(tsFile, "utf8")) : undefined,
+            )
+          : { hidden: new Set<number>(), names: new Map() };
     return { name: level, scene, col, hidden, names, toggles: levelToggles(dir, scene) };
 }
 

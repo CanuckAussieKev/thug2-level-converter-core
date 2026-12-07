@@ -277,13 +277,13 @@ export const LEFT_OUT: ReadonlySet<string> = new Set(
         "EndRunScript",
         // (THUG2's front-end / goal scripts the source games' level scripts call under the same names - script_port
         // took them for scripts the runner can't run until it counted only commands: they would change level, load
-        // from the memory card, rebind the pause key, show the goal panels or unlock a level)
+        // from the memory card, rebind the pause key, show the goal panels or unlock a level. GoalManager_ShowPoints /
+        // HidePoints are brought since round TPGOALS: THUG2's scripts that show / hide the goal points' objects, as
+        // THUGPRO keeps them)
         "level_select_change_level",
         "maybe_auto_load_from_memory_card",
         "restore_start_key_binding",
         "create_speech_box",
-        "GoalManager_HidePoints",
-        "GoalManager_ShowPoints",
         "OldSkool_Icon",
     ].map((name) => name.toLowerCase()),
 );
@@ -929,7 +929,8 @@ export interface TranslatorOptions {
     // statement out, one naming the other game's global (a list of its animations) is dropped (THUG2's scripts use
     // their default).
     animCheck?: boolean;
-    // names of LEFT_OUT this game's scripts may use (THUG1's LoadSound: THUG2 has its sounds).
+    // names of LEFT_OUT or of leftOutPrefixes this game's scripts may use (THUG1's LoadSound: THUG2 has its sounds;
+    // its GoalManager_HasWonGoal conditions: THUG2's own command).
     keptIn?: Iterable<string>;
     // `not` conditions looked into, and a condition naming anything left out is false (THUG1's).
     strictConditions?: boolean;
@@ -1364,8 +1365,9 @@ export class Translator {
     }
 
     isLeftOut(text: string): boolean {
+        if (this.keptIn.has(text)) return false;
         return (
-            (LEFT_OUT.has(text) && !this.keptIn.has(text)) ||
+            LEFT_OUT.has(text) ||
             this.extraLeftOut.has(text) ||
             (this.leftOutPrefixes.length > 0 && this.leftOutPrefixes.some((p) => text.startsWith(p)))
         );

@@ -20,6 +20,9 @@
 //   setup_script  (optional) a script of the level's .qb the level structure names as its setup_script (THPS3's
 //                 start scripts)
 //   startup_script (optional) the same for the level structure's startup_script (THUG1's: loads its sounds)
+//   goals_script  (optional) the same for the level structure's goals_script (THUG1's <LV>_Goals: its multiplayer goals)
+//   more_level_qbs (optional) the level structure's more_level_qbs: more .qb files the level loads (paths as the level
+//                 structure writes them, "levels\<level>\<level>_thugpro.qb")
 // and, at the top level next to `levels`, an optional `title`: the level select section's title for a converter this
 // project doesn't know (stagingFolders; "TONY HAWK'S ..." - this project's converters' sections have their own).
 //
@@ -60,6 +63,8 @@ export interface LevelEntry {
     lighting: Record<string, number | Float>;
     setup_script?: string;
     startup_script?: string;
+    goals_script?: string;
+    more_level_qbs?: string[];
     staging?: string;
     [key: string]: unknown;
 }
@@ -208,6 +213,15 @@ export function levelsQbText(manifest: Manifest): string {
         if (truthy(entry.setup_script)) {
             // (load_level runs it once the node array is up, and reset_level again)
             lines.push(`    setup_script=${entry.setup_script} `);
+        }
+        if (truthy(entry.goals_script)) {
+            // (run by load_level for any level: THUG1's <LV>_Goals adds the multiplayer game modes' goals)
+            lines.push(`    goals_script=${entry.goals_script} `);
+        }
+        if (Array.isArray(entry.more_level_qbs) && entry.more_level_qbs.length > 0) {
+            // (LoadQB'd by load_level after the level's own .qb: THUGPRO's level changes, nj_thugpro.qb)
+            const paths = entry.more_level_qbs.map((q) => `"${q.replaceAll("\\", "\\\\")}"`);
+            lines.push(`    more_level_qbs=[${paths.join(" ")}] `);
         }
         lines.push(
             `    qb="levels\\\\${entry.level}\\\\${entry.level}.qb" `,

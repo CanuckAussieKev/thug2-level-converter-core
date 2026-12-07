@@ -196,7 +196,10 @@ export function addContext(context: string, components: ReadonlySet<string>, byN
 
 // C functions / THUG2 scripts left out although THUG2 has them: they'd change the game outside the level (global
 // flags are the save's: unlocks), drive the skater (THPS3's state machine names), start goals / cutscenes / cameras,
-// show THPS3's panel messages, load THPS3's sounds and streams (not converted), or only print.
+// show THPS3's panel messages, or stop streams (StopStream without a name halts every stream, THUG2's music too).
+// Printf, LoadSound and PlayStream are not here (round TPPASS2): THUGPRO's ports keep them and THUG2 copes - Printf only
+// logs, LoadSound of a sound it hasn't logs the file name and loads nothing, PlayStream of a stream it hasn't starts
+// no channel.
 export const LEFT_OUT: ReadonlySet<string> = new Set(
     [
         "SetGlobalFlag",
@@ -216,12 +219,9 @@ export const LEFT_OUT: ReadonlySet<string> = new Set(
         "LaunchPanelMessage",
         "LaunchLocalPanelMessage",
         "LaunchConsoleMessage",
-        "Printf",
         "PrintStruct",
-        "LoadSound",
         "LoadStreamHeader",
         "AddMusicTrack",
-        "PlayStream",
         "Obj_PlayStream",
         "Obj_StopStream",
         "StopStream",

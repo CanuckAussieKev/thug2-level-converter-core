@@ -192,11 +192,21 @@ export interface SourceColObject {
     faces: thug2Col.Face[];
 }
 
+// How the converted collision file is laid out (the default: the shipped files' - fixed-point vertices where they fit,
+// small faces where an object has at most 256 vertices) and how its faces' trigger bit is handled.
+export interface ColFormat {
+    fixedPoint?: boolean; // vertices on THUG2's sixteenth grid where they fit (default true; false: exact floats)
+    smallFaces?: boolean; // faces with u8 vertex indices for the objects with at most 256 vertices (default true)
+    // faceFlags's result is final: the trigger bit is not taken off the objects keepTriggers refuses (default false)
+    flagsFinal?: boolean;
+}
+
 export function convertCol(
     colIn: { objects: SourceColObject[] },
     keepTriggers: (checksum: number) => boolean,
     warnings: string[],
     faceFlags: (flags: number) => number,
+    format: ColFormat = {},
 ): thug2Col.ColFile {
     // colIn: {objects}: checksum, flags, box, verts (3f), intensities, faces (flags, terrain, a, b, c) - as
     // thps4.readCol makes them; faceFlags(flags): a face's flags in THUG2's meaning. The vertices are put on
@@ -213,15 +223,15 @@ export function convertCol(
         const faces: thug2Col.Face[] = [];
         for (const [f, terrain, a, b, c] of o.faces) {
             let flags = faceFlags(f);
-            if (!keepTriggers(o.checksum)) flags &= ~thug2Col.FACE_TRIGGER;
+            if (!format.flagsFinal && !keepTriggers(o.checksum)) flags &= ~thug2Col.FACE_TRIGGER;
             faces.push([flags, terrain, a, b, c]);
         }
         let lo = [0, 1, 2].map((k) => minOf(verts.map((v) => v[k]!)));
         let hi = [0, 1, 2].map((k) => maxOf(verts.map((v) => v[k]!)));
         // Fixed-point vertices (sixteenths, up to 4096 units from the box minimum) as the shipped files use for
         // most objects; small faces (u8 vertex indices) when they fit.
-        const fixed = [0, 1, 2].every((k) => hi[k]! - lo[k]! < 4000.0);
-        const small = verts.length <= 256;
+        const fixed = format.fixedPoint !== false && [0, 1, 2].every((k) => hi[k]! - lo[k]! < 4000.0);
+        const small = format.smallFaces !== false && verts.length <= 256;
         if (fixed) {
             lo = lo.map((x) => Math.floor(x * 16.0) / 16.0);
             const base = lo;

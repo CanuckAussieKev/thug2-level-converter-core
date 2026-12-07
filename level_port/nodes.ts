@@ -51,6 +51,8 @@ export const KEEP_FLAGS: ReadonlySet<string> = new Set([
 ]);
 const KEYS: ReadonlySet<number> = new Set([...KEEP_KEYS].map(checksum));
 const FLAGS: ReadonlySet<number> = new Set([...KEEP_FLAGS].map(checksum));
+const NET_ENABLED = checksum("NetEnabled");
+const PERMANENT = checksum("Permanent");
 
 export function classOf(node: Struct, names: ReadonlyMap<number, string>): string {
     const value = node.get("Class");
@@ -542,9 +544,12 @@ export function convertNodes(
             continue;
         }
         const entries: qb.Entry[] = [];
+        // (TP-64: the source game's Permanent flag stays on a node that is NetEnabled, as in THUGPRO's ports - on no other)
+        const netEnabled = node.entries.some(([k, v]) => k === null && v instanceof Name && v.value === NET_ENABLED);
         for (let [key, value] of node.entries) {
             if (key === null) {
-                if (value instanceof Name && FLAGS.has(value.value)) entries.push([null, value]);
+                if (value instanceof Name && (FLAGS.has(value.value) || (netEnabled && value.value === PERMANENT)))
+                    entries.push([null, value]);
                 continue;
             }
             if (
@@ -1070,7 +1075,11 @@ function nodePos(node: string): number[] | null {
     return null;
 }
 
-export function groundRestarts(text: string, col: thug2Col.ColFile): [string, string[]] {
+export function groundRestarts(
+    text: string,
+    col: thug2Col.ColFile,
+    keep: ReadonlySet<string> = new Set(),
+): [string, string[]] {
     assertUnshared(text, "groundRestarts");
     // The node array (NeverScript text) checked against the converted collision (thug2_col's form): a restart with
     // nothing under it (THAW's shop interiors - separate zones we don't port - are at y -600 over nothing) or over a
@@ -1098,7 +1107,8 @@ export function groundRestarts(text: string, col: thug2Col.ColFile): [string, st
         if (!name || !p?.length) continue;
         restarts.set(name.str(1), p);
         const g = ground(col, p);
-        if (g === null || (killNodes.has(g[1]) && g[2] & 0x0040)) bad.add(name.str(1));
+        // (`keep`: restarts the other game's ports have as network spawns whatever is under them - TP-68)
+        if ((g === null || (killNodes.has(g[1]) && g[2] & 0x0040)) && !keep.has(name.str(1))) bad.add(name.str(1));
     }
     const report: string[] = [];
     if (!bad.size) return [text, report];
@@ -1146,9 +1156,14 @@ export function groundRestarts(text: string, col: thug2Col.ColFile): [string, st
     return [text, report];
 }
 
-export function groundRestartsAt(text: string, levelDir: string, name: string): [string, string[]] {
+export function groundRestartsAt(
+    text: string,
+    levelDir: string,
+    name: string,
+    keep: ReadonlySet<string> = new Set(),
+): [string, string[]] {
     // groundRestarts against the collision just written (<levelDir>\<name>.col.xbx). Returns [text, report lines].
     const file = path.join(levelDir, `${name}.col.xbx`);
     if (!fs.existsSync(file)) return [text, []];
-    return groundRestarts(text, thug2Col.readCol(fs.readFileSync(file), file));
+    return groundRestarts(text, thug2Col.readCol(fs.readFileSync(file), file), keep);
 }

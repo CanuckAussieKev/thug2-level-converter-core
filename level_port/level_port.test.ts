@@ -411,3 +411,36 @@ test("killCommands: a kill only while a goal is on isn't a kill zone (THAW Downt
         sorted(["Bell_Kill", "Line03Script", "Edge_Kill"].map(checksum)),
     );
 });
+
+test("readCol: a looping BSP tree is a format error; { tree: false } reads the geometry without it", () => {
+    const verts = [
+        [0, 0, 0],
+        [16, 0, 0],
+        [0, 0, 16],
+    ];
+    const faces: thug2Col.Face[] = [[thug2Col.FACE_SKATABLE, 0, 0, 1, 2]];
+    const o: thug2Col.ColObject = {
+        checksum: checksum("Loop"),
+        flags: 0,
+        smallFaces: 0,
+        fixedVerts: 0,
+        bbox: [0, 0, 0, 1, 16, 0, 16, 1],
+        value: Buffer.alloc(4),
+        verts,
+        intensities: Buffer.alloc(3, 0x80),
+        faces,
+        reach: Buffer.alloc(1),
+        bsp: thug2Col.buildTree(verts, faces),
+    };
+    thug2Col.setReaches(o);
+    const data = thug2Col.writeCol({ objects: [o] });
+    const read = thug2Col.readCol(data);
+    const nodeBase = data.length - read.indexCount! * 2 - read.nodeSize!;
+    // (the root a split whose children start at itself: the offsets loop)
+    data.writeInt32LE(0, nodeBase);
+    data.writeUInt32LE(0, nodeBase + 4);
+    assert.throws(() => thug2Col.readCol(data), /BSP tree deeper than 256/);
+    const geometry = thug2Col.readCol(data, "col", [thug2Col.VERSION], { tree: false });
+    assert.deepEqual(geometry.objects[0]!.faces, faces);
+    assert.equal(geometry.objects[0]!.bsp.kind, "leaf");
+});

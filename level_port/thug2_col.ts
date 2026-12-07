@@ -78,7 +78,19 @@ export interface ColFile {
     indexCount?: number; // (read: the face indices after the nodes)
 }
 
-export function readCol(data: Uint8Array, name = "col", versions: readonly number[] = [VERSION]): ColFile {
+export interface ReadColOptions {
+    // false: the BSP trees are not read (each object gets an empty leaf) - for files whose trees are not the game's
+    // own (a tool's file with one shared leaf for every object, past the end of its indices) when only the geometry
+    // is wanted.
+    tree?: boolean;
+}
+
+export function readCol(
+    data: Uint8Array,
+    name = "col",
+    versions: readonly number[] = [VERSION],
+    options: ReadColOptions = {},
+): ColFile {
     // versions: [9] reads THUG1's collision, which is version 10 without the reaches: no byte array after the large
     // faces, the small faces' 4th byte 0 (padding), the objects' reach scale 0.
     const r = new Reader(data, 0, name);
@@ -172,14 +184,23 @@ export function readCol(data: Uint8Array, name = "col", versions: readonly numbe
             o.reach = Buffer.from(bytes.subarray(faceBytesAt, faceBytesAt + nfaces));
             faceBytesAt += nfaces;
         }
-        o.bsp = readTree(data, nodeBase, bspOff, indexBase, name);
+        if (options.tree !== false) o.bsp = readTree(data, nodeBase, bspOff, indexBase, name);
         o.bspOff = bspOff;
     });
     // (the nodes are read per object from its root; any not reached are a format surprise)
     return { objects, pad, version, nodeSize, indexCount: Math.floor((data.length - indexBase) / 2) };
 }
 
-export function readTree(data: Uint8Array, nodeBase: number, offset: number, indexBase: number, name: string): BspNode {
+export function readTree(
+    data: Uint8Array,
+    nodeBase: number,
+    offset: number,
+    indexBase: number,
+    name: string,
+    depth = 0,
+): BspNode {
+    // (a tree deeper than any real one means the offsets loop: bytes that are not nodes)
+    if (depth > 256) throw new FormatError(`${name}: BSP tree deeper than 256 at node offset ${offset}`);
     const r = new Reader(data, nodeBase + offset, name);
     const [word, second] = r.read("iI") as [number, number];
     if ((word & 3) === 3) {
@@ -189,8 +210,8 @@ export function readTree(data: Uint8Array, nodeBase: number, offset: number, ind
     }
     const axis = word & 3;
     const point = word >> 2;
-    const left = readTree(data, nodeBase, second, indexBase, name);
-    const right = readTree(data, nodeBase, second + 8, indexBase, name);
+    const left = readTree(data, nodeBase, second, indexBase, name, depth + 1);
+    const right = readTree(data, nodeBase, second + 8, indexBase, name, depth + 1);
     return { kind: "split", axis, point, left, right };
 }
 

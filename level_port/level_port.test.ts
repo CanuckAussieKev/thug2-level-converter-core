@@ -412,6 +412,41 @@ test("killCommands: a kill only while a goal is on isn't a kill zone (THAW Downt
     );
 });
 
+test("killCommands: a wrapper's kill under `if NOT GotParam X` is no kill for a call passing X (THUG1 NY DontKill)", () => {
+    const word = (name: string): [number, Buffer] => {
+        const payload = Buffer.alloc(4);
+        payload.writeUInt32LE(checksum(name));
+        return [0x16, payload];
+    };
+    const op = (t: number): [number, Buffer] => [t, Buffer.alloc(0)];
+    const names = new Map(
+        ["GotParam", "DontKill", "Sk3_Killskater", "Leaving", "TunnelScript", "ExitScript", "bail"].map(
+            (n) => [checksum(n), n] as const,
+        ),
+    );
+    const scripts = new Map<number, Statement[]>([
+        // script Leaving: if NOT GotParam DontKill  Sk3_Killskater bail  endif
+        [
+            checksum("Leaving"),
+            [
+                [op(0x47), op(0x39), word("GotParam"), word("DontKill")],
+                [word("Sk3_Killskater"), word("bail")],
+                [op(0x28)],
+            ],
+        ],
+        [checksum("TunnelScript"), [[word("Leaving"), word("DontKill")]]],
+        [checksum("ExitScript"), [[word("Leaving")]]],
+    ]);
+    const q = {
+        scripts,
+        calls: (s: number): [number, Statement][] =>
+            (scripts.get(s) ?? []).filter((l) => l[0]?.[0] === 0x16).map((l) => [l[0]![1].readUInt32LE(0), l]),
+    };
+    const found = killCommands([q], new Set(), names);
+    assert.equal(found.has(checksum("TunnelScript")), false);
+    assert.equal(found.get(checksum("ExitScript")), "SK3_KillSkater Bail");
+});
+
 test("readCol: a looping BSP tree is a format error; { tree: false } reads the geometry without it", () => {
     const verts = [
         [0, 0, 0],

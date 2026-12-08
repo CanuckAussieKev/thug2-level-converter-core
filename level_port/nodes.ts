@@ -211,6 +211,52 @@ export function goalOnlyStatements(lines: readonly Statement[], names: ReadonlyM
     return out;
 }
 
+export function paramGuards(
+    lines: readonly Statement[],
+    names: ReadonlyMap<number, string>,
+): Map<Statement, Set<string>> {
+    // The parameters (lower case) that keep a statement from running when the caller passes them: it is in the first
+    // branch of an `if NOT GotParam X` (or in the else of an `if GotParam X`). THUG1's NY_LeavingMessage kills the
+    // skater only `if NOT GotParam DontKill`: its triggers called with DontKill (NY_JO_Tunnel01Script...) do nothing.
+    const guardOf = (line: Statement): { name: string; negated: boolean } | null => {
+        const at = line.findIndex(
+            ([t, p]) => t === 0x16 && (names.get(intFromBytesLE(p)) ?? "").toLowerCase() === "gotparam",
+        );
+        const next = line[at + 1];
+        if (at < 0 || next?.[0] !== 0x16) return null;
+        return {
+            name: (names.get(intFromBytesLE(next[1])) ?? "").toLowerCase(),
+            negated: line.slice(0, at).some(([t]) => t === 0x39),
+        };
+    };
+    const open: { guard: { name: string; negated: boolean } | null; inElse: boolean }[] = [];
+    const out = new Map<Statement, Set<string>>();
+    for (const line of lines) {
+        const head = line[0]?.[0];
+        if (head !== undefined && IF_TOKENS.has(head)) {
+            open.push({ guard: guardOf(line), inElse: false });
+            continue;
+        }
+        const top = open.at(-1);
+        if (head !== undefined && ELSE_TOKENS.has(head) && top) {
+            top.inElse = true;
+            continue;
+        }
+        if (head === ELSEIF_TOKEN && top) {
+            top.guard = null;
+            continue;
+        }
+        if (head === ENDIF_TOKEN) {
+            open.pop();
+            continue;
+        }
+        const guards = new Set<string>();
+        for (const b of open) if (b.guard?.name && b.guard.negated !== b.inElse) guards.add(b.guard.name);
+        if (guards.size) out.set(line, guards);
+    }
+    return out;
+}
+
 export function killCommands(
     // (QbFile, or anything with its scripts and calls: THAW's QbItems)
     scriptQbs: readonly Pick<QbFile, "scripts" | "calls">[],
@@ -235,13 +281,19 @@ export function killCommands(
         const goalOnly = goalOnlyStatements(q.scripts.get(script) ?? [], names);
         return all.filter(([, line]) => !goalOnly.has(line));
     };
-    const wrappers = new Map<number, [boolean, Map<string, string>]>();
+    // (a wrapper's kill guarded by `if NOT GotParam X`: a call passing X is no kill - paramGuards)
+    const wrappers = new Map<number, [boolean, Map<string, string>, Set<string>]>();
     for (const q of scriptQbs) {
         for (const script of q.scripts.keys()) {
+            const guards = paramGuards(q.scripts.get(script) ?? [], names);
             for (const [called, line] of calls(q, script)) {
                 const text = (names.get(called) ?? "").toLowerCase();
                 if (text.includes("killskater") && isKillCall(text) && !wrappers.has(script)) {
-                    wrappers.set(script, [text.includes("water"), killArgs(line, restarts, names)]);
+                    wrappers.set(script, [
+                        text.includes("water"),
+                        killArgs(line, restarts, names),
+                        guards.get(line) ?? new Set(),
+                    ]);
                 }
             }
         }
@@ -253,7 +305,20 @@ export function killCommands(
             for (const [called, line] of calls(q, script)) {
                 const text = (names.get(called) ?? "").toLowerCase();
                 if ((!text.includes("killskater") || !isKillCall(text)) && !wrappers.has(called)) continue;
-                const [wrapperWater, wrapperArgs] = wrappers.get(called) ?? [false, new Map<string, string>()];
+                const [wrapperWater, wrapperArgs, wrapperGuards] = wrappers.get(called) ?? [
+                    false,
+                    new Map<string, string>(),
+                    new Set<string>(),
+                ];
+                if (
+                    line
+                        .slice(1)
+                        .some(
+                            ([t, p]) =>
+                                t === 0x16 && wrapperGuards.has((names.get(intFromBytesLE(p)) ?? "").toLowerCase()),
+                        )
+                )
+                    continue;
                 const water = wrapperWater || text.includes("water");
                 const args = new Map(wrapperArgs);
                 for (const [k, v] of killArgs(line, restarts, names)) args.set(k, v);

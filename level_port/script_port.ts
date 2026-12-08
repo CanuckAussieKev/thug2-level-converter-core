@@ -939,6 +939,18 @@ export interface TranslatorOptions {
     shownPrefixes?: Iterable<string>;
 }
 
+// The skater start scripts a restart node's TriggerScript sends the skater to when it is put there (THPS3's and THUG1's
+// restarts: `MakeSkaterGoto DropIn` / `MakeSkaterGoto StartSkating1`; THUG2 runs a restart's TriggerScript on the skater
+// - game/rider/rider.cpp jump_to_spawn): THUG2's own (game/skater/tricks.qb), so the call is kept although
+// MakeSkaterGoto is LEFT_OUT - THUGPRO's ports keep them too (round TPSCRIPTS).
+export const SKATER_STARTS: ReadonlySet<string> = new Set(["dropin", "startskating1"]);
+
+function skaterStart(text: string, toks: readonly Tok[], nameText: (n: number) => string): boolean {
+    if (text !== "makeskatergoto") return false;
+    const target = toks[1];
+    return target !== undefined && target.t === 0x16 && SKATER_STARTS.has(nameText(target.name()!).toLowerCase());
+}
+
 export class Translator {
     readonly extraLeftOut: Set<string>;
     readonly leftOutPrefixes: string[];
@@ -1165,7 +1177,7 @@ export class Translator {
             // (`name = value`: sets a parameter of the running script; with `full` handled above)
             return toks;
         }
-        if (this.isLeftOut(text)) {
+        if (this.isLeftOut(text) && !skaterStart(text, toks, (n) => this.text(n))) {
             this.note(`left out: ${this.text(name)}`);
             return null;
         }

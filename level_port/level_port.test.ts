@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { Float } from "../lib/numbers.ts";
 import {
     absentInNetGames,
+    addKillRestarts,
     codeNames,
     fixProfiles,
     killCommands,
@@ -413,9 +414,11 @@ test("killCommands: a kill only while a goal is on isn't a kill zone (THAW Downt
         sorted(["Bell_Kill", "Line03Script", "Edge_Kill"].map(checksum)),
     );
     assert.deepEqual([...killCommands([q], new Set(), names).keys()], [checksum("Edge_Kill")]);
-    // THPS4's killScripts: a script's own calls with "kill" in the name (Line03Script's call of Bell_Kill counts)
+    // THPS4's killScripts: a script's calls with "kill" in the name, a level script's followed to its own kill
+    // (Line03Script's call of Bell_Kill: a kill only while the goal is on - none; Junkyard's Jnk_Kill_Shck_G breaks
+    // wood and kills no skater)
     const nodeQ = { ...q, names } as unknown as QbFile;
-    assert.deepEqual(sorted(killScripts(nodeQ, null).keys()), sorted(["Line03Script", "Edge_Kill"].map(checksum)));
+    assert.deepEqual(sorted(killScripts(nodeQ, null).keys()), sorted(["Edge_Kill"].map(checksum)));
     assert.deepEqual(
         sorted(killScripts(nodeQ, null, { skipGoalOnly: false }).keys()),
         sorted(["Bell_Kill", "Line03Script", "Edge_Kill"].map(checksum)),
@@ -555,4 +558,59 @@ test("absentInNetGames: a path followed only where a network game doesn't run it
     );
     assert.equal(compiledMarked, 1);
     assert.match(compiledOut, /Name=C CreatedAtStart AbsentInNetGames/);
+});
+
+test("addKillRestarts: a kill zone's restart is the one its node links (KillSkater's own choice), the nearest only without one", () => {
+    const names = new Map<number, string>();
+    for (const n of [
+        "Name",
+        "Class",
+        "Restart",
+        "LevelGeometry",
+        "Pos",
+        "Links",
+        "TriggerScript",
+        "R_Far",
+        "R_Near",
+        "Zone",
+        "Zone2",
+        "ZoneScript",
+        "Zone2Script",
+    ])
+        names.set(checksum(n), n);
+    const n = (x: string) => new Name(checksum(x));
+    const restart = (name: string, x: number) =>
+        new Struct([
+            [n("Pos"), new Vector("vector", [x, 0, 0])],
+            [n("Name"), n(name)],
+            [n("Class"), n("Restart")],
+        ]);
+    const zone = (name: string, script: string, links: number[]) =>
+        new Struct([
+            [n("Pos"), new Vector("vector", [0, 0, 0])],
+            [n("Name"), n(name)],
+            [n("Class"), n("LevelGeometry")],
+            [n("TriggerScript"), n(script)],
+            ...(links.length ? ([[n("Links"), links]] as [Name, number[]][]) : []),
+        ]);
+    // (Zone links the far restart; Zone2 links none)
+    const nodes = [
+        restart("R_Far", 1000),
+        restart("R_Near", 10),
+        zone("Zone", "ZoneScript", [0]),
+        zone("Zone2", "Zone2Script", []),
+    ];
+    const kills = new Map([
+        [checksum("ZoneScript"), "SK3_KillSkater"],
+        [checksum("Zone2Script"), "SK3_KillSkater Bail"],
+    ]);
+    const out = addKillRestarts(nodes, kills, names);
+    assert.equal(out.get(checksum("ZoneScript")), "SK3_KillSkater nodename=R_Far");
+    assert.equal(out.get(checksum("Zone2Script")), "SK3_KillSkater nodename=R_Near Bail");
+    // (links read from the source array when the converter drops them: THPS3's sector nodes)
+    const unlinked = [nodes[0]!, nodes[1]!, zone("Zone", "ZoneScript", []), nodes[3]!];
+    assert.equal(
+        addKillRestarts(unlinked, kills, names, nodes).get(checksum("ZoneScript")),
+        "SK3_KillSkater nodename=R_Far",
+    );
 });

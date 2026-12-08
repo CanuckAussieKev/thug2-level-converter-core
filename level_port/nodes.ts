@@ -93,23 +93,37 @@ export function killScripts(
     // THPS4's trigger scripts that kill the skater (out of bounds, water): TriggerScript -> the THUG2 command that
     // does the same (THUG2's global SK3_KillSkater / SK3_KillSkater_Water: back to a restart). A trigger script
     // counts when it calls a script or command with "kill" in its name (ALC_KillWater, SK3_KillSkater,
-    // xxx_Kill_Plane...; not the Kill command, which removes objects, or KillSpawnedScript). As in killCommands, a
-    // call that runs only while a goal is on (goalOnlyStatements) doesn't count unless skipGoalOnly is false.
+    // xxx_Kill_Plane...; not the Kill command, which removes objects, or KillSpawnedScript) that kills the skater: a
+    // level script only when it (a few calls deep) calls a skater kill itself - Junkyard's Jnk_Kill_Shck_G /
+    // Jnk_Kill_DctWrk break wood (ShatterAndDie, Kill name=...) and kill no skater, as in THPS4 and THUGPRO (round
+    // TPSCRIPTS). As in killCommands, a call that runs only while a goal is on (goalOnlyStatements) doesn't count
+    // unless skipGoalOnly is false.
     const names: Names = new Map(levelQ ? levelQ.names : []);
     for (const [k, v] of nodeQ.names) names.set(k, v);
-    const found = new Map<number, string>();
-    for (const script of nodeQ.scripts.keys()) {
-        const goalOnly = skipGoalOnly ? goalOnlyStatements(nodeQ.scripts.get(script) ?? [], names) : null;
-        for (const [called, line] of nodeQ.calls(script)) {
+    const qs = levelQ ? [nodeQ, levelQ] : [nodeQ];
+    const owner = (script: number) => qs.find((q) => q.scripts.has(script));
+    // (null: no skater kill; else whether it's a water one)
+    const killOf = (q: QbFile, script: number, depth: number): boolean | null => {
+        const goalOnly = skipGoalOnly ? goalOnlyStatements(q.scripts.get(script) ?? [], names) : null;
+        for (const [called, line] of q.calls(script)) {
             if (goalOnly?.has(line)) continue;
             const text = (names.get(called) ?? "").toLowerCase();
             if (!text.includes("kill") || !isKillCall(text)) continue;
             const water =
                 text.includes("water") ||
                 line.some(([t, p]) => t === 0x16 && (names.get(intFromBytesLE(p)) ?? "").toLowerCase() === "water");
-            found.set(script, water ? "SK3_KillSkater_Water" : "SK3_KillSkater");
-            break;
+            const inner = owner(called);
+            if (inner === undefined || called === script) return water;
+            if (depth >= 4) continue;
+            const k = killOf(inner, called, depth + 1);
+            if (k !== null) return water || k;
         }
+        return null;
+    };
+    const found = new Map<number, string>();
+    for (const script of nodeQ.scripts.keys()) {
+        const water = killOf(nodeQ, script, 0);
+        if (water !== null) found.set(script, water ? "SK3_KillSkater_Water" : "SK3_KillSkater");
     }
     return found;
 }
@@ -688,12 +702,18 @@ export function addKillRestarts(
     nodes: readonly Struct[],
     kills: ReadonlyMap<number, string>,
     names: ReadonlyMap<number, string>,
+    linkSource: readonly QbValue[] = nodes,
 ): Map<number, string> {
-    // THUG2's SK3_KillSkater needs a restart: without nodename= it passes the global kill_skater_nodename (0 until a
-    // kill names one) to KillSkater node=, which finds no node - the skater stays dead, never put back (seen in THUG1
-    // Hawaii's pool). A kill command without one gets the restart nearest to the first trigger node that runs it.
-    // A restart's own TriggerScript runs when the skater is put there: never a kill (it would put the skater back on
-    // itself forever).
+    // A kill command without nodename= gets the restart the game would put the skater back at. THUG2's SK3_KillSkater
+    // (game/misc/SK4_Scripts.qb SK3_Killskater_Finish3) calls the skater's KillSkater with no node, which takes the first
+    // restart linked from the node whose script runs it (the script's node - game/rider/rider.cpp kKillSkater); the source
+    // games' kill zones link theirs (THPS3 Tokyo's stands to TRG_Restart_SouthEnd, THUG1 San Diego's amphitheatre grass
+    // to TRG_ReStart_AmpBoundary03), and THUGPRO's ports keep those links. So: the restart every trigger node running the
+    // script links in `linkSource` (the node array as the source game has it, its Links indices into it - a converter
+    // that drops the links of sector nodes passes its source array); when none links one (the game would leave the
+    // skater dead, never put back - seen in THUG1 Hawaii's pool) or they link different ones, the restart nearest to the
+    // first trigger node that runs it. A restart's own TriggerScript runs when the skater is put there: never a kill (it
+    // would put the skater back on itself forever).
     const triggerOf = (n: Struct): number | null => {
         const t = n.get("TriggerScript");
         return t instanceof Name ? t.value : null;
@@ -707,20 +727,46 @@ export function addKillRestarts(
         const name = n.get("Name");
         if (classOf(n, names) === "restart" && position && name instanceof Name) restarts.push([position, name]);
     }
+    const restartNames = new Set(restarts.map(([, n]) => n.value));
+    // (script -> the restart its trigger nodes link, null when they link none or disagree)
+    const linked = new Map<number, number | null>();
+    for (const n of linkSource) {
+        if (!(n instanceof Struct)) continue;
+        const script = triggerOf(n);
+        if (script === null || !filtered.has(script)) continue;
+        let pick: number | null = null;
+        const links = n.get("Links");
+        if (Array.isArray(links))
+            for (const l of links) {
+                const m = linkSource[Number(l)];
+                const name = m instanceof Struct ? m.get("Name") : undefined;
+                if (m instanceof Struct && classOf(m, names) === "restart" && name instanceof Name) {
+                    pick = name.value;
+                    break;
+                }
+            }
+        if (pick !== null && !restartNames.has(pick)) pick = null;
+        linked.set(script, linked.has(script) && linked.get(script) !== pick ? null : pick);
+    }
     if (!restarts.length) return filtered;
     const out = new Map(filtered);
     for (const [script, command] of filtered) {
         if (command.includes("nodename=")) continue;
-        let where: readonly number[] | null = null;
-        for (const n of nodes) {
-            if (triggerOf(n) === script && nodePosition(n)) {
-                where = nodePosition(n);
-                break;
+        let restart: Name | null = null;
+        const link = linked.get(script);
+        if (link !== undefined && link !== null) restart = new Name(link);
+        else {
+            let where: readonly number[] | null = null;
+            for (const n of nodes) {
+                if (triggerOf(n) === script && nodePosition(n)) {
+                    where = nodePosition(n);
+                    break;
+                }
             }
+            if (where === null) continue;
+            const at = where;
+            restart = minBy(restarts, (r) => distance2(r[0], at))[1];
         }
-        if (where === null) continue;
-        const at = where;
-        const [, restart] = minBy(restarts, (r) => distance2(r[0], at));
         const space = command.indexOf(" ");
         const head = space < 0 ? command : command.slice(0, space);
         const rest = space < 0 ? "" : ` ${command.slice(space + 1)}`;

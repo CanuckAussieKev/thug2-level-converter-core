@@ -6,7 +6,17 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 import { Float } from "../lib/numbers.ts";
-import { fixProfiles, killCommands, killScripts, nameValue, supportStreams, useModelLights } from "./nodes.ts";
+import {
+    absentInNetGames,
+    codeNames,
+    fixProfiles,
+    killCommands,
+    killScripts,
+    nameValue,
+    netRunningText,
+    supportStreams,
+    useModelLights,
+} from "./nodes.ts";
 import * as pedRigs from "./ped_rigs.ts";
 import { Thug2Assets } from "./peds_cars.ts";
 import { lzssDecode } from "./prx.ts";
@@ -478,4 +488,71 @@ test("readCol: a looping BSP tree is a format error; { tree: false } reads the g
     const geometry = thug2Col.readCol(data, "col", [thug2Col.VERSION], { tree: false });
     assert.deepEqual(geometry.objects[0]!.faces, faces);
     assert.equal(geometry.objects[0]!.bsp.kind, "leaf");
+});
+
+test("absentInNetGames: a path followed only where a network game doesn't run it keeps the object in network games", () => {
+    const w = (n: string) => {
+        const b = Buffer.alloc(5);
+        b[0] = 0x16;
+        b.writeUInt32LE(checksum(n), 1);
+        return b;
+    };
+    // if NOT InNetGame / Obj_FollowPathLinked / endif (compiled), and the same path followed outside any condition
+    const guarded = Buffer.concat([
+        Buffer.from([0x47, 0, 0, 0x39]),
+        w("InNetGame"),
+        Buffer.from([0x01]),
+        w("Obj_FollowPathLinked"),
+        Buffer.from([0x01, 0x28, 0x01]),
+    ]);
+    assert.equal(codeNames(guarded, true).has(checksum("Obj_FollowPathLinked")), false);
+    assert.equal(codeNames(guarded, false).has(checksum("Obj_FollowPathLinked")), true);
+    // if InNetGame / (nothing) / else / the path / endif
+    const elseBranch = Buffer.concat([
+        Buffer.from([0x47, 0, 0]),
+        w("InNetGame"),
+        Buffer.from([0x01, 0x48, 0, 0, 0x01]),
+        w("Obj_FollowPathLinked"),
+        Buffer.from([0x01, 0x28, 0x01]),
+    ]);
+    assert.equal(codeNames(elseBranch, true).has(checksum("Obj_FollowPathLinked")), false);
+    const text = [
+        "script Bar {",
+        "    if ! InNetGame {",
+        "        Obj_FollowPathLinked ",
+        "    }",
+        "}",
+        "script Ball {",
+        "    if InNetGame {",
+        "    } else {",
+        "        Obj_FollowPath ",
+        "    }",
+        "}",
+        "script Tram {",
+        "    if GotParam x {",
+        "        Obj_FollowPathLinked ",
+        "    }",
+        "}",
+        "",
+    ].join("\n");
+    assert.doesNotMatch(
+        netRunningText("    if ! InNetGame {\n        Obj_FollowPathLinked \n    }\n    Wait 1"),
+        /Obj_Follow/,
+    );
+    const nodes = (s: string) =>
+        `${s}x_NodeArray = [\n    {\n        Name=A CreatedAtStart TriggerScript=Bar\n    }\n    {\n        Name=B CreatedAtStart TriggerScript=Ball\n    }\n    {\n        Name=C CreatedAtStart TriggerScript=Tram\n    }\n]\n`;
+    const [out, marked] = absentInNetGames(nodes(text));
+    assert.equal(marked, 1);
+    assert.match(out, /Name=C CreatedAtStart AbsentInNetGames/);
+    assert.doesNotMatch(out, /Name=A CreatedAtStart AbsentInNetGames/);
+    const [compiledOut, compiledMarked] = absentInNetGames(
+        nodes(""),
+        new Map([
+            [checksum("Bar"), guarded],
+            [checksum("Ball"), elseBranch],
+            [checksum("Tram"), Buffer.concat([w("Obj_FollowPathLinked"), Buffer.from([0x01])])],
+        ]),
+    );
+    assert.equal(compiledMarked, 1);
+    assert.match(compiledOut, /Name=C CreatedAtStart AbsentInNetGames/);
 });

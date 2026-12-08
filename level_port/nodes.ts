@@ -923,7 +923,9 @@ export function absentInNetGames(
     //   THPS4's skate shop's standing ped crashed a network game). THUG2's own levels keep all of them out.
     // `text`'s own scripts are read, and `scripts` ({checksum: compiled code}, added after compiling:
     // script_port.appendScripts). Returns [text, nodes marked].
-    const followers = scriptsUsing(text, scripts, PATH_COMMAND_SET, null);
+    // (only what a network game runs: a path followed under `if NOT InNetGame` needs no path manager there - THUGPRO's
+    // Alcatraz bar, ALC_MoveBar - netRunningText / codeNames)
+    const followers = scriptsUsing(text, scripts, PATH_COMMAND_SET, null, true);
     let marked = 0;
     const fix = (match: Match): string => {
         const node = match.str(0);
@@ -937,27 +939,101 @@ export function absentInNetGames(
     return [sub(ELEMENT, fix, text), marked];
 }
 
+// Network-game conditions: `if InNetGame` / `if NOT InNetGame` (InMultiplayerGame alike: both true in a network game).
+const NET_CONDITIONS: ReadonlySet<number> = new Set(["InNetGame", "InMultiplayerGame"].map(checksum));
+const NET_IF_TEXT = /^\s*if\s+(!\s*|NOT\s+)?(InNetGame|InMultiplayerGame)\s*\{\s*$/i;
+
+// An open if: whether a network game skips its first branch (negated: `if NOT InNetGame`) or its else (`if InNetGame`);
+// null - not a network condition alone, or an elseif made it unknown - never skips.
+interface NetBranch {
+    negated: boolean | null;
+    inElse: boolean;
+}
+const skippedNow = (open: readonly NetBranch[]): boolean =>
+    open.some((b) => b.negated !== null && b.negated !== b.inElse);
+
+// The names compiled script code uses: where a network game runs it (`netGame`), or anywhere.
+export function codeNames(code: Uint8Array, netGame: boolean): Set<number> {
+    const used = new Set<number>();
+    const open: NetBranch[] = [];
+    let condition: number[] | null = null; // an if's condition (names; 0x39 NOT, parentheses; -1 anything else)
+    for (const [, t, p] of qb.tokens(Buffer.concat([code, Buffer.from([0])]), true)) {
+        if (t === 0x00) break;
+        if (netGame && condition !== null) {
+            if (t === 0x01 || t === 0x02) {
+                const words = condition.filter((x) => x !== 0x39 && x !== 0x0e && x !== 0x0f);
+                const net = words.length === 1 && NET_CONDITIONS.has(words[0]!);
+                open.push({
+                    negated: net ? condition.filter((x) => x === 0x39).length % 2 === 1 : null,
+                    inElse: false,
+                });
+                condition = null;
+                continue;
+            }
+            condition.push(t === 0x16 ? intFromBytesLE(p.subarray(0, 4)) : [0x39, 0x0e, 0x0f].includes(t) ? t : -1);
+        } else if (netGame && IF_TOKENS.has(t)) {
+            condition = [];
+            continue;
+        } else if (netGame && ELSE_TOKENS.has(t) && open.length) {
+            open.at(-1)!.inElse = true;
+            continue;
+        } else if (netGame && t === ELSEIF_TOKEN && open.length) {
+            open.at(-1)!.negated = null;
+            continue;
+        } else if (netGame && t === ENDIF_TOKEN) {
+            open.pop();
+            continue;
+        }
+        if (t === 0x16 && !skippedNow(open)) used.add(intFromBytesLE(p.subarray(0, 4)));
+    }
+    return used;
+}
+
+// A NeverScript script body's lines a network game runs (the branches it never takes left out - NetBranch).
+export function netRunningText(body: string): string {
+    const out: string[] = [];
+    const open: (NetBranch & { depth: number })[] = [];
+    let depth = 0;
+    for (const line of body.split("\n")) {
+        const net = NET_IF_TEXT.exec(line);
+        const top = open.at(-1);
+        if (net) {
+            if (!skippedNow(open)) out.push(line);
+            depth += 1;
+            open.push({ negated: net[1] !== undefined, inElse: false, depth });
+            continue;
+        }
+        if (top?.depth === depth && /^\s*\}\s*else\b/.test(line)) {
+            top.inElse = true;
+            if (!/^\s*\}\s*else\s*\{\s*$/.test(line)) top.negated = null; // (else if ...)
+            continue;
+        }
+        if (!skippedNow(open)) out.push(line);
+        depth += (line.match(/\{/g) ?? []).length - (line.match(/\}/g) ?? []).length;
+        while (open.length && open.at(-1)!.depth > depth) open.pop();
+    }
+    return out.join("\n");
+}
+
 export function scriptsUsing(
     text: string,
     scripts: ReadonlyMap<number, Uint8Array> | null,
     commands: ReadonlySet<number>,
     more: ReadonlyMap<number, ReadonlySet<number>> | null,
+    netGame = false,
 ): Set<number> {
     // The scripts that run one of `commands` (checksums), themselves or through scripts they name (any name a script
     // uses counts: a call, a spawned script, a parameter): `text`'s own scripts (NeverScript), `scripts`
     // ({checksum: compiled code}) and `more` (other scripts: {checksum: the names each uses} - THUG2's own,
-    // script_port.Thug2.bodies).
+    // script_port.Thug2.bodies). `netGame`: only what a network game runs - a branch it never takes (`if NOT InNetGame`'s
+    // first, `if InNetGame`'s else) names nothing.
     const calls = new Map<number, Set<number>>(); // script -> the names it uses
     for (const [name, body] of findall(SCRIPT_BLOCK, text, "tuples") as [string, string][]) {
-        calls.set(nameValue(name), new Set(findall(/#[0-9A-Fa-f]{8}\b|\b[A-Za-z_]\w*/, body).map(nameValue)));
+        const runs = netGame ? netRunningText(body) : body;
+        calls.set(nameValue(name), new Set(findall(/#[0-9A-Fa-f]{8}\b|\b[A-Za-z_]\w*/, runs).map(nameValue)));
     }
     for (const [name, code] of scripts ?? new Map<number, Uint8Array>()) {
-        const used = new Set<number>();
-        for (const [, t, p] of qb.tokens(Buffer.concat([code, Buffer.from([0])]), true)) {
-            if (t === 0x00) break;
-            if (t === 0x16) used.add(intFromBytesLE(p.subarray(0, 4)));
-        }
-        calls.set(name, new Set([...(calls.get(name) ?? []), ...used]));
+        calls.set(name, new Set([...(calls.get(name) ?? []), ...codeNames(code, netGame)]));
     }
     for (const [name, used] of more ?? new Map<number, ReadonlySet<number>>()) {
         if (!calls.has(name)) calls.set(name, new Set(used));

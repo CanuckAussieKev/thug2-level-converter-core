@@ -140,3 +140,41 @@ test("sharedDifferences: the shared level resolves to the same fields; a changed
     moved[3]!.entries[0] = [NAME("Pos"), vec(1, 0, 0)];
     assert.deepEqual(sharedDifferences(levelQb(moved), shared, "lv_NodeArray", "lv.qb"), ["node 3"]);
 });
+
+test("groundRestarts: a restart over a kill that sends the skater on to a grounded restart is the level's design (THPS3 Suburbia's TRG_Restart15)", () => {
+    // (a 200x200 floor at y 0: Floor; a kill box at y -500 under Hell: Box, flagged as a trigger 0x0040)
+    const quad = (sum: number, y: number, x0: number, flags: number) => ({
+        checksum: sum,
+        bbox: [x0, y, 0, 1, x0 + 200, y, 200, 1],
+        verts: [
+            [x0, y, 0],
+            [x0 + 200, y, 0],
+            [x0, y, 200],
+            [x0 + 200, y, 200],
+        ],
+        faces: [
+            [flags, 0, 0, 1, 2],
+            [flags, 0, 1, 3, 2],
+        ],
+    });
+    const col = {
+        objects: [quad(checksum("Floor"), 0, 0, 0), quad(checksum("Box"), -500, 1000, 0x0040)],
+    } as unknown as Parameters<typeof groundRestarts>[1];
+    const node = (name: string, pos: string, extra: string) =>
+        `    {\n        Pos=${pos}\n        Name=${name}\n${extra}    }\n`;
+    const restart = (name: string, pos: string) =>
+        node(name, pos, "        Class=Restart\n        restart_types=[Generic Multiplayer]\n");
+    const level = (target: string) =>
+        `script BoxScript {\n    SK3_KillSkater nodename=${target}\n}\nlv_NodeArray = [\n` +
+        restart("Home", "(100.0, 0.0, 100.0)") +
+        restart("Hell", "(1100.0, -100.0, 100.0)") +
+        node("Box", "(1100.0, -500.0, 100.0)", "        Class=LevelGeometry\n        TriggerScript=BoxScript\n") +
+        "]\n";
+    // (the box sends the skater home: Hell keeps its network types)
+    assert.deepEqual(groundRestarts(level("Home"), col)[1], []);
+    // (the box sends it back to Hell itself: Hell is no network spawn, the kill goes to the nearest grounded restart)
+    assert.deepEqual(groundRestarts(level("Hell"), col)[1], [
+        "  restart Hell: no ground or over a kill zone - no network spawn",
+        "  kill BoxScript: to Home, not Hell (no ground there)",
+    ]);
+});

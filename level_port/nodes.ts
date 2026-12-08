@@ -85,97 +85,99 @@ export function isKillCall(text: string): boolean {
     return text.includes("kill") && text !== "kill" && !NOT_KILLS.some((word) => text.includes(word));
 }
 
-export function killScripts(
-    nodeQ: QbFile,
-    levelQ: QbFile | null,
-    { skipGoalOnly = true }: { skipGoalOnly?: boolean } = {},
-): Map<number, string> {
-    // THPS4's trigger scripts that kill the skater (out of bounds, water): TriggerScript -> the THUG2 command that
-    // does the same (THUG2's global SK3_KillSkater / SK3_KillSkater_Water: back to a restart). A trigger script
-    // counts when it calls a script or command with "kill" in its name (ALC_KillWater, SK3_KillSkater,
-    // xxx_Kill_Plane...; not the Kill command, which removes objects, or KillSpawnedScript) that kills the skater: a
-    // level script only when it (a few calls deep) calls a skater kill itself - Junkyard's Jnk_Kill_Shck_G /
-    // Jnk_Kill_DctWrk break wood (ShatterAndDie, Kill name=...) and kill no skater, as in THPS4 and THUGPRO (round
-    // TPSCRIPTS). As in killCommands, a call that runs only while a goal is on (goalOnlyStatements) doesn't count
-    // unless skipGoalOnly is false.
-    const names: Names = new Map(levelQ ? levelQ.names : []);
-    for (const [k, v] of nodeQ.names) names.set(k, v);
-    const qs = levelQ ? [nodeQ, levelQ] : [nodeQ];
-    const owner = (script: number) => qs.find((q) => q.scripts.has(script));
-    // (null: no skater kill; else whether it's a water one)
-    const killOf = (q: QbFile, script: number, depth: number): boolean | null => {
-        const goalOnly = skipGoalOnly ? goalOnlyStatements(q.scripts.get(script) ?? [], names) : null;
-        for (const [called, line] of q.calls(script)) {
-            if (goalOnly?.has(line)) continue;
-            const text = (names.get(called) ?? "").toLowerCase();
-            if (!text.includes("kill") || !isKillCall(text)) continue;
-            const water =
-                text.includes("water") ||
-                line.some(([t, p]) => t === 0x16 && (names.get(intFromBytesLE(p)) ?? "").toLowerCase() === "water");
-            const inner = owner(called);
-            if (inner === undefined || called === script) return water;
-            if (depth >= 4) continue;
-            const k = killOf(inner, called, depth + 1);
-            if (k !== null) return water || k;
-        }
-        return null;
-    };
-    const found = new Map<number, string>();
-    for (const script of nodeQ.scripts.keys()) {
-        const water = killOf(nodeQ, script, 0);
-        if (water !== null) found.set(script, water ? "SK3_KillSkater_Water" : "SK3_KillSkater");
-    }
-    return found;
+// --- the kill a trigger script makes ----------------------------------------------------------------------------------
+//
+// A source game's trigger script followed to the skater kill it makes, as THUG2's command line: the script's statements
+// walked in order, through its if / else (a `GotParam X` condition decided by what the caller passed; one asking the
+// goal manager false - in free skate no goal is on; any other both ways, the first branch first) and into the scripts
+// it calls - the level's and the game's global ones (THPS3 Tokyo's JS_KillSkater_Tok in js_scripts.qb, THUG1 NY's
+// NY_LeavingMessage, THPS4 London's Lon_LeavingMessage, THAW Hollywood's HO_Killskater_TowerTeleport) - with their
+// parameters (`<...>`, `<name>`). The kill keeps the source's own command (normal, water, pungee - THUG2's
+// SK3_KillSkater / _Water / _Pungee -, or the skater's KillSkater member), the node it names, Bail, NoMessage, its
+// messages and fade colour, and its death sound - a wrapper's own PlaySound and death panel message before the kill
+// count as its DeathSound and message1-4 (THPS3's JS_KillSkater_Tok plays FallPungee and shows "WRONG WAY!"... before
+// SK3_Killskater_Finish; THUGPRO's tok port has `SK3_KillSkater ... deathsound=FallPungee_11 message1="WRONG WAY!"...`).
+// Round TPRULES (the user's decision 2026-12-08).
+
+type KillHow = "normal" | "water" | "pungee" | "instant";
+// (the source games' kill commands, lower case; THPS3's SK3_Killskater_Finish ends its own kills - a level wrapper
+// calling it made its sound and message first)
+const KILL_COMMANDS: ReadonlyMap<string, KillHow> = new Map([
+    ["sk3_killskater", "normal"],
+    ["sk3_killskater_water", "water"],
+    ["sk3_killskater_pungee", "pungee"],
+    ["sk3_killskater_finish", "normal"],
+    ["killskater", "instant"],
+]);
+const THUG2_KILLS: Readonly<Record<KillHow, string>> = {
+    normal: "SK3_KillSkater",
+    water: "SK3_KillSkater_Water",
+    pungee: "SK3_KillSkater_Pungee",
+    instant: "KillSkater",
+};
+// (an `if` asking these is false in free skate: no goal is on - THUGPRO's kill reading, thugpro_kills.ts, asks the same)
+const GOAL_CONDITIONS: ReadonlySet<string> = new Set([
+    "goalmanager_goalisactive",
+    "goalmanager_hasactivegoals",
+    "goalmanager_getactivegoalid",
+    "goalmanager_canstartgoal",
+]);
+// Work a kill zone's command can't carry: objects made or removed, the skater moved or sent somewhere, a goal won or
+// lost. A script that does any of it besides killing (outside a goal's own `if GoalManager_GoalIsActive` branch) is
+// ported as it is, not as a kill zone - THUG1 Florida's FL_Special_MissedCones: Kill prefix=G_SpecialCone, the skater
+// killed, then Create the goal's cones again; FL_Special2_MissedCones: the skater killed and GoalManager_LoseGoal
+// (round TPRULES).
+const WORK: ReadonlySet<string> = new Set(["create", "kill", "shatter", "teleportskatertonode", "makeskatergoto"]);
+// (a goal won, lost, edited... - not its questions: GoalManager_GoalIsActive, GoalManager_GetGoalParams)
+const isWork = (t: string): boolean =>
+    WORK.has(t) || (t.startsWith("goalmanager_") && !GOAL_CONDITIONS.has(t) && !t.startsWith("goalmanager_get"));
+const K = {
+    nodename: checksum("nodename"),
+    node: checksum("node"),
+    bail: checksum("Bail"),
+    noMessage: checksum("NoMessage"),
+    water: checksum("water"),
+    deathSound: checksum("DeathSound"),
+    messages: ["message1", "message2", "message3", "message4"].map(checksum),
+    colour: ["r", "g", "b"].map(checksum),
+    deathPanel: checksum("panel_message_death"),
+};
+
+// THUG2's sounds a kill may play by name: those always loaded - Data\sounds\Shared and \Skater, the folders THUG2's own
+// kill scripts play from (FallWater, FallPungee_11, BailBodyPunch01_11, BailSlap01, BailBodyFall01). Set by a converter
+// from its --thug2 folder (useThug2Sounds); none: kills keep no DeathSound.
+let SOUNDS: Map<string, string> | null = null;
+
+function caselessChild(dir: string, name: string): string | null {
+    if (!fs.existsSync(dir)) return null;
+    const found = fs.readdirSync(dir).find((e) => e.toLowerCase() === name.toLowerCase());
+    return found === undefined ? null : path.join(dir, found);
 }
 
-// The kill call's parameters kept (THUG2's SK3_KillSkater takes the same: the restart to go back to, the messages, the
-// fade colour, bail; THUG1's own death sounds aren't in THUG2).
-export const KILL_VALUES: ReadonlySet<string> = new Set([
-    "nodename",
-    "node",
-    "message1",
-    "message2",
-    "message3",
-    "message4",
-    "r",
-    "g",
-    "b",
-]);
-export const KILL_FLAGS: ReadonlySet<string> = new Set(["bail", "nomessage"]);
-
-export function killArgs(
-    line: Statement,
-    restarts: { has(value: number): boolean },
-    names: ReadonlyMap<number, string>,
-): Map<string, string> {
-    // The parameters of a kill call (a statement's tokens after the called name) that THUG2's SK3_KillSkater takes,
-    // as {key: NeverScript text}: nodename (node= too) only when it names a restart, messages, colour, Bail /
-    // NoMessage.
-    const args = new Map<string, string>();
-    let i = 1;
-    while (i < line.length) {
-        const [t, payload] = line[i]!;
-        if (t === 0x16) {
-            const keyText = (names.get(intFromBytesLE(payload)) ?? "").toLowerCase();
-            if (i + 2 < line.length && line[i + 1]![0] === 0x07) {
-                const [vt, vp] = line[i + 2]!;
-                if ((keyText === "nodename" || keyText === "node") && vt === 0x16) {
-                    const node = intFromBytesLE(vp);
-                    if (restarts.has(node)) args.set("nodename", `nodename=${qb.nameText(node, names)}`);
-                } else if (KILL_VALUES.has(keyText) && vt === 0x1b) {
-                    const text = decodeLatin1(qb.rstripNul(vp)).replaceAll("\\", "\\\\").replaceAll('"', '\\"');
-                    args.set(keyText, `${keyText}="${text}"`);
-                } else if (KILL_VALUES.has(keyText) && vt === 0x17) {
-                    args.set(keyText, `${keyText}=${intFromBytesLE(vp, true)}`);
-                }
-                i += 3;
-                continue;
-            }
-            if (KILL_FLAGS.has(keyText)) args.set(keyText, keyText === "bail" ? "Bail" : "NoMessage");
-        }
-        i += 1;
+export function useThug2Sounds(thug2: string | null): void {
+    if (thug2 === null) {
+        SOUNDS = null;
+        return;
     }
-    return args;
+    const sounds = new Map<string, string>();
+    const data = caselessChild(thug2, "Data");
+    const top = data === null ? null : caselessChild(data, "sounds");
+    for (const folder of ["Shared", "Skater"]) {
+        const dir = top === null ? null : caselessChild(top, folder);
+        if (dir === null) continue;
+        for (const file of fs.readdirSync(dir, { recursive: true }) as string[]) {
+            const base = path.basename(file);
+            if (base.toLowerCase().endsWith(".snd")) sounds.set(base.slice(0, -4).toLowerCase(), base.slice(0, -4));
+        }
+    }
+    SOUNDS = sounds;
+}
+
+export function thug2Sound(name: string): string | null {
+    // The THUG2 sound a source game's sound name is: the same name, or THUG2's _11 one (THPS3's FallPungee is THUG2's
+    // FallPungee_11, as THUGPRO's Tokyo has it); null when THUG2 has neither always loaded.
+    if (SOUNDS === null) return null;
+    return SOUNDS.get(name.toLowerCase()) ?? SOUNDS.get(`${name.toLowerCase()}_11`) ?? null;
 }
 
 // The if / else / elseif / endif tokens: THUG2's and THAW's (0x47 / 0x48 / 0x27 / 0x28) and THPS3's (0x25 / 0x26).
@@ -184,162 +186,411 @@ const ELSE_TOKENS: ReadonlySet<number> = new Set([0x48, 0x26]);
 const ELSEIF_TOKEN = 0x27;
 const ENDIF_TOKEN = 0x28;
 
-export function goalOnlyStatements(lines: readonly Statement[], names: ReadonlyMap<number, string>): Set<Statement> {
-    // The statements of a script that run only while a goal is on: those in the first branch of an
-    // `if GoalManager_GoalIsActive ...` (or of an elseif asking it), not in its else. THAW's goal boundaries kill the
-    // skater only there - Downtown's Line03, the wall round the Olivera plaza, calls DT_Bell_Kill_Skater_Respawn:
-    // `if GoalManager_GoalIsActive Name=Z_DT_Goal_Gaps20 KillSkater Node=Z_DT_TRG_Goal_Bell_Restart01 ... endif`
-    // (and the same for Z_DT_Goal_Counter3) - and in free skate no goal is on.
-    const asksGoal = (line: Statement): boolean => {
-        const [, first] = line;
-        return (
-            first !== undefined &&
-            first[0] === 0x16 &&
-            (names.get(intFromBytesLE(first[1])) ?? "").toLowerCase() === "goalmanager_goalisactive"
-        );
-    };
-    const open: { goal: boolean; inElse: boolean }[] = [];
-    const out = new Set<Statement>();
+type Step = { line: Statement } | { cond: Statement; yes: Step[]; no: Step[] };
+
+function logicalLines(lines: readonly Statement[]): Statement[] {
+    // A script's statements with the ones a { } / [ ] goes on over joined (THAW's `Sk3_KillSkater {nodename=...` and
+    // the message lines after it).
+    const out: Statement[] = [];
+    let current: Statement = [];
+    let depth = 0;
     for (const line of lines) {
+        for (const [t] of line) {
+            if (t === 0x03 || t === 0x05) depth++;
+            else if ((t === 0x04 || t === 0x06) && depth > 0) depth--;
+        }
+        current.push(...line);
+        if (depth === 0) {
+            out.push(current);
+            current = [];
+        }
+    }
+    if (current.length) out.push(current);
+    return out;
+}
+
+function steps(lines: readonly Statement[]): Step[] {
+    // A script's statements as a tree of its if / else branches.
+    const root: Step[] = [];
+    const open: { step: { cond: Statement; yes: Step[]; no: Step[] }; inElse: boolean; chained: boolean }[] = [];
+    const into = (): Step[] => {
+        const top = open.at(-1);
+        return top === undefined ? root : top.inElse ? top.step.no : top.step.yes;
+    };
+    for (const line of logicalLines(lines)) {
         const head = line[0]?.[0];
         if (head !== undefined && IF_TOKENS.has(head)) {
-            open.push({ goal: asksGoal(line), inElse: false });
-            continue;
-        }
-        const top = open.at(-1);
-        if (head !== undefined && ELSE_TOKENS.has(head) && top) {
-            top.inElse = true;
-            continue;
-        }
-        if (head === ELSEIF_TOKEN && top) {
-            top.goal = asksGoal(line);
-            top.inElse = false;
-            continue;
-        }
-        if (head === ENDIF_TOKEN) {
+            const step = { cond: line.slice(1), yes: [], no: [] };
+            into().push(step);
+            open.push({ step, inElse: false, chained: false });
+        } else if (head !== undefined && ELSE_TOKENS.has(head) && open.length) {
+            open.at(-1)!.inElse = true;
+        } else if (head === ELSEIF_TOKEN && open.length) {
+            open.at(-1)!.inElse = true;
+            const step = { cond: line.slice(1), yes: [], no: [] };
+            into().push(step);
+            open.push({ step, inElse: false, chained: true });
+        } else if (head === ENDIF_TOKEN && open.length) {
+            while (open.length && open.at(-1)!.chained) open.pop();
             open.pop();
-            continue;
+        } else into().push({ line });
+    }
+    return root;
+}
+
+interface CallArgs {
+    values: Map<number, [number, Buffer]>; // key -> its value token
+    flags: Set<number>;
+}
+const NO_ARGS: CallArgs = { values: new Map(), flags: new Set() };
+
+function callArgs(line: Statement, from: number, caller: CallArgs): CallArgs {
+    // The parameters a call passes (the statement's tokens from `from`): key=value, flags, `<...>` (all the caller's),
+    // key=<name> (the caller's name); a { } around them counts as their own.
+    const out: CallArgs = { values: new Map(), flags: new Set() };
+    let i = from;
+    while (i < line.length) {
+        const [t, p] = line[i]!;
+        if (t === 0x2c) {
+            for (const [k, v] of caller.values) if (!out.values.has(k)) out.values.set(k, v);
+            for (const f of caller.flags) out.flags.add(f);
+        } else if (t === 0x16 && p.length === 4) {
+            const key = intFromBytesLE(p);
+            if (line[i + 1]?.[0] === 0x07) {
+                const v = line[i + 2];
+                if (v?.[0] === 0x2d && line[i + 3]?.[0] === 0x16) {
+                    const passed = caller.values.get(intFromBytesLE(line[i + 3]![1]));
+                    if (passed !== undefined) out.values.set(key, passed);
+                    i += 4;
+                    continue;
+                }
+                if (v !== undefined) out.values.set(key, [v[0], v[1]]);
+                i += 3;
+                continue;
+            }
+            out.flags.add(key);
         }
-        if (open.some((branch) => branch.goal && !branch.inElse)) out.add(line);
+        i++;
     }
     return out;
 }
 
-export function paramGuards(
-    lines: readonly Statement[],
-    names: ReadonlyMap<number, string>,
-): Map<Statement, Set<string>> {
-    // The parameters (lower case) that keep a statement from running when the caller passes them: it is in the first
-    // branch of an `if NOT GotParam X` (or in the else of an `if GotParam X`). THUG1's NY_LeavingMessage kills the
-    // skater only `if NOT GotParam DontKill`: its triggers called with DontKill (NY_JO_Tunnel01Script...) do nothing.
-    const guardOf = (line: Statement): { name: string; negated: boolean } | null => {
-        const at = line.findIndex(
-            ([t, p]) => t === 0x16 && (names.get(intFromBytesLE(p)) ?? "").toLowerCase() === "gotparam",
-        );
-        const next = line[at + 1];
-        if (at < 0 || next?.[0] !== 0x16) return null;
-        return {
-            name: (names.get(intFromBytesLE(next[1])) ?? "").toLowerCase(),
-            negated: line.slice(0, at).some(([t]) => t === 0x39),
-        };
-    };
-    const open: { guard: { name: string; negated: boolean } | null; inElse: boolean }[] = [];
-    const out = new Map<Statement, Set<string>>();
-    for (const line of lines) {
-        const head = line[0]?.[0];
-        if (head !== undefined && IF_TOKENS.has(head)) {
-            open.push({ guard: guardOf(line), inElse: false });
-            continue;
-        }
-        const top = open.at(-1);
-        if (head !== undefined && ELSE_TOKENS.has(head) && top) {
-            top.inElse = true;
-            continue;
-        }
-        if (head === ELSEIF_TOKEN && top) {
-            top.guard = null;
-            continue;
-        }
-        if (head === ENDIF_TOKEN) {
-            open.pop();
-            continue;
-        }
-        const guards = new Set<string>();
-        for (const b of open) if (b.guard?.name && b.guard.negated !== b.inElse) guards.add(b.guard.name);
-        if (guards.size) out.set(line, guards);
+interface KillContext {
+    sound: string | null; // a PlaySound before the kill (its name)
+    messages: string[] | null; // a death panel message's texts before the kill
+    collecting: boolean; // (THPS3's LaunchPanelMessage: its random texts on the lines after it)
+}
+
+const CONDITIONAL = "conditional";
+type Conditional = typeof CONDITIONAL;
+
+interface FoundKill {
+    how: KillHow;
+    args: CallArgs;
+    context: KillContext;
+}
+
+// (THPS3's messages start with a colour code, "&c1WRONG WAY!": THUG2's death panel has its own colour)
+const messageText = (raw: Buffer): string => decodeLatin1(qb.rstripNul(raw)).replace(/^&c\d/, "");
+
+export interface KillOptions {
+    skipGoalOnly?: boolean; // false: an `if` asking the goal manager both ways too (as before v5.2.0)
+    anyKillName?: boolean; // a call of anything with "kill" in its name no script defines is a kill (THPS4's)
+}
+
+class KillFinder {
+    private readonly qbs: readonly Pick<QbFile, "scripts">[];
+    private readonly names: ReadonlyMap<number, string>;
+    private readonly options: KillOptions;
+    private readonly trees = new Map<number, Step[]>();
+    private readonly wrappers = new Map<number, boolean>();
+
+    constructor(qbs: readonly Pick<QbFile, "scripts">[], names: ReadonlyMap<number, string>, options: KillOptions) {
+        this.qbs = qbs;
+        this.names = names;
+        this.options = options;
     }
-    return out;
+
+    private text(value: number): string {
+        return (this.names.get(value) ?? "").toLowerCase();
+    }
+
+    private lines(script: number): Statement[] | undefined {
+        for (const q of this.qbs) {
+            const lines = q.scripts.get(script);
+            if (lines !== undefined) return lines;
+        }
+        return undefined;
+    }
+
+    private tree(script: number): Step[] | undefined {
+        let t = this.trees.get(script);
+        if (t === undefined) {
+            const lines = this.lines(script);
+            if (lines === undefined) return undefined;
+            t = steps(lines);
+            this.trees.set(script, t);
+        }
+        return t;
+    }
+
+    // (a script calling a kill command itself: followed whatever its name - THUG1 NY's NY_LeavingMessage)
+    private isWrapper(script: number): boolean {
+        let w = this.wrappers.get(script);
+        if (w === undefined) {
+            w = (this.lines(script) ?? []).some((line) => {
+                const head = callHead(line);
+                if (head === null) return false;
+                const t = this.text(head[0]);
+                return KILL_COMMANDS.has(t) || (t.includes("killskater") && isKillCall(t));
+            });
+            this.wrappers.set(script, w);
+        }
+        return w;
+    }
+
+    // true / false: the branch runs or not; null: either
+    private condition(cond: Statement, args: CallArgs): boolean | null {
+        let i = 0;
+        let negated = false;
+        while (cond[i] !== undefined && (cond[i]![0] === 0x39 || cond[i]![0] === 0x0e)) {
+            if (cond[i]![0] === 0x39) negated = !negated;
+            i++;
+        }
+        const first = cond[i];
+        // (`(<SpotID = Park>)`: the caller's parameter against a value - THPS4 Kona's Kofk_Exit_Area)
+        if (
+            first?.[0] === 0x2d &&
+            cond[i + 1]?.[0] === 0x16 &&
+            cond[i + 2]?.[0] === 0x07 &&
+            cond[i + 3] !== undefined
+        ) {
+            const passed = args.values.get(intFromBytesLE(cond[i + 1]![1]));
+            if (passed === undefined) return null;
+            const [vt, vp] = cond[i + 3]!;
+            return (passed[0] === vt && passed[1].equals(vp)) !== negated;
+        }
+        if (first?.[0] !== 0x16) return null;
+        const t = this.text(intFromBytesLE(first[1]));
+        let value: boolean | null = null;
+        if (t === "gotparam" && cond[i + 1]?.[0] === 0x16) {
+            const param = intFromBytesLE(cond[i + 1]![1]);
+            value = args.flags.has(param) || args.values.has(param);
+        } else if (GOAL_CONDITIONS.has(t) && this.options.skipGoalOnly !== false) value = false;
+        return value === null ? null : value !== negated;
+    }
+
+    killOf(script: number, args: CallArgs, depth = 0): FoundKill | null {
+        const k = this.follow(script, args, depth);
+        return k === CONDITIONAL ? null : k;
+    }
+
+    private follow(script: number, args: CallArgs, depth: number): FoundKill | Conditional | null {
+        const tree = this.tree(script);
+        if (tree === undefined) return null;
+        const k = this.walk(tree, args, { sound: null, messages: null, collecting: false }, script, depth);
+        return k !== null && k !== CONDITIONAL && this.works(tree, args) ? CONDITIONAL : k;
+    }
+
+    // (WORK in the script, either branch that may run - not a goal's: `if GoalManager_GoalIsActive ... Kill ...`)
+    private works(tree: readonly Step[], args: CallArgs): boolean {
+        return tree.some((step) => {
+            if ("cond" in step) {
+                const runs = this.condition(step.cond, args);
+                return (runs !== false && this.works(step.yes, args)) || (runs !== true && this.works(step.no, args));
+            }
+            const head = callHead(step.line);
+            return head !== null && isWork(this.text(head[0]));
+        });
+    }
+
+    // (CONDITIONAL: no kill zone, the script is ported as it is - it kills on one side of a condition not known here
+    // and does something else on the other (THPS4 Zoo's Zoo_Tram_Script: `if InMultiplayerGame Sk3_Killskater ... else
+    // TeleportSkaterToNode ...`), or does WORK besides killing)
+    private walk(
+        tree: readonly Step[],
+        args: CallArgs,
+        context: KillContext,
+        self: number,
+        depth: number,
+    ): FoundKill | Conditional | null {
+        for (const step of tree) {
+            if ("cond" in step) {
+                const runs = this.condition(step.cond, args);
+                const then = runs === false ? null : this.walk(step.yes, args, { ...context }, self, depth);
+                const otherwise = runs === true ? null : this.walk(step.no, args, { ...context }, self, depth);
+                if (then === CONDITIONAL || otherwise === CONDITIONAL) return CONDITIONAL;
+                if (runs === null && (then === null) !== (otherwise === null)) {
+                    const quiet = then === null ? step.yes : step.no;
+                    if (quiet.length) return CONDITIONAL;
+                }
+                const k = then ?? otherwise;
+                if (k !== null) return k;
+                context.collecting = false;
+                continue;
+            }
+            const k = this.statement(step.line, args, context, self, depth);
+            if (k !== null) return k;
+        }
+        return null;
+    }
+
+    private statement(
+        line: Statement,
+        args: CallArgs,
+        context: KillContext,
+        self: number,
+        depth: number,
+    ): FoundKill | Conditional | null {
+        const head = callHead(line);
+        if (head === null) {
+            // (THPS3's random death texts, a line each after the LaunchPanelMessage)
+            if (context.collecting) {
+                const texts = line.filter(([t]) => t === 0x1b).map(([, p]) => messageText(p));
+                context.messages = [...(context.messages ?? []), ...texts];
+            }
+            return null;
+        }
+        context.collecting = false;
+        const [called, from] = head;
+        const t = this.text(called);
+        if (t === "playsound" && line[from]?.[0] === 0x16) {
+            context.sound = this.names.get(intFromBytesLE(line[from]![1])) ?? null;
+            return null;
+        }
+        if (
+            (t === "launchpanelmessage" || t === "create_panel_message") &&
+            line.some(([tt, p]) => tt === 0x16 && p.length === 4 && intFromBytesLE(p) === K.deathPanel)
+        ) {
+            context.messages = line.filter(([tt]) => tt === 0x1b).map(([, p]) => messageText(p));
+            context.collecting = true;
+            return null;
+        }
+        const how = KILL_COMMANDS.get(t);
+        if (how !== undefined) return { how, args: callArgs(line, from, args), context };
+        const defined = this.lines(called) !== undefined;
+        if (defined && called !== self && depth < 4 && (isKillCall(t) || this.isWrapper(called))) {
+            const k = this.follow(called, callArgs(line, from, args), depth + 1);
+            if (k === null || k === CONDITIONAL) return k;
+            // (a script named for water killing a normal way: water - Alcatraz's ALC_KillWater)
+            const found = k.how === "normal" && t.includes("water") ? { ...k, how: "water" as const } : k;
+            const merged: KillContext = {
+                sound: found.context.sound ?? context.sound,
+                messages: found.context.messages ?? context.messages,
+                collecting: false,
+            };
+            return { ...found, context: merged };
+        }
+        if (!defined && isKillCall(t) && (t.includes("killskater") || this.options.anyKillName === true))
+            return { how: t.includes("water") ? "water" : "normal", args: callArgs(line, from, args), context };
+        return null;
+    }
+}
+
+function callHead(line: Statement): [number, number] | null {
+    // The name a statement calls and where its parameters start; `skater:` calls are the skater's (THP8's
+    // Skater:KillSkater, THUGPRO's SJ_VertKillBox); another object's are none of a kill's.
+    const [first, second, third] = line;
+    if (first?.[0] !== 0x16 || first[1].length !== 4) return null;
+    if (second?.[0] === 0x07) return null;
+    if (second?.[0] === 0x42) {
+        if (third?.[0] !== 0x16 || intFromBytesLE(first[1]) !== checksum("skater")) return null;
+        return [intFromBytesLE(third[1]), 3];
+    }
+    return [intFromBytesLE(first[1]), 1];
+}
+
+function killText(
+    found: FoundKill,
+    targets: { has(value: number): boolean },
+    names: ReadonlyMap<number, string>,
+): string {
+    // THUG2's command line for a kill: the command, the node it names (any node of the level - KillSkater's node= puts
+    // the skater at a waypoint too: THUG1 San Jose's stands, TRW_teleport_seatsA), Bail, NoMessage, DeathSound, the
+    // messages and the fade colour.
+    const { args, context } = found;
+    const how = found.how === "normal" && args.flags.has(K.water) ? "water" : found.how;
+    const words = [THUG2_KILLS[how]];
+    const target = args.values.get(K.nodename) ?? args.values.get(K.node);
+    if (target?.[0] === 0x16 && targets.has(intFromBytesLE(target[1])))
+        words.push(`${how === "instant" ? "node" : "nodename"}=${qb.nameText(intFromBytesLE(target[1]), names)}`);
+    if (how === "instant") return words.join(" ");
+    if (args.flags.has(K.bail)) words.push("Bail");
+    if (args.flags.has(K.noMessage)) words.push("NoMessage");
+    const given = args.values.get(K.deathSound);
+    const soundName = given?.[0] === 0x16 ? (names.get(intFromBytesLE(given[1])) ?? null) : context.sound;
+    const sound = soundName === null ? null : thug2Sound(soundName);
+    if (sound !== null) words.push(`DeathSound=${sound}`);
+    const quote = (s: string): string => `"${s.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+    let messages = K.messages.map((k) => {
+        const v = args.values.get(k);
+        return v?.[0] === 0x1b ? messageText(v[1]) : null;
+    });
+    if (messages.every((m) => m === null) && context.messages?.length) {
+        const texts = context.messages;
+        messages = K.messages.map((_, i) => texts[i % texts.length]!);
+    }
+    messages.forEach((m, i) => {
+        if (m !== null) words.push(`message${i + 1}=${quote(m)}`);
+    });
+    ["r", "g", "b"].forEach((c, i) => {
+        const v = args.values.get(K.colour[i]!);
+        if (v?.[0] === 0x17) words.push(`${c}=${intFromBytesLE(v[1], true)}`);
+    });
+    return words.join(" ");
+}
+
+export function killScripts(
+    nodeQ: QbFile,
+    levelQ: QbFile | null,
+    { skipGoalOnly = true }: { skipGoalOnly?: boolean } = {},
+): Map<number, string> {
+    // THPS4's trigger scripts that kill the skater (out of bounds, water): TriggerScript -> THUG2's command line for the
+    // same kill (killText). A call of anything with "kill" in its name that no level script defines counts as a kill
+    // (THPS4's own); a level script is followed (KillFinder) - Junkyard's Jnk_Kill_Shck_G / Jnk_Kill_DctWrk break wood
+    // (ShatterAndDie, Kill name=...) and kill no skater, as in THPS4 and THUGPRO (round TPSCRIPTS). The node a kill names
+    // is kept when it is a node of the level (nodeQ's NodeArray) - London's water kills name their own restarts
+    // (Lon_SB_Water06Script: `SK3_KillSkater_Water bail nodename=TRG_RE_SBWaterKill01`), kept with their Bail (round
+    // TPRULES: before, THPS4's kills kept no parameter and addKillRestarts chose another restart).
+    const names: Names = new Map(levelQ ? levelQ.names : []);
+    for (const [k, v] of nodeQ.names) names.set(k, v);
+    const targets = new Set<number>();
+    const array = typeof nodeQ.get === "function" ? nodeQ.get("NodeArray") : undefined;
+    if (Array.isArray(array))
+        for (const n of array) {
+            const name = n instanceof Struct ? n.get("Name") : undefined;
+            if (name instanceof Name) targets.add(name.value);
+        }
+    const finder = new KillFinder(levelQ ? [nodeQ, levelQ] : [nodeQ], names, { skipGoalOnly, anyKillName: true });
+    const found = new Map<number, string>();
+    for (const script of nodeQ.scripts.keys()) {
+        const k = finder.killOf(script, NO_ARGS);
+        if (k !== null) found.set(script, killText(k, targets, names));
+    }
+    return found;
 }
 
 export function killCommands(
-    // (QbFile, or anything with its scripts and calls: THAW's QbItems)
-    scriptQbs: readonly Pick<QbFile, "scripts" | "calls">[],
-    restarts: { has(value: number): boolean },
+    // (QbFile, or anything with its scripts: THAW's QbItems)
+    scriptQbs: readonly Pick<QbFile, "scripts">[],
+    targets: { has(value: number): boolean },
     names: ReadonlyMap<number, string>,
     { skipGoalOnly = true }: { skipGoalOnly?: boolean } = {},
 ): Map<number, string> {
-    // THUG1's trigger scripts that kill the skater: TriggerScript -> the THUG2 command line that does the same. A
-    // script counts when one of its statements calls something with "killskater" in its name (SK3_Killskater,
-    // Sk3_Killskater_Water, the levels' own RU_KillSkater / HI_KillSkater_LittleDogs) or a level script that does
-    // (NY_KillWater, HI_Pool_Water: goal checks around Sk3_Killskater_Water): it becomes THUG2's SK3_KillSkater
-    // (_Water when the name says water, or the level script's call does) with the call's parameters that THUG2's
-    // takes (killArgs); a level script's own kill call gives the ones the trigger script's call doesn't
-    // (HI_Pool_Water's nodename=TRG_Restart_Boardwalk). A call that runs only while a goal is on (goalOnlyStatements)
-    // doesn't count - the goals aren't ported, and in free skate no goal is on: THAW's goal boundaries (Downtown's
-    // Line03) would kill the skater in free skate, and THUG1's free-skate kills are the else branches (NY_KillWater's
-    // `else sk3_killskater_water nodename=<nodename>`, not its Special2 goal's restart). skipGoalOnly=false counts them
-    // all, as before v5.2.0.
-    const calls = (q: Pick<QbFile, "scripts" | "calls">, script: number): [number, Statement][] => {
-        const all = q.calls(script);
-        if (!skipGoalOnly) return all;
-        const goalOnly = goalOnlyStatements(q.scripts.get(script) ?? [], names);
-        return all.filter(([, line]) => !goalOnly.has(line));
-    };
-    // (a wrapper's kill guarded by `if NOT GotParam X`: a call passing X is no kill - paramGuards)
-    const wrappers = new Map<number, [boolean, Map<string, string>, Set<string>]>();
-    for (const q of scriptQbs) {
-        for (const script of q.scripts.keys()) {
-            const guards = paramGuards(q.scripts.get(script) ?? [], names);
-            for (const [called, line] of calls(q, script)) {
-                const text = (names.get(called) ?? "").toLowerCase();
-                if (text.includes("killskater") && isKillCall(text) && !wrappers.has(script)) {
-                    wrappers.set(script, [
-                        text.includes("water"),
-                        killArgs(line, restarts, names),
-                        guards.get(line) ?? new Set(),
-                    ]);
-                }
-            }
-        }
-    }
+    // THPS3's, THUG1's and THAW's trigger scripts that kill the skater: TriggerScript -> THUG2's command line for the
+    // same kill (killText). A script counts when it reaches a kill command (KillFinder): its own SK3_Killskater /
+    // Sk3_Killskater_Water..., a level's own xxx_KillSkater no script defines, or a script that does (NY_KillWater,
+    // HI_Pool_Water, Tokyo's JS_KillSkater_Tok). `targets`: the nodes a kill may name (the level's). A kill that runs
+    // only while a goal is on doesn't count (the goals aren't ported, and in free skate no goal is on: THAW's goal
+    // boundaries - Downtown's Line03 - would kill the skater in free skate); skipGoalOnly=false counts them all, as
+    // before v5.2.0. A wrapper's kill under `if NOT GotParam X` is no kill for a call passing X (THUG1 NY's DontKill).
+    const finder = new KillFinder(scriptQbs, names, { skipGoalOnly });
     const found = new Map<number, string>();
     for (const q of scriptQbs) {
         for (const script of q.scripts.keys()) {
             if (found.has(script)) continue;
-            for (const [called, line] of calls(q, script)) {
-                const text = (names.get(called) ?? "").toLowerCase();
-                if ((!text.includes("killskater") || !isKillCall(text)) && !wrappers.has(called)) continue;
-                const [wrapperWater, wrapperArgs, wrapperGuards] = wrappers.get(called) ?? [
-                    false,
-                    new Map<string, string>(),
-                    new Set<string>(),
-                ];
-                if (
-                    line
-                        .slice(1)
-                        .some(
-                            ([t, p]) =>
-                                t === 0x16 && wrapperGuards.has((names.get(intFromBytesLE(p)) ?? "").toLowerCase()),
-                        )
-                )
-                    continue;
-                const water = wrapperWater || text.includes("water");
-                const args = new Map(wrapperArgs);
-                for (const [k, v] of killArgs(line, restarts, names)) args.set(k, v);
-                const command = water ? "SK3_KillSkater_Water" : "SK3_KillSkater";
-                found.set(script, [command, ...args.values()].join(" "));
-                break;
-            }
+            const k = finder.killOf(script, NO_ARGS);
+            if (k !== null) found.set(script, killText(k, targets, names));
         }
     }
     return found;
@@ -714,6 +965,10 @@ export function addKillRestarts(
     // skater dead, never put back - seen in THUG1 Hawaii's pool) or they link different ones, the restart nearest to the
     // first trigger node that runs it. A restart's own TriggerScript runs when the skater is put there: never a kill (it
     // would put the skater back on itself forever).
+    // Round TPRULES: a kill naming a node the converted level hasn't loses the name (and is given one as above); one whose
+    // converted trigger nodes all still link the restart the source's link gives keeps no nodename - KillSkater picks
+    // the linked restart itself, as in the source game and THUGPRO's ports (THPS4 San Francisco's TnA_Shoreline01...);
+    // written out only where the converter dropped the links (THPS3's sector nodes) or the nodes disagree.
     const triggerOf = (n: Struct): number | null => {
         const t = n.get("TriggerScript");
         return t instanceof Name ? t.value : null;
@@ -728,34 +983,54 @@ export function addKillRestarts(
         if (classOf(n, names) === "restart" && position && name instanceof Name) restarts.push([position, name]);
     }
     const restartNames = new Set(restarts.map(([, n]) => n.value));
-    // (script -> the restart its trigger nodes link, null when they link none or disagree)
-    const linked = new Map<number, number | null>();
-    for (const n of linkSource) {
-        if (!(n instanceof Struct)) continue;
-        const script = triggerOf(n);
-        if (script === null || !filtered.has(script)) continue;
-        let pick: number | null = null;
-        const links = n.get("Links");
-        if (Array.isArray(links))
-            for (const l of links) {
-                const m = linkSource[Number(l)];
-                const name = m instanceof Struct ? m.get("Name") : undefined;
-                if (m instanceof Struct && classOf(m, names) === "restart" && name instanceof Name) {
-                    pick = name.value;
-                    break;
-                }
-            }
-        if (pick !== null && !restartNames.has(pick)) pick = null;
-        linked.set(script, linked.has(script) && linked.get(script) !== pick ? null : pick);
+    const nodeNames = new Set<number>();
+    for (const n of nodes) {
+        const name = n.get("Name");
+        if (name instanceof Name) nodeNames.add(name.value);
     }
-    if (!restarts.length) return filtered;
+    // (script -> the restart its trigger nodes link, null when they link none or disagree)
+    const linkedIn = (array: readonly QbValue[]): Map<number, number | null> => {
+        const linked = new Map<number, number | null>();
+        for (const n of array) {
+            if (!(n instanceof Struct)) continue;
+            const script = triggerOf(n);
+            if (script === null || !filtered.has(script)) continue;
+            let pick: number | null = null;
+            const links = n.get("Links");
+            if (Array.isArray(links))
+                for (const l of links) {
+                    const m = array[Number(l)];
+                    const name = m instanceof Struct ? m.get("Name") : undefined;
+                    if (m instanceof Struct && classOf(m, names) === "restart" && name instanceof Name) {
+                        pick = name.value;
+                        break;
+                    }
+                }
+            if (pick !== null && !restartNames.has(pick)) pick = null;
+            linked.set(script, linked.has(script) && linked.get(script) !== pick ? null : pick);
+        }
+        return linked;
+    };
+    const linked = linkedIn(linkSource);
+    const linkedHere = linkSource === nodes ? linked : linkedIn(nodes);
     const out = new Map(filtered);
-    for (const [script, command] of filtered) {
-        if (command.includes("nodename=")) continue;
+    for (const [script, given] of filtered) {
+        // (a node the converted level hasn't: not named)
+        let command = given;
+        const named = /\s(?:nodename|node)=(#?\w+)/.exec(command);
+        if (named) {
+            const text = named[1]!;
+            if (nodeNames.has(nameValue(text))) continue;
+            command = command.slice(0, named.index) + command.slice(named.index + named[0].length);
+            out.set(script, command);
+        }
+        if (!restarts.length) continue;
         let restart: Name | null = null;
         const link = linked.get(script);
-        if (link !== undefined && link !== null) restart = new Name(link);
-        else {
+        if (link !== undefined && link !== null) {
+            if (linkedHere.get(script) === link) continue; // (KillSkater's own choice: the restart its node links)
+            restart = new Name(link);
+        } else {
             let where: readonly number[] | null = null;
             for (const n of nodes) {
                 if (triggerOf(n) === script && nodePosition(n)) {
@@ -770,7 +1045,8 @@ export function addKillRestarts(
         const space = command.indexOf(" ");
         const head = space < 0 ? command : command.slice(0, space);
         const rest = space < 0 ? "" : ` ${command.slice(space + 1)}`;
-        out.set(script, `${head} nodename=${qb.nameText(restart.value, names)}${rest}`);
+        const key = head === "KillSkater" ? "node" : "nodename";
+        out.set(script, `${head} ${key}=${qb.nameText(restart.value, names)}${rest}`);
     }
     return out;
 }
@@ -1287,15 +1563,30 @@ export function groundRestarts(
     }
     const restarts = new Map<string, number[]>();
     const bad = new Set<string>();
+    const overKill = new Map<string, string>(); // (restart -> the kill script under it)
     for (const e of elements) {
         if (!search(/\bClass=Restart\b/i, e)) continue;
         const name = search(/\bName=(#?\w+)/, e);
         const p = nodePos(e);
         if (!name || !p?.length) continue;
         restarts.set(name.str(1), p);
-        const g = ground(col, p);
         // (`keep`: restarts the other game's ports have as network spawns whatever is under them - TP-68)
-        if ((g === null || (killNodes.has(g[1]) && g[2] & 0x0040)) && !keep.has(name.str(1))) bad.add(name.str(1));
+        if (keep.has(name.str(1))) continue;
+        const g = ground(col, p);
+        if (g === null) bad.add(name.str(1));
+        else if (killNodes.has(g[1]) && g[2] & 0x0040) overKill.set(name.str(1), killNodes.get(g[1])!);
+    }
+    // A restart over a kill zone whose kill sends the skater to another restart - on ground, not over a kill itself -
+    // is the level's own design, not a restart with nothing to stand on: THPS3 Suburbia's TRG_Restart15 hangs over
+    // SUB_HellBox, whose kill names TRG_Restart07 - the skater put there falls (its FlailingFall) into the box and is
+    // sent on, as in THPS3 and THUGPRO's Suburbia (round TPRULES). Only a kill naming its restart counts (a linked one
+    // isn't read here); East L.A.'s freeway kill names the CAS shop's interior, over nothing: its restarts stay bad.
+    const grounded = (target: string, self: string): boolean =>
+        nameValue(target) !== nameValue(self) &&
+        [...restarts.keys()].some((n) => nameValue(n) === nameValue(target) && !bad.has(n) && !overKill.has(n));
+    for (const [r, script] of overKill) {
+        const m = search(/\bSK3_KillSkater\w*\s+nodename=(#?\w+)/i, scripts.get(script) ?? "");
+        if (!m || !grounded(m.str(1), r)) bad.add(r);
     }
     const report: string[] = [];
     if (!bad.size) return [text, report];

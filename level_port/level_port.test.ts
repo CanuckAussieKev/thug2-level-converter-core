@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 import { Float } from "../lib/numbers.ts";
+import * as nodesModule from "./nodes.ts";
 import {
     absentInNetGames,
     addKillRestarts,
@@ -605,12 +606,174 @@ test("addKillRestarts: a kill zone's restart is the one its node links (KillSkat
         [checksum("Zone2Script"), "SK3_KillSkater Bail"],
     ]);
     const out = addKillRestarts(nodes, kills, names);
-    assert.equal(out.get(checksum("ZoneScript")), "SK3_KillSkater nodename=R_Far");
+    // (Zone still links R_Far: KillSkater picks it itself - no nodename, as the source game and THUGPRO; round TPRULES)
+    assert.equal(out.get(checksum("ZoneScript")), "SK3_KillSkater");
     assert.equal(out.get(checksum("Zone2Script")), "SK3_KillSkater nodename=R_Near Bail");
+    // (a node the converted level hasn't: its name dropped, the restart chosen as for none)
+    const missing = new Map([[checksum("Zone2Script"), "SK3_KillSkater nodename=Gone Bail"]]);
+    assert.equal(
+        addKillRestarts(nodes, missing, names).get(checksum("Zone2Script")),
+        "SK3_KillSkater nodename=R_Near Bail",
+    );
     // (links read from the source array when the converter drops them: THPS3's sector nodes)
     const unlinked = [nodes[0]!, nodes[1]!, zone("Zone", "ZoneScript", []), nodes[3]!];
     assert.equal(
         addKillRestarts(unlinked, kills, names, nodes).get(checksum("ZoneScript")),
         "SK3_KillSkater nodename=R_Far",
     );
+});
+
+// (statements for the kill tests: names, = and values)
+function line(...parts: (string | [number, Buffer])[]): Statement {
+    return parts.map((p) => {
+        if (typeof p !== "string") return p;
+        if (p === "=") return [0x07, Buffer.alloc(0)] as [number, Buffer];
+        const payload = Buffer.alloc(4);
+        payload.writeUInt32LE(checksum(p));
+        return [0x16, payload] as [number, Buffer];
+    });
+}
+const str = (text: string): [number, Buffer] => [0x1b, Buffer.from(`${text}\0`, "latin1")];
+const tok = (t: number): [number, Buffer] => [t, Buffer.alloc(0)];
+const int = (v: number): [number, Buffer] => {
+    const b = Buffer.alloc(4);
+    b.writeInt32LE(v);
+    return [0x17, b];
+};
+function scriptQb(scripts: [string, Statement[]][], words: string[]) {
+    const map = new Map(scripts.map(([n, l]) => [checksum(n), l]));
+    const names = new Map(words.map((w) => [checksum(w), w] as const));
+    for (const [n] of scripts) names.set(checksum(n), n);
+    return { q: { scripts: map }, names };
+}
+
+test("killCommands: a global wrapper's sound and death message are the kill's (THPS3 Tokyo's JS_KillSkater_Tok)", () => {
+    const { useThug2Sounds } = nodesModule;
+    const dir = fs.mkdtempSync(path.join(process.env.TEMP ?? process.env.TMPDIR ?? ".", "sounds-"));
+    try {
+        fs.mkdirSync(path.join(dir, "Data", "sounds", "Shared", "Hits"), { recursive: true });
+        fs.writeFileSync(path.join(dir, "Data", "sounds", "Shared", "Hits", "FallPungee_11.snd"), "");
+        useThug2Sounds(dir);
+        const { q, names } = scriptQb(
+            [
+                [
+                    "JS_KillSkater_Tok",
+                    [
+                        [tok(0x25), ...line("Obj_FlagNotSet", "FLAG_SKATER_KILLING")],
+                        line("PlaySound", "FallPungee"),
+                        line("LaunchPanelMessage", "properties", "=", "panel_message_death", "t2f"),
+                        [str("&c1WRONG WAY!")],
+                        [tok(0x2e), str("&c1FOCUS!")],
+                        [...line("SK3_Killskater_Finish", "poopoo", "r", "="), int(150)],
+                        [tok(0x28)],
+                    ],
+                ],
+                ["StreetScript", [line("JS_KillSkater_Tok")]],
+            ],
+            [
+                "Obj_FlagNotSet",
+                "FLAG_SKATER_KILLING",
+                "PlaySound",
+                "FallPungee",
+                "LaunchPanelMessage",
+                "properties",
+                "panel_message_death",
+                "t2f",
+                "SK3_Killskater_Finish",
+                "poopoo",
+                "r",
+            ],
+        );
+        assert.equal(
+            killCommands([q], new Set(), names).get(checksum("StreetScript")),
+            'SK3_KillSkater DeathSound=FallPungee_11 message1="WRONG WAY!" message2="FOCUS!" message3="WRONG WAY!" ' +
+                'message4="FOCUS!" r=150',
+        );
+    } finally {
+        useThug2Sounds(null);
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("killScripts: the source's restart, Bail and GotParam branch kept; a kill on one side of an unknown condition is none", () => {
+    const { q, names } = scriptQb(
+        [
+            // London: SK3_KillSkater_Water bail nodename=TRG_RE_SBWaterKill01
+            ["Water06Script", [line("SK3_KillSkater_Water", "bail", "nodename", "=", "TRG_RE_SBWaterKill01")]],
+            // Lon_LeavingMessage: if GotParam AdArch Sk3_KillSkater Bail nodename=R_Arch else Sk3_KillSkater endif
+            [
+                "Leaving",
+                [
+                    [tok(0x47), ...line("GotParam", "AdArch")],
+                    line("Sk3_KillSkater", "Bail", "nodename", "=", "R_Arch"),
+                    [tok(0x48)],
+                    line("Sk3_KillSkater"),
+                    [tok(0x28)],
+                ],
+            ],
+            ["ArchKillScript", [line("Leaving", "AdArch")]],
+            ["BridgeKillScript", [line("Leaving")]],
+            // Zoo_Tram_Script: if InMultiplayerGame Sk3_Killskater else TeleportSkaterToNode endif
+            [
+                "Tram_Kill",
+                [
+                    [tok(0x47), ...line("InMultiplayerGame")],
+                    line("Sk3_Killskater", "nodename", "=", "R_Arch"),
+                    [tok(0x48)],
+                    line("TeleportSkaterToNode", "nodename", "=", "R_Arch"),
+                    [tok(0x28)],
+                ],
+            ],
+            ["TramScript", [line("Tram_Kill")]],
+        ],
+        [
+            "SK3_KillSkater_Water",
+            "bail",
+            "Bail",
+            "nodename",
+            "TRG_RE_SBWaterKill01",
+            "GotParam",
+            "AdArch",
+            "R_Arch",
+            "Sk3_KillSkater",
+            "InMultiplayerGame",
+            "TeleportSkaterToNode",
+        ],
+    );
+    const array = [NAME_NODE("TRG_RE_SBWaterKill01"), NAME_NODE("R_Arch")];
+    const nodeQ = { ...q, names, get: (k: string) => (k === "NodeArray" ? array : undefined) } as unknown as QbFile;
+    const found = killScripts(nodeQ, null);
+    assert.equal(found.get(checksum("Water06Script")), "SK3_KillSkater_Water nodename=TRG_RE_SBWaterKill01 Bail");
+    assert.equal(found.get(checksum("ArchKillScript")), "SK3_KillSkater nodename=R_Arch Bail");
+    assert.equal(found.get(checksum("BridgeKillScript")), "SK3_KillSkater");
+    assert.equal(found.has(checksum("TramScript")), false);
+});
+
+function NAME_NODE(name: string): Struct {
+    return new Struct([[new Name(checksum("Name")), new Name(checksum(name))]]);
+}
+
+test("killCommands: a script that does other work besides killing is no kill zone (THUG1 Florida's FL_Special_MissedCones)", () => {
+    const { q, names } = scriptQb(
+        [
+            [
+                "MissedCones",
+                [
+                    line("Kill", "prefix", "=", "G_SpecialCone"),
+                    line("skater", "KillSkater", "Node", "=", "R_Cones"),
+                    line("Create", "prefix", "=", "G_SpecialCone"),
+                ],
+            ],
+            ["MissedScript", [line("MissedCones")]],
+            ["PlainScript", [line("skater", "KillSkater", "Node", "=", "R_Cones")]],
+        ],
+        ["Kill", "prefix", "G_SpecialCone", "skater", "KillSkater", "Node", "R_Cones", "Create"],
+    );
+    // (`skater:` - a member call: the colon token between)
+    for (const lines of q.scripts.values())
+        for (const l of lines)
+            if (l[0]?.[0] === 0x16 && l[0][1].readUInt32LE(0) === checksum("skater")) l.splice(1, 0, tok(0x42));
+    const kills = killCommands([q], new Set([checksum("R_Cones")]), names);
+    assert.equal(kills.has(checksum("MissedScript")), false);
+    assert.equal(kills.get(checksum("PlainScript")), "KillSkater node=R_Cones");
 });

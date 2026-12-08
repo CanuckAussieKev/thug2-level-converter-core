@@ -942,8 +942,11 @@ export interface TranslatorOptions {
 // The skater start scripts a restart node's TriggerScript sends the skater to when it is put there (THPS3's and THUG1's
 // restarts: `MakeSkaterGoto DropIn` / `MakeSkaterGoto StartSkating1`; THUG2 runs a restart's TriggerScript on the skater
 // - game/rider/rider.cpp jump_to_spawn): THUG2's own (game/skater/tricks.qb), so the call is kept although
-// MakeSkaterGoto is LEFT_OUT - THUGPRO's ports keep them too (round TPSCRIPTS).
-export const SKATER_STARTS: ReadonlySet<string> = new Set(["dropin", "startskating1"]);
+// MakeSkaterGoto is LEFT_OUT - THUGPRO's ports keep them too (round TPSCRIPTS). And FlailingFall, THUG2's falling
+// skater (tricks.qb): THPS3's restarts over a drop and its trigger planes above one send the skater there - Suburbia's
+// TRG_Restart15 over the hell box, Ship's shpsgt_TRGPlaneFlail01-04, Canada's lake; THUGPRO's Suburbia and Ship keep
+// it (round TPRULES).
+export const SKATER_STARTS: ReadonlySet<string> = new Set(["dropin", "startskating1", "flailingfall"]);
 
 function skaterStart(text: string, toks: readonly Tok[], nameText: (n: number) => string): boolean {
     if (text !== "makeskatergoto") return false;

@@ -29,7 +29,15 @@ export const KEEP_CLASSES: ReadonlySet<string> = new Set([
     "genericnode",
 ]);
 export const GENERIC_TYPES: ReadonlySet<string> = new Set(["crown"]); // GenericNode kept: KOTH crowns
-// Keys and flags kept on a node; everything else (TriggerScript, models, ped / object settings...) goes.
+// Keys and flags kept on a node; everything else (TriggerScript, models, ped / object settings...) goes. Round FIX: every
+// key / flag THUG2's engine reads from these classes' nodes is kept as the source has it (THUGPRO's ports keep them too):
+// - LightGroup: a level geometry / level object node's sector light group (ParseNodeArray 0x005A34E0,
+//   src/game/commands/node_object_cfuncs.cpp set_up_level_geometry and the LevelObject branch - 0x7E4813A7);
+// - Occluder: level geometry made an occluder, switched off for drawing and collision (set_up_level_geometry,
+//   create_from_node - 0x4E549FE1);
+// - LipOverride, DefaultLine, HangLeft, HangRight, NoClimbing: a rail node's flags (GrindRailHub::append_vertex
+//   0x0057D090, src/engine/objects/rail_manager.cpp) - the lip angle override, the branch taken at a junction, the
+//   side a skater may hang from, no hanging / shimmying at all.
 export const KEEP_KEYS: ReadonlySet<string> = new Set([
     "position",
     "angles",
@@ -42,12 +50,19 @@ export const KEEP_KEYS: ReadonlySet<string> = new Set([
     "links",
     "cluster",
     "collisionmode",
+    "lightgroup",
 ]);
 export const KEEP_FLAGS: ReadonlySet<string> = new Set([
     "createdatstart",
     "trickobject",
     "absentinnetgames",
     "netenabled",
+    "occluder",
+    "lipoverride",
+    "defaultline",
+    "hangleft",
+    "hangright",
+    "noclimbing",
 ]);
 const KEYS: ReadonlySet<number> = new Set([...KEEP_KEYS].map(checksum));
 const FLAGS: ReadonlySet<number> = new Set([...KEEP_FLAGS].map(checksum));
@@ -1254,7 +1269,13 @@ export function absentInNetGames(
         if (!search(/\bCreatedAtStart\b/, node) || search(/\bAbsentInNetGames\b/, node)) return node;
         const script = search(/\bTriggerScript=(#?\w+)/, node);
         const follows = script !== null && followers.has(nameValue(script.str(1)));
-        if (!follows && !search(/\bClass=(Pedestrian|Vehicle)\b/i, node)) return node;
+        // (round FIX: a vehicle only with a skeleton - the animations a network game hasn't; THUG2's vehicle without one,
+        // car_add_components, makes no animation component. THUG1 Hollywood's TRG_SE_JO_Qp_Ghost - a skitch node locked to
+        // the moving quarter pipe, carrying its squash kill - is in network games in THUG1 and THUGPRO.)
+        const animated =
+            search(/\bClass=Pedestrian\b/i, node) !== null ||
+            (search(/\bClass=Vehicle\b/i, node) !== null && search(/\bskeletonName=/i, node) !== null);
+        if (!follows && !animated) return node;
         marked += 1;
         return sub(/\bCreatedAtStart\b/, "CreatedAtStart AbsentInNetGames", node, 1);
     };

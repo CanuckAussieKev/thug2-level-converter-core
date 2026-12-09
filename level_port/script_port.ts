@@ -932,6 +932,10 @@ export interface TranslatorOptions {
     // names of LEFT_OUT or of leftOutPrefixes this game's scripts may use (THUG1's LoadSound: THUG2 has its sounds;
     // its GoalManager_HasWonGoal conditions: THUG2's own command).
     keptIn?: Iterable<string>;
+    // scripts that keep their own skater kills (KILL_COMMANDS_KEPT): kills no node triggers - the kill pass writes only
+    // the trigger nodes' - spawned or called by another script (THUG1 Hollywood's SE_SqushPlayer, the moving quarter
+    // pipe's squash rect). Round FIX.
+    ownKills?: Iterable<number>;
     // `not` conditions looked into, and a condition naming anything left out is false (THUG1's).
     strictConditions?: boolean;
     // sector name prefixes (any case) that must stay drawn: Invisible / Kill with a prefix= overlapping one are left
@@ -954,6 +958,9 @@ function skaterStart(text: string, toks: readonly Tok[], nameText: (n: number) =
     return target !== undefined && target.t === 0x16 && SKATER_STARTS.has(nameText(target.name()!).toLowerCase());
 }
 
+// The skater kills an ownKills script keeps (THUG2's own commands, as LEFT_OUT spells them).
+const KILL_COMMANDS_KEPT: ReadonlySet<string> = new Set(["killskater", "sk3_killskater", "sk3_killskater_water"]);
+
 export class Translator {
     readonly extraLeftOut: Set<string>;
     readonly leftOutPrefixes: string[];
@@ -966,6 +973,8 @@ export class Translator {
     readonly byName: Record<Context, Set<string>>;
     readonly animCheck: boolean;
     readonly keptIn: Set<string>;
+    readonly ownKills: Set<number>;
+    translating: number | null = null; // (the script translate() is on)
     readonly strictConditions: boolean;
     readonly shownPrefixes: string[];
     guard: Tok[] | null = null;
@@ -1023,6 +1032,7 @@ export class Translator {
         ) as Record<Context, Set<string>>;
         this.animCheck = options.animCheck ?? false;
         this.keptIn = new Set([...(options.keptIn ?? [])].map((n) => n.toLowerCase()));
+        this.ownKills = new Set(options.ownKills ?? []);
         this.strictConditions = options.strictConditions ?? false;
         this.thug2 = thug2;
         this.inheritParams = options.inheritParams ?? false;
@@ -1381,6 +1391,8 @@ export class Translator {
 
     isLeftOut(text: string): boolean {
         if (this.keptIn.has(text)) return false;
+        if (this.translating !== null && this.ownKills.has(this.translating) && KILL_COMMANDS_KEPT.has(text))
+            return false;
         return (
             LEFT_OUT.has(text) ||
             this.extraLeftOut.has(text) ||
@@ -1550,6 +1562,7 @@ export class Translator {
 
     translate(name: number, discover: boolean): Buffer {
         // The script as THUG2 bytes (0x23 name ... 0x24).
+        this.translating = name;
         const body = this.where.get(name)!.scripts.get(name)!;
         const contexts = this.contexts.get(name)!;
         const items: Item[] = [];

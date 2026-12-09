@@ -23,6 +23,7 @@ import * as pedRigs from "./ped_rigs.ts";
 import { Thug2Assets } from "./peds_cars.ts";
 import { lzssDecode } from "./prx.ts";
 import { checksum, fmtFloat, Name, nameText, QbFile, type Statement, Struct, toNs, Vector } from "./qb.ts";
+import { type Thug2, Translator } from "./script_port.ts";
 import * as tex from "./tex.ts";
 import * as thug2Col from "./thug2_col.ts";
 import * as thug2Scene from "./thug2_scene.ts";
@@ -559,6 +560,91 @@ test("absentInNetGames: a path followed only where a network game doesn't run it
     );
     assert.equal(compiledMarked, 1);
     assert.match(compiledOut, /Name=C CreatedAtStart AbsentInNetGames/);
+});
+
+test("absentInNetGames: a vehicle without a skeleton that follows no path stays in network games (round FIX)", () => {
+    // THUG1 Hollywood's TRG_SE_JO_Qp_Ghost (THUG1's SE.pre Levels\SE\SE.qb, read with NeverScript): Class=Vehicle
+    // Type=SkitchNode CreatedAtStart NoCollision NoRail NoSkitch, no AbsentInNetGames (THUGPRO's HH_scripts.prx hh.qb
+    // the same); its TriggerScript only locks it to the moving quarter pipe (Obj_LockToObject objectname=QP_Move_Up).
+    const text = [
+        "script GhostScript {",
+        "    Obj_LockToObject objectname=QP_Move_Up (0.0, 0.0, 0.0) ",
+        "}",
+        "x_NodeArray = [",
+        "    {",
+        "        Name=Ghost Class=Vehicle Type=SkitchNode CreatedAtStart NoCollision TriggerScript=GhostScript",
+        "    }",
+        "    {",
+        "        Name=Car Class=Vehicle Type=Sedan CreatedAtStart skeletonName=car_skel",
+        "    }",
+        "    {",
+        "        Name=Walker Class=Pedestrian CreatedAtStart",
+        "    }",
+        "]",
+        "",
+    ].join("\n");
+    const [out, marked] = absentInNetGames(text);
+    assert.equal(marked, 2);
+    assert.match(out, /Name=Ghost Class=Vehicle Type=SkitchNode CreatedAtStart NoCollision/);
+    assert.doesNotMatch(out, /Name=Ghost[^\n]*AbsentInNetGames/);
+    assert.match(out, /Name=Car Class=Vehicle Type=Sedan CreatedAtStart AbsentInNetGames/);
+    assert.match(out, /Name=Walker Class=Pedestrian CreatedAtStart AbsentInNetGames/);
+});
+
+test("convertNodes keeps the node flags and keys THUG2 reads: rail flags, Occluder, LightGroup (round FIX)", () => {
+    // Values as THUG1's NJ.pre Levels\NJ\NJ.qb has them (NeverScript, round AUDIT-C set 1): a RailNode with
+    // NoClimbing / HangRight / LipOverride / DefaultLine, a LevelGeometry occluder, a LevelGeometry with LightGroup=Indoor.
+    const names = new Map<number, string>();
+    for (const n of ["Class", "RailNode", "LevelGeometry", "Name", "LightGroup", "Indoor", "Model"])
+        names.set(checksum(n), n);
+    const k = (n: string) => new Name(checksum(n));
+    const rail = new Struct([
+        [k("Class"), k("RailNode")],
+        [k("Name"), k("R1")],
+        [null, k("CreatedAtStart")],
+        [null, k("NoClimbing")],
+        [null, k("HangRight")],
+        [null, k("HangLeft")],
+        [null, k("LipOverride")],
+        [null, k("DefaultLine")],
+        [null, k("SomeFlagThug2DoesntRead")],
+    ]);
+    const occluder = new Struct([
+        [k("Class"), k("LevelGeometry")],
+        [k("Name"), k("Occ")],
+        [null, k("Occluder")],
+        [null, k("CreatedAtStart")],
+    ]);
+    const lit = new Struct([
+        [k("Class"), k("LevelGeometry")],
+        [k("Name"), k("Lit")],
+        [k("LightGroup"), k("Indoor")],
+        [k("Model"), "x.mdl"],
+    ]);
+    const [out] = nodesModule.convertNodes([rail, occluder, lit], names);
+    const flags = (s: Struct) =>
+        s.entries.filter(([key]) => key === null).map(([, v]) => (v instanceof Name ? v.value : 0));
+    assert.deepEqual(
+        flags(out[0]!),
+        ["CreatedAtStart", "NoClimbing", "HangRight", "HangLeft", "LipOverride", "DefaultLine"].map(checksum),
+    );
+    assert.deepEqual(flags(out[1]!), ["Occluder", "CreatedAtStart"].map(checksum));
+    assert.deepEqual(out[2]!.get("LightGroup"), k("Indoor"));
+    assert.equal(out[2]!.get("Model"), undefined);
+});
+
+test("Translator ownKills: a script no node triggers keeps its own skater kill, no other script does (round FIX)", () => {
+    // THUG1's SE.pre SE_scripts.qb SE_SqushPlayer (NeverScript): `while { wait 15 frames; if obj_objectinrect {...}
+    // { skater:sk3_killskater nodename=TRG_02 } }` - spawned by SE_QP_Move, triggered by no node.
+    const tr = new Translator([], {} as Thug2, () => false, [], [], new Map(), {
+        ownKills: [checksum("SE_SqushPlayer")],
+    });
+    tr.translating = checksum("SE_SqushPlayer");
+    assert.equal(tr.isLeftOut("sk3_killskater"), false);
+    assert.equal(tr.isLeftOut("killskater"), false);
+    assert.equal(tr.isLeftOut("pausegame"), true);
+    tr.translating = checksum("SE_QP_Move");
+    assert.equal(tr.isLeftOut("sk3_killskater"), true);
 });
 
 test("addKillRestarts: a kill zone's restart is the one its node links (KillSkater's own choice), the nearest only without one", () => {

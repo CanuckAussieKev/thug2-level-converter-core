@@ -1,0 +1,84 @@
+// NOT ORIGINAL - tests of path_spawns.ts with values read by hand from the node arrays below (round FIX2, R5).
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { dropSpawns, pathContexts, planSpawns, spawnEntries, walkerContext } from "./path_spawns.ts";
+import { checksum, Name, type QbValue, Struct } from "./qb.ts";
+import { OBJECT, PED, VEHICLE } from "./script_port.ts";
+
+const names = new Map<number, string>();
+const nm = (text: string): Name => {
+    names.set(checksum(text), text);
+    return new Name(checksum(text));
+};
+const node = (cls: string, name: string, links: number[], more: [string, QbValue][] = []): Struct =>
+    new Struct([
+        [nm("Class"), nm(cls)],
+        [nm("Name"), nm(name)],
+        ...(links.length ? ([[nm("Links"), links]] as [Name, QbValue][]) : []),
+        ...more.map(([k, v]): [Name, QbValue] => [nm(k), v]),
+    ]);
+
+// 0 a car -> 1 W1 (spawns Car_Accel01 with params) -> 2 W2 (spawns Nothing_Here) ;  3 a ped -> 2 ;  4 W3 (spawns
+// Car_Accel01, no walker links to it); 5 W4 (no script)
+const array: QbValue[] = [
+    node("Vehicle", "Car1", [1]),
+    node(
+        "Waypoint",
+        "W1",
+        [2],
+        [
+            ["SpawnObjScript", nm("Car_Accel01")],
+            ["params", new Struct([[nm("speed"), 30]])],
+        ],
+    ),
+    node("Waypoint", "W2", [], [["SpawnObjScript", nm("Nothing_Here")]]),
+    node("Pedestrian", "Ped1", [2]),
+    node("Waypoint", "W3", [], [["SpawnObjScript", nm("Car_Accel01")]]),
+    node("Waypoint", "W4", []),
+];
+const accel = checksum("Car_Accel01");
+
+test("a walker's context: vehicle, ped, game object, bouncy level object", () => {
+    assert.equal(walkerContext(array[0] as Struct, names), VEHICLE);
+    assert.equal(walkerContext(array[3] as Struct, names), PED);
+    assert.equal(walkerContext(node("GameObject", "G", []), names), OBJECT);
+    assert.equal(walkerContext(array[1] as Struct, names), null);
+});
+
+test("pathContexts: the kinds of walker whose Links reach a waypoint", () => {
+    const c = pathContexts(array, names);
+    assert.deepEqual([...c.get(checksum("W1"))!], [VEHICLE]); // (the car links to W1)
+    assert.deepEqual([...c.get(checksum("W2"))!].sort(), [PED, VEHICLE]); // (the car along W1, the ped directly)
+    assert.equal(c.has(checksum("W3")), false);
+});
+
+test("planSpawns / dropSpawns: a script every walker can run is kept with its params, the others go", () => {
+    // Car_Accel01 runs on cars only; nothing else exists
+    const usable = (script: number, context: string): boolean => script === accel && context === VEHICLE;
+    const plan = planSpawns(array, names, usable);
+    // W1: walked by the car only -> kept; W2: Nothing_Here -> dropped; W3: no walker links -> OBJECT, which can't -> dropped
+    assert.equal(plan.kept, 1);
+    assert.deepEqual(plan.roots, [[accel, VEHICLE]]);
+    assert.deepEqual(
+        [...plan.drop].map((n) => (n.get("Name") as Name).value).sort(),
+        [checksum("W2"), checksum("W3")].sort(),
+    );
+    // the plan changed nothing
+    assert.ok((array[2] as Struct).get("SpawnObjScript") instanceof Name);
+    assert.equal(dropSpawns(plan), 2);
+    assert.equal((array[2] as Struct).get("SpawnObjScript"), undefined);
+    assert.equal((array[4] as Struct).get("SpawnObjScript"), undefined);
+    assert.equal((array[2] as Struct).get("Name") instanceof Name, true);
+    assert.ok((array[1] as Struct).get("params") instanceof Struct); // (W1 keeps both)
+});
+
+test("spawnEntries: the script and its params, only when there is a script", () => {
+    const entries = spawnEntries(array[1] as Struct);
+    assert.deepEqual(
+        entries.map(([k]) => names.get(k.value)),
+        ["SpawnObjScript", "params"],
+    );
+    assert.deepEqual(spawnEntries(array[5] as Struct), []);
+    assert.deepEqual(spawnEntries(node("Waypoint", "P", [], [["params", new Struct([])]])), []);
+});

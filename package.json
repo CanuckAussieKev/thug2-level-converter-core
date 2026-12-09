@@ -80,6 +80,10 @@
       "types": "./level_port/ped_rigs.ts",
       "default": "./level_port/ped_rigs.js"
     },
+    "./level_port/path_spawns.ts": {
+      "types": "./level_port/path_spawns.ts",
+      "default": "./level_port/path_spawns.js"
+    },
     "./level_port/peds_cars.ts": {
       "types": "./level_port/peds_cars.ts",
       "default": "./level_port/peds_cars.js"

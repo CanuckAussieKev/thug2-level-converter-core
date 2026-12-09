@@ -24,6 +24,7 @@ import { Float, intFromBytesLE } from "../lib/numbers.ts";
 import { unpack } from "../lib/struct.ts";
 import { decodeLatin1, hex8 } from "../lib/text.ts";
 import { FormatError } from "./binio.ts";
+import { spawnEntries } from "./path_spawns.ts";
 import * as pedRigs from "./ped_rigs.ts";
 import * as prx from "./prx.ts";
 import * as qb from "./qb.ts";
@@ -206,7 +207,15 @@ export function addPath(
     const fresh = reach.filter((i) => !b.bySource.has(i));
     for (const i of fresh) {
         const w = array[i] as Struct;
-        b.bySource.set(i, b.add(thug2Pos(w), w.get("Angles"), w.get("Name"), [b.kv("Class", "Waypoint"), ...extra]));
+        // (the script the waypoint spawns on an object arriving at it, its params: path_spawns.ts keeps the ones that can run)
+        b.bySource.set(
+            i,
+            b.add(thug2Pos(w), w.get("Angles"), w.get("Name"), [
+                b.kv("Class", "Waypoint"),
+                ...extra,
+                ...spawnEntries(w),
+            ]),
+        );
     }
     for (const i of fresh) {
         const node = array[i] as Struct;
@@ -433,6 +442,10 @@ export class Thug2Assets {
     readonly models: string;
     readonly profiles: Set<number>;
     readonly femaleRigs: Set<number>; // the profiles whose models are rigged to Ped_Female (ped_rigs.ts)
+    // The sound types of THUG2's rigid-body table (scripts/game/rigidbodysounds.qb, RigidBodySounds): a bouncy
+    // object's SoundType must be one of them - BodyDynamicsModule::set_sounds (0x0042EB10, rigidbody_component.cpp:296)
+    // reads the table's entry for the type and goes through null when there is none.
+    readonly soundTypes: Set<number>;
 
     constructor(thug2: string) {
         this.models = findCaseless(thug2, "Data", "models") ?? path.join(thug2, "Data", "models");
@@ -441,6 +454,12 @@ export class Thug2Assets {
         const globals = new qb.QbFile(data, "profile_ped.qb", true).globals;
         this.profiles = new Set(globals.map(([key]) => key.value));
         this.femaleRigs = pedRigs.femaleRigProfiles(globals);
+        const sounds = prx.find(path.join(thug2, "Data", "pre", "qb_scripts.prx"), "scripts/game/rigidbodysounds.qb");
+        const table =
+            sounds === null ? undefined : new qb.QbFile(sounds, "rigidbodysounds.qb", true).get("RigidBodySounds");
+        this.soundTypes = new Set(
+            table instanceof Struct ? table.entries.flatMap(([k]) => (k === null ? [] : [k.value])) : [],
+        );
     }
 
     profileExists(name: string): boolean {

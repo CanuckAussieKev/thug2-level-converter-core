@@ -1,0 +1,139 @@
+// NOT ORIGINAL - the scripts a path's waypoints spawn on the objects that arrive at them (round FIX2, R5).
+//
+// THUG2's engine: when an object that follows a path reaches a node, KinematicsModule::arrive_at_node (0x00424020,
+// src/engine/objects/motion_update.cpp:253-270) reads the node's `SpawnObjScript` (and its `params` structure) and
+// spawns that script on the object; `SwitchObjScript` replaces the running script instead. The converters used to leave
+// both keys off the waypoints they made (a script THUG2 hasn't would spawn nothing). Here a waypoint keeps them when the
+// script exists for the objects that walk the path: THUG2's own (Car_Accel01 is in game\misc\SK4_Scripts.ns), or one
+// the script port brings along (the level's own scripts), checked per kind of walker (script_port's `usable`: the
+// components the script's commands need, a THUG2 script's, are the walker's). A script nothing can run is taken off
+// again together with its `params`.
+//
+//   pathContexts   which kinds of object (script_port contexts) follow each waypoint: the objects whose Links reach it
+//                  (an object a script starts along a path has no Links to it: OBJECT, the made objects' common
+//                  context)
+//   planSpawns     per waypoint with a SpawnObjScript: the (script, context) pairs the translator must bring along and
+//                  the waypoints whose keys go (nothing is changed - a converter that runs the translator twice plans
+//                  each pass)
+//   dropSpawns     the keys taken off the waypoints of the plan
+
+import * as nodes from "./nodes.ts";
+import { checksum, Name, type QbValue, Struct } from "./qb.ts";
+import { BOUNCY, type Context, OBJECT, PED, VEHICLE } from "./script_port.ts";
+
+export const SPAWN_SCRIPT = "SpawnObjScript";
+export const SPAWN_PARAMS = "params";
+
+const isInt = (v: QbValue): v is number => typeof v === "number" && Number.isInteger(v);
+
+/** The context of an object that follows a path (a vehicle, a ped, a game object, a LevelObject), else null. */
+export function walkerContext(node: Struct, names: ReadonlyMap<number, string>): Context | null {
+    switch (nodes.classOf(node, names)) {
+        case "vehicle":
+            return VEHICLE;
+        case "pedestrian":
+            return PED;
+        case "gameobject":
+            return OBJECT;
+        case "levelobject":
+            return node.hasFlag("Bouncy") ? BOUNCY : OBJECT;
+        default:
+            return null;
+    }
+}
+
+const waypointLinks = (node: Struct, array: readonly QbValue[], names: ReadonlyMap<number, string>): number[] => {
+    const links = node.get("Links");
+    if (!Array.isArray(links)) return [];
+    return links.filter(
+        (v): v is number =>
+            isInt(v) &&
+            v >= 0 &&
+            v < array.length &&
+            array[v] instanceof Struct &&
+            nodes.classOf(array[v] as Struct, names) === "waypoint",
+    );
+};
+
+/** The kinds of walker that reach each waypoint (name checksum -> contexts), by the walkers' Links (indices into `array`). */
+export function pathContexts(array: readonly QbValue[], names: ReadonlyMap<number, string>): Map<number, Set<Context>> {
+    const out = new Map<number, Set<Context>>();
+    for (const node of array) {
+        if (!(node instanceof Struct)) continue;
+        const context = walkerContext(node, names);
+        if (context === null) continue;
+        const seen = new Set<number>();
+        const todo = waypointLinks(node, array, names);
+        while (todo.length) {
+            const i = todo.pop()!;
+            if (seen.has(i)) continue;
+            seen.add(i);
+            const waypoint = array[i] as Struct;
+            const name = waypoint.get("Name");
+            if (name instanceof Name) {
+                const set = out.get(name.value) ?? new Set<Context>();
+                set.add(context);
+                out.set(name.value, set);
+            }
+            todo.push(...waypointLinks(waypoint, array, names));
+        }
+    }
+    return out;
+}
+
+export interface SpawnPlan {
+    roots: [number, Context][]; // the scripts to bring along, with who runs them
+    drop: Set<Struct>; // the waypoints whose SpawnObjScript / params go
+    kept: number;
+}
+
+/**
+ * The plan for `array` (a node array whose Links are indices into it). `usable(script, context)`: the script can run
+ * on such an object (script_port: THUG2's with the components its commands need, or one the port brings along).
+ * `contexts`: the walkers reaching each waypoint - from this array's own nodes by default.
+ */
+export function planSpawns(
+    array: readonly QbValue[],
+    names: ReadonlyMap<number, string>,
+    usable: (script: number, context: Context) => boolean,
+    contexts: ReadonlyMap<number, ReadonlySet<Context>> = pathContexts(array, names),
+): SpawnPlan {
+    const plan: SpawnPlan = { roots: [], drop: new Set(), kept: 0 };
+    for (const node of array) {
+        if (!(node instanceof Struct) || nodes.classOf(node, names) !== "waypoint") continue;
+        const script = node.get(SPAWN_SCRIPT);
+        if (!(script instanceof Name)) continue;
+        const name = node.get("Name");
+        const who = name instanceof Name ? contexts.get(name.value) : undefined;
+        // (no walker with a Link to it: a script starts an object along the path - an object of the made kind)
+        const list: Context[] = who?.size ? [...who] : [OBJECT];
+        if (list.every((c) => usable(script.value, c))) {
+            for (const c of list) plan.roots.push([script.value, c]);
+            plan.kept += 1;
+        } else {
+            plan.drop.add(node);
+        }
+    }
+    return plan;
+}
+
+/** The keys taken off the planned waypoints; the count. */
+export function dropSpawns(plan: SpawnPlan): number {
+    for (const node of plan.drop) {
+        node.remove(SPAWN_SCRIPT);
+        node.remove(SPAWN_PARAMS);
+    }
+    return plan.drop.size;
+}
+
+/** The waypoint's spawn entries as the source has them (SpawnObjScript, params): for the converters that build a new node. */
+export function spawnEntries(node: Struct): [Name, QbValue][] {
+    const out: [Name, QbValue][] = [];
+    const wanted = new Set([SPAWN_SCRIPT, SPAWN_PARAMS].map(checksum));
+    const script = node.get(SPAWN_SCRIPT);
+    if (!(script instanceof Name)) return out;
+    for (const [key, value] of node.entries) {
+        if (key !== null && wanted.has(key.value)) out.push([key, value]);
+    }
+    return out;
+}

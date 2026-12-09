@@ -322,10 +322,17 @@ export const SECTOR_COMMANDS: ReadonlySet<string> = new Set(["visible", "invisib
 // Parameters naming a node or object (the statement is left out when the converted level hasn't it).
 export const NODE_KEYS: ReadonlySet<string> = new Set(["name", "node", "nodename", "target"]);
 
-// THPS3 names THUG2 calls otherwise (values anywhere in a statement).
+// THPS3 / THPS4 names THUG2 calls otherwise (values anywhere in a statement): the object proximity component's
+// events, which THUG2 names after the object, not the skater (src/engine/objects/object_proximity.cpp tick_frame:
+// ObjectInRadius, AnyObjectInRadius, ObjectOutofRadius, ObjectInAvoidRadius, ObjectOutofAvoidRadius). THPS3's scripts
+// use the first two; THPS4's all five (its goal pros' bounce-away: goal_utilities.qb goal_set_trigger_exceptions sets
+// SkaterInAvoidRadius - unrenamed it never fired; Cnv / Lon / Zoo scripts and its peds' too).
 export const RENAMES: Readonly<Record<string, string>> = {
     SkaterInRadius: "ObjectInRadius",
     SkaterOutOfRadius: "ObjectOutofRadius",
+    AnySkaterInRadius: "AnyObjectInRadius",
+    SkaterInAvoidRadius: "ObjectInAvoidRadius",
+    SkaterOutOfAvoidRadius: "ObjectOutofAvoidRadius",
 };
 
 // A condition that is always false (an `if` whose command is left out): GotParam of a name no script passes.

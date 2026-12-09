@@ -292,7 +292,10 @@ test("<param>:command - the skater's id as the skater's (unguarded), another as 
     tr.guard = null;
     assert.notEqual(tr.command([name("root_window"), tok(0x42), name("GetTags")], new Set([sp.NONE]), false), null);
     assert.equal(tr.guardById, true);
-    assert.deepEqual(tr.guard?.map((t) => t.name()), [checksum("root_window")]);
+    assert.deepEqual(
+        (tr.guard as sp.Tok[] | null)?.map((t) => t.name()),
+        [checksum("root_window")],
+    );
     assert.equal(tr.command([name("root_window"), tok(0x42), name("OnGround")], new Set([sp.NONE]), false), null);
 });
 
@@ -306,6 +309,19 @@ test("condition: `if inside` - our proximity ghosts' parameter, or THUG2's Insid
     assert.deepEqual(words(tr.condition([name("inside")], new Set(), false)), ["GotParam", "inside"]);
     Object.assign(tr, { proximInside: true }); // (THUG1's ProximNodes: THUG2's own, which set Inside)
     assert.deepEqual(words(tr.condition([name("inside")], new Set(), false)), ["inside"]);
+});
+
+test("RENAMES: the proximity events THPS3 / THPS4 name after the skater are the ones THUG2 posts", () => {
+    // (the event checksums THUG2's object proximity component posts - src/engine/objects/object_proximity.cpp)
+    const posted = new Map([
+        ["SkaterInRadius", 0x7048029a],
+        ["SkaterOutOfRadius", 0x91bcad1d],
+        ["AnySkaterInRadius", 0xf5b2a042],
+        ["SkaterInAvoidRadius", 0xd69bd3de],
+        ["SkaterOutOfAvoidRadius", 0x35fdafae],
+    ]);
+    assert.deepEqual(Object.keys(sp.RENAMES).sort(), [...posted.keys()].sort());
+    for (const [from, event] of posted) assert.equal(checksum(sp.RENAMES[from]!), event, from);
 });
 
 test("THUG2's C functions are data (no exe needed); the list is the exe's table when a game is there", (t) => {

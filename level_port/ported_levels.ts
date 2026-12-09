@@ -291,8 +291,10 @@ export function installFiles(game: string, overlay: string, manifest: Manifest |
         // its install) into the overlay's models folder, where the game looks for models\<name>\<name>.mdl.
         // (and the animations and skeletons a converter brings for its own people: <staging>\anims\<game>\...,
         // <staging>\skeletons\... - ped_models.ts; and the sounds it converts, <staging>\sounds\<game>\...: THAW's bouncy
-        // objects', thug2-thaw-level-converter thaw/thaw_sfx.ts - where the game reads data\sounds\<path>.snd)
-        for (const folder of ["models", "anims", "skeletons", "sounds"]) {
+        // objects', thug2-thaw-level-converter thaw/thaw_sfx.ts - where the game reads data\sounds\<path>.snd; and the
+        // streams it brings, <staging>\streams\<game>\pcm.wad + pcm.dat - THPS4's College intro: the decomp's engine adds
+        // each such pack's streams to the game's own pcm.wad index, src/engine/audio/stream.cpp)
+        for (const folder of ["models", "anims", "skeletons", "sounds", "streams"]) {
             const from = path.join(game, staging, folder);
             if (!fs.existsSync(from) || !fs.statSync(from).isDirectory()) continue;
             for (const entry of fs.readdirSync(from)) {

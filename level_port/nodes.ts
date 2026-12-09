@@ -1255,9 +1255,14 @@ export function absentInNetGames(
     // The node array (NeverScript text) with AbsentInNetGames on every CreatedAtStart node a network game can't
     // have - what the shipped levels do for such objects:
     // - one whose TriggerScript follows a path (itself or through scripts it names): no path manager there;
-    // - a pedestrian or vehicle: THUG2 loads no ped animations in network games (skutils.qb do_load_unloadable:
+    // - a pedestrian: THUG2 loads no ped animations in network games (skutils.qb do_load_unloadable:
     //   `if inNetGame { load_peds = 0 }`), and a ped's first animation reads through the missing one (0x00482BA0 -
-    //   THPS4's skate shop's standing ped crashed a network game). THUG2's own levels keep all of them out.
+    //   THPS4's skate shop's standing ped crashed a network game).
+    // A vehicle is not marked for its skeleton (round VEH2): THUG2's car_add_components (ped.qb) gives it a skeleton
+    // component but no animation component, its car physics (0x0041BE10 / 0x0041C1B0) write the bones from its speed
+    // and path, and the car skeleton is loaded at start-up (skeleton.qb skeletonload_all) - nothing reads an animation.
+    // THPS4 London's garage taxi (TRG_Lon_Car_ParkGarage01, a car skeleton) is kept as THUGPRO keeps it; a LAN host ran
+    // London with it (round VEH2).
     // `text`'s own scripts are read, and `scripts` ({checksum: compiled code}, added after compiling:
     // script_port.appendScripts). Returns [text, nodes marked].
     // (only what a network game runs: a path followed under `if NOT InNetGame` needs no path manager there - THUGPRO's
@@ -1269,12 +1274,9 @@ export function absentInNetGames(
         if (!search(/\bCreatedAtStart\b/, node) || search(/\bAbsentInNetGames\b/, node)) return node;
         const script = search(/\bTriggerScript=(#?\w+)/, node);
         const follows = script !== null && followers.has(nameValue(script.str(1)));
-        // (round FIX: a vehicle only with a skeleton - the animations a network game hasn't; THUG2's vehicle without one,
-        // car_add_components, makes no animation component. THUG1 Hollywood's TRG_SE_JO_Qp_Ghost - a skitch node locked to
-        // the moving quarter pipe, carrying its squash kill - is in network games in THUG1 and THUGPRO.)
-        const animated =
-            search(/\bClass=Pedestrian\b/i, node) !== null ||
-            (search(/\bClass=Vehicle\b/i, node) !== null && search(/\bskeletonName=/i, node) !== null);
+        // (a vehicle only when its script follows a path - round VEH2, above; THUG1 Hollywood's TRG_SE_JO_Qp_Ghost, a
+        // skitch node locked to the moving quarter pipe, carrying its squash kill, is in network games in THUG1 and THUGPRO)
+        const animated = search(/\bClass=Pedestrian\b/i, node) !== null;
         if (!follows && !animated) return node;
         marked += 1;
         return sub(/\bCreatedAtStart\b/, "CreatedAtStart AbsentInNetGames", node, 1);

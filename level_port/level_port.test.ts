@@ -562,20 +562,27 @@ test("absentInNetGames: a path followed only where a network game doesn't run it
     assert.match(compiledOut, /Name=C CreatedAtStart AbsentInNetGames/);
 });
 
-test("absentInNetGames: a vehicle without a skeleton that follows no path stays in network games (round FIX)", () => {
+test("absentInNetGames: a vehicle that follows no path stays in network games, skeleton or not (round FIX, VEH2)", () => {
     // THUG1 Hollywood's TRG_SE_JO_Qp_Ghost (THUG1's SE.pre Levels\SE\SE.qb, read with NeverScript): Class=Vehicle
     // Type=SkitchNode CreatedAtStart NoCollision NoRail NoSkitch, no AbsentInNetGames (THUGPRO's HH_scripts.prx hh.qb
     // the same); its TriggerScript only locks it to the moving quarter pipe (Obj_LockToObject objectname=QP_Move_Up).
+    // Taxi: THPS4 London's TRG_Lon_Car_ParkGarage01 (THPS4's Data\levels\Lon\Lon.qb lines 4428-4440: Class=Vehicle
+    // type=Taxi CreatedAtStart, skeletonName=car, TriggerScript=TRG_Lon_Car_ParkGarage01Script, whose only statement is
+    // Lon_GarageLighting - model lights, no path), its AbsentInNetGames taken off as THUGPRO's has it (TP-24): THUG2's
+    // car_add_components makes no animation component, so a car skeleton doesn't keep it out (round VEH2).
     const text = [
         "script GhostScript {",
         "    Obj_LockToObject objectname=QP_Move_Up (0.0, 0.0, 0.0) ",
+        "}",
+        "script TaxiScript {",
+        "    Lon_GarageLighting ",
         "}",
         "x_NodeArray = [",
         "    {",
         "        Name=Ghost Class=Vehicle Type=SkitchNode CreatedAtStart NoCollision TriggerScript=GhostScript",
         "    }",
         "    {",
-        "        Name=Car Class=Vehicle Type=Sedan CreatedAtStart skeletonName=car_skel",
+        "        Name=Taxi Class=Vehicle Type=Taxi CreatedAtStart skeletonName=car TriggerScript=TaxiScript",
         "    }",
         "    {",
         "        Name=Walker Class=Pedestrian CreatedAtStart",
@@ -584,10 +591,10 @@ test("absentInNetGames: a vehicle without a skeleton that follows no path stays 
         "",
     ].join("\n");
     const [out, marked] = absentInNetGames(text);
-    assert.equal(marked, 2);
+    assert.equal(marked, 1);
     assert.match(out, /Name=Ghost Class=Vehicle Type=SkitchNode CreatedAtStart NoCollision/);
     assert.doesNotMatch(out, /Name=Ghost[^\n]*AbsentInNetGames/);
-    assert.match(out, /Name=Car Class=Vehicle Type=Sedan CreatedAtStart AbsentInNetGames/);
+    assert.doesNotMatch(out, /Name=Taxi[^\n]*AbsentInNetGames/);
     assert.match(out, /Name=Walker Class=Pedestrian CreatedAtStart AbsentInNetGames/);
 });
 

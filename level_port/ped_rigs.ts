@@ -41,7 +41,19 @@ export const THUG1_FEMALE: Rig = {
     anims: "animload_THUG1_Ped_Female",
     reference: "THUG1_Ped_Female",
 };
-export const OWN_RIGS: readonly Rig[] = [THUG1_MALE, THUG1_FEMALE];
+// THPS4's own people (thug2-thps4-level-converter/thps4_levels/thps4_peds.ts): men and women on THPS4's one human
+// skeleton - THUG2 ships it as Data\skeletons\Ped_F.ske.xbx (THPS4's human.ske's 50 bone names, parents and mirror
+// bones, byte for byte; its rest pose THPS4's default.ska) and never loads it: the level's animation script loads it
+// under THPS4_human. The men's animations (THPS4's animload_human set) under the skeleton's name, the women's
+// (animload_Ped_F) under a reference of their own - the two sets play on the same skeleton.
+export const THPS4_MALE: Rig = { type: "Ped_From_Profile", skeleton: "THPS4_human", anims: "animload_THPS4_human" };
+export const THPS4_FEMALE: Rig = {
+    type: "Ped_F_From_Profile",
+    skeleton: "THPS4_human",
+    anims: "animload_THPS4_Ped_F",
+    reference: "THPS4_Ped_F",
+};
+export const OWN_RIGS: readonly Rig[] = [THUG1_MALE, THUG1_FEMALE, THPS4_MALE, THPS4_FEMALE];
 
 // The CAS part lists of THUG2's women (scripts\cas_ped_f.qb): a profile made of them is rigged to Ped_Female.
 const FEMALE_PARTS = ["ped_f_head", "ped_f_torso", "ped_f_legs", "ped_f_accessories"].map(checksum);
@@ -70,8 +82,8 @@ export function femaleRigProfiles(globals: readonly (readonly [Name, QbValue])[]
 }
 
 // THUG2's human skeletons in any case (THUG1's THPS5_human is one too: THUG1's own people keep it, the rest get
-// THPS6_human).
-const HUMAN_SKELETONS = new Set(["thps5_human", "thps6_human", "ped_female"].map(checksum));
+// THPS6_human; THPS4's THPS4_human likewise).
+const HUMAN_SKELETONS = new Set(["thps5_human", "thps6_human", "ped_female", "thps4_human"].map(checksum));
 const GENERIC_TYPES = new Set([MALE.type, FEMALE.type].map(checksum));
 
 export interface RigFix {

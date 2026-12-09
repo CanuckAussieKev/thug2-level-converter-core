@@ -18,6 +18,9 @@ test("skin vertex packing: weights 11/11/10 bits of 1023, normals signed 11/11/1
     }
     assert.deepEqual(thug2Scene.unpackWeights(0x000003ff), [1, 0, 0]);
     assert.equal(thug2Scene.packWeights([0.5, 0.5, 0]), 0x00100200); // (511.5 rounds to 512)
+    // (the third weight as THUG2 reads it, / 511 - 0x004D5940; THUG2's copy of THPS4's Ped_Photoguy: 1/3 as 170)
+    assert.equal(thug2Scene.packWeights([1 / 3, 1 / 3, 1 / 3]) >>> 22, 170);
+    assert.equal(thug2Scene.unpackWeights(170 << 22)[2], 170 / 511);
     // (+1 on each axis: 1023, 1023, 511)
     assert.equal(thug2Scene.packNormal([1, 1, 1]), (1023 | (1023 << 11) | (511 << 22)) >>> 0);
     assert.deepEqual(thug2Scene.unpackNormal(thug2Scene.packNormal([0, -1, 0])), [0, -1, 0]);

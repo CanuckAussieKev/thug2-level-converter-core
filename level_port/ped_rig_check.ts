@@ -39,6 +39,11 @@ export function ownRig(profile: string, node: Struct, names: ReadonlyMap<number,
         const rig: pedRigs.Rig = { type: text("Type"), skeleton: text("skeletonName"), anims: text("AnimName") };
         return reference ? { ...rig, reference } : rig;
     }
+    if (profile.startsWith("THPS4_")) {
+        // (THPS4's people - thug2-thps4-level-converter/thps4_levels/thps4_peds.ts: one skeleton, the women's
+        // animations under their own reference)
+        return node.get("ReferenceChecksum") instanceof Name ? pedRigs.THPS4_FEMALE : pedRigs.THPS4_MALE;
+    }
     if (!profile.startsWith("THUG1_")) return undefined;
     const skeleton = node.get("skeletonName");
     const text = skeleton instanceof Name ? (names.get(skeleton.value) ?? "") : "";

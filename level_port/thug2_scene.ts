@@ -380,21 +380,31 @@ const SKIN_BASE_STRIDE = 32; // (without the uvs)
 
 export interface SkinVertex {
     position: number[]; // 3f
-    weights: number[]; // 3 (the packed fields / 1023)
+    weights: number[]; // 3 (the packed fields / 1023, / 1023, / 511)
     bones: number[]; // 4 bone numbers (not x 3)
     normal: number[]; // 3
     color: number[]; // BGRA
     uvs: number[]; // 2 per uv set
 }
 
+// The packed weights as THUG2 reads them (MeshRef::set_up_skinning, 0x004D5940): the first two 11-bit fields / 1023,
+// the third (10 bits) / 511 - as the normal's z. (The third was written x 1023 until round THPS4PEDS: a vertex's third
+// weight came out twice what it was - THUG2's own copy of THPS4's Ped_Photoguy has 0.333 as 170.)
+export const THIRD_WEIGHT_SCALE = 511;
+
 export function unpackWeights(packed: number): number[] {
-    return [(packed & 0x7ff) / 1023, ((packed >>> 11) & 0x7ff) / 1023, ((packed >>> 22) & 0x3ff) / 1023];
+    return [(packed & 0x7ff) / 1023, ((packed >>> 11) & 0x7ff) / 1023, ((packed >>> 22) & 0x3ff) / THIRD_WEIGHT_SCALE];
 }
 
 export function packWeights(weights: readonly number[]): number {
-    const field = (w: number | undefined, max: number): number =>
-        Math.min(max, Math.max(0, Math.round((w ?? 0) * 1023)));
-    return (field(weights[0], 0x7ff) | (field(weights[1], 0x7ff) << 11) | (field(weights[2], 0x3ff) << 22)) >>> 0;
+    const field = (w: number | undefined, max: number, scale: number): number =>
+        Math.min(max, Math.max(0, Math.round((w ?? 0) * scale)));
+    return (
+        (field(weights[0], 0x7ff, 1023) |
+            (field(weights[1], 0x7ff, 1023) << 11) |
+            (field(weights[2], 0x3ff, THIRD_WEIGHT_SCALE) << 22)) >>>
+        0
+    );
 }
 
 export function unpackNormal(packed: number): number[] {

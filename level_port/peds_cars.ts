@@ -442,10 +442,6 @@ export class Thug2Assets {
     readonly models: string;
     readonly profiles: Set<number>;
     readonly femaleRigs: Set<number>; // the profiles whose models are rigged to Ped_Female (ped_rigs.ts)
-    // The sound types of THUG2's rigid-body table (scripts/game/rigidbodysounds.qb, RigidBodySounds): a bouncy
-    // object's SoundType must be one of them - BodyDynamicsModule::set_sounds (0x0042EB10, rigidbody_component.cpp:296)
-    // reads the table's entry for the type and goes through null when there is none.
-    readonly soundTypes: Set<number>;
 
     constructor(thug2: string) {
         this.models = findCaseless(thug2, "Data", "models") ?? path.join(thug2, "Data", "models");
@@ -454,12 +450,6 @@ export class Thug2Assets {
         const globals = new qb.QbFile(data, "profile_ped.qb", true).globals;
         this.profiles = new Set(globals.map(([key]) => key.value));
         this.femaleRigs = pedRigs.femaleRigProfiles(globals);
-        const sounds = prx.find(path.join(thug2, "Data", "pre", "qb_scripts.prx"), "scripts/game/rigidbodysounds.qb");
-        const table =
-            sounds === null ? undefined : new qb.QbFile(sounds, "rigidbodysounds.qb", true).get("RigidBodySounds");
-        this.soundTypes = new Set(
-            table instanceof Struct ? table.entries.flatMap(([k]) => (k === null ? [] : [k.value])) : [],
-        );
     }
 
     profileExists(name: string): boolean {

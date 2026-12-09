@@ -202,6 +202,100 @@ test("guardCondition: a node's object by IsAlive name=, a handed object (<ObjID>
     assert.equal(text(sp.Translator.guardCondition([tok(0x2d), name("ObjID")], 0)), "ObjectExists id = < ObjID");
 });
 
+test("guardCondition: an object made at run time (root_window:) by ObjectExists id= too", () => {
+    const names = new Map<number, string>(["ObjectExists", "id", "root_window"].map((w) => [checksum(w), w]));
+    const tr = Object.create(sp.Translator.prototype) as sp.Translator;
+    Object.assign(tr, { names });
+    const words = sp.Translator.guardCondition([name("root_window")], 0, true).map((t) =>
+        t.t === 0x16 ? tr.text(t.name()!) : "=",
+    );
+    assert.deepEqual(words, ["ObjectExists", "id", "=", "root_window"]);
+});
+
+// A Translator over no scripts, objects-mode (THPS4's), with THUG2's member table and `scripts` as THUG2's scripts.
+function memberTranslator(scripts: string[] = []): sp.Translator {
+    const [members, tableMembers] = sp.Thug2.memberTable();
+    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    Object.assign(thug2, {
+        cfuncs: new Set(CFUNC_NAMES.map(checksum)),
+        members,
+        tableMembers,
+        scripts: new Set(scripts.map(checksum)),
+        globals: new Set(),
+        uses: new Map(),
+        needs: new Map(),
+    });
+    const words = ["ObjId", "skaterId", "GetSkaterId", "Obj_GetID", "OnGround", "IsInBail", "GetTags", "root_window"];
+    const names = new Map<number, string>(words.map((w) => [checksum(w), w]));
+    const ped = checksum("TRG_Ped01");
+    return new sp.Translator([], thug2, () => true, [ped], [ped], names, {
+        objects: new Map<number, sp.ObjectContext>([
+            [checksum("Skater"), [sp.SKATER, true]],
+            [ped, [sp.OBJECT, true]],
+        ]),
+        full: true,
+    });
+}
+
+test("skaterIdLocals: GetSkaterId's ObjId and its copies, along ifs and loops, until something may set them", () => {
+    const tr = memberTranslator(["SomeScript"]);
+    const L = (n: string): sp.Tok[] => [tok(0x2d), name(n)];
+    const stmts: sp.Tok[][] = [
+        [tok(EOL)], // 0 (the default parameters)
+        [name("GetSkaterId"), tok(EOL)], // 1
+        [...L("skaterId"), tok(0x07), ...L("ObjId"), tok(EOL)], // 2
+        [tok(0x25), ...L("skaterId"), tok(0x42), name("OnGround"), tok(EOL)], // 3 if
+        [name("Obj_GetID"), tok(EOL)], // 4 (ObjId: the running object's)
+        [tok(0x26), tok(EOL)], // 5 else
+        [name("SomeScript"), tok(EOL)], // 6 (a script: anything may come back)
+        [tok(0x28), tok(EOL)], // 7 endif
+        [name("GetSkaterId"), name("skater"), tok(0x07), tok(0x17, pack("<i", 1)), tok(EOL)], // 8 (a skater's or as was)
+        [name("GetSkaterId"), tok(EOL)], // 9
+        [tok(0x20), tok(EOL)], // 10 while
+        [...L("ObjId"), tok(0x42), name("IsInBail"), tok(EOL)], // 11
+        [name("SomeScript"), tok(EOL)], // 12
+        [tok(0x21), tok(EOL)], // 13 repeat
+        [name("GetSkaterId"), tok(EOL)], // 14
+        [name("skaterId"), tok(0x07), tok(0x17, pack("<i", 0)), tok(EOL)], // 15 (skaterId = 0)
+        [tok(EOL)], // 16
+    ];
+    const states = tr.skaterIdLocals(stmts).map((s) => [...s].map((n) => tr.text(n)).sort());
+    assert.deepEqual(states[3], ["ObjId", "skaterId"]);
+    assert.deepEqual(states[4], ["ObjId", "skaterId"]);
+    assert.deepEqual(states[5], ["skaterId"]); // (the then side's end)
+    assert.deepEqual(states[6], ["ObjId", "skaterId"]); // (the else side starts from before the if)
+    assert.deepEqual(states[8], []); // (the else side's script call)
+    assert.deepEqual(states[9], []); // (GetSkaterId skater=1: as it was)
+    assert.deepEqual(states[11], []); // (the loop's way back passes the script)
+    assert.deepEqual(states[15], ["ObjId"]);
+    assert.deepEqual(states[16], ["ObjId"]);
+});
+
+test("<param>:command - the skater's id as the skater's (unguarded), another as an object's; root_window: as any object's", () => {
+    const tr = memberTranslator();
+    const L = (n: string): sp.Tok[] => [tok(0x2d), name(n)];
+    // (OnGround: the skater's core physics - no game object has it)
+    tr.skaterIds = new Set([checksum("skaterId")]);
+    tr.guard = null;
+    assert.notEqual(tr.command([...L("skaterId"), tok(0x42), name("OnGround")], new Set([sp.NONE]), false), null);
+    assert.equal(tr.guard, null);
+    assert.deepEqual(
+        tr.condition([...L("skaterId"), tok(0x42), name("IsInBail")], new Set([sp.NONE]), false).map((t) => t.t),
+        [0x2d, 0x16, 0x42, 0x16],
+    );
+    // (an id handed in: a game object's members only, run while it's there; as a condition false)
+    tr.skaterIds = new Set();
+    assert.equal(tr.command([...L("skaterId"), tok(0x42), name("OnGround")], new Set([sp.NONE]), false), null);
+    const never = tr.condition([...L("skaterId"), tok(0x42), name("IsInBail")], new Set([sp.NONE]), false);
+    assert.equal(tr.text(never[1]!.name()!), sp.NEVER);
+    // (root_window - no node: CObject's members, guarded by ObjectExists id=)
+    tr.guard = null;
+    assert.notEqual(tr.command([name("root_window"), tok(0x42), name("GetTags")], new Set([sp.NONE]), false), null);
+    assert.equal(tr.guardById, true);
+    assert.deepEqual(tr.guard?.map((t) => t.name()), [checksum("root_window")]);
+    assert.equal(tr.command([name("root_window"), tok(0x42), name("OnGround")], new Set([sp.NONE]), false), null);
+});
+
 test("condition: `if inside` - our proximity ghosts' parameter, or THUG2's Inside command (proximInside)", () => {
     const names = new Map<number, string>(["inside", "GotParam"].map((w) => [checksum(w), w]));
     const tr = Object.create(sp.Translator.prototype) as sp.Translator;

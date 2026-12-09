@@ -53,8 +53,18 @@ export const NONE = "none";
 export const PED = "ped";
 export const VEHICLE = "vehicle";
 export const BOUNCY = "bouncy";
-export type Context = typeof OBJECT | typeof SKATER | typeof NONE | typeof PED | typeof VEHICLE | typeof BOUNCY;
-const CONTEXTS: Context[] = [OBJECT, SKATER, NONE, PED, VEHICLE, BOUNCY];
+// (any object at all - a screen element, an object a script made under an id of its own: only the members every object
+// has, CObject's - GetTags / SetTags / Die...)
+export const ANY_OBJECT = "anyobject";
+export type Context =
+    | typeof OBJECT
+    | typeof SKATER
+    | typeof NONE
+    | typeof PED
+    | typeof VEHICLE
+    | typeof BOUNCY
+    | typeof ANY_OBJECT;
+const CONTEXTS: Context[] = [OBJECT, SKATER, NONE, PED, VEHICLE, BOUNCY, ANY_OBJECT];
 
 // What each context's objects have: the names of THUG2's components (level_port/thug2_members.ts, generated
 // from the exe by tools/extract_members.ts) and two names of the objects themselves - "object" (every object: CObject's
@@ -162,6 +172,7 @@ export const SAFE_COMPONENTS: Readonly<Record<Context, ReadonlySet<string>>> = {
         "skitch",
     ]),
     [BOUNCY]: new Set(["compositeobject", "object", "suspend", "rigidbody", "sound", "model"]),
+    [ANY_OBJECT]: new Set(["object"]),
 };
 // THUG2's component names (by their type checksums).
 export const COMPONENT_NAMES: readonly string[] = [
@@ -179,6 +190,7 @@ export const BY_NAME: Readonly<Record<Context, ReadonlySet<string>>> = {
     [PED]: new Set(),
     [VEHICLE]: new Set(),
     [BOUNCY]: new Set(),
+    [ANY_OBJECT]: new Set(),
 };
 
 // A converter's own context (THAW's skater: thug2-thaw-level-converter's thaw/thaw_scripts.ts), with its SAFE_COMPONENTS and BY_NAME
@@ -978,6 +990,10 @@ export class Translator {
     readonly strictConditions: boolean;
     readonly shownPrefixes: string[];
     guard: Tok[] | null = null;
+    // (the guard is a run-time object's id, not a node's: ObjectExists id= rather than IsAlive name=)
+    guardById = false;
+    // the locals holding the skater's id at the statement being translated (skaterIdLocals)
+    skaterIds: ReadonlySet<number> = new Set();
     readonly created = new Set<number>(); // objects a kept Create makes (`name:` on them is kept)
     readonly createdPrefixes = new Set<string>(); // and the prefix= of kept Creates (lower case)
     readonly referenced = new Set<number>(); // node names kept statements pass as values (discovery)
@@ -1130,9 +1146,18 @@ export class Translator {
                 this.note("object call form");
                 return null;
             }
+            if (this.skaterIds.has(toks[1]!.name()!)) {
+                // (a local holding the skater's id - GetSkaterId's ObjId, or a copy of it: skaterIdLocals - checked as
+                // the skater's member and run unguarded, as `Skater:command`: the skater is always there. THPS4's
+                // goal_got_trigger `if <skaterId>:OnGround` - a goal ped's "talk" dialog; THUG2's own goal_utilities
+                // does the same with its skaterId)
+                const kept = this.command(toks.slice(3), new Set([SKATER]), discover);
+                return kept === null ? null : [...toks.slice(0, 3), ...kept];
+            }
             const kept = this.command(toks.slice(3), new Set([OBJECT]), discover);
             if (kept === null) return null;
             this.guard = toks.slice(0, 2);
+            this.guardById = true;
             return [...toks.slice(0, 3), ...kept];
         }
         if (toks.length > 1 && toks[1]!.t === 0x42) {
@@ -1343,6 +1368,8 @@ export class Translator {
         void contexts;
         const target = toks[0]!.name();
         const found = target !== null ? this.objects.get(target) : undefined;
+        if (found === undefined && target !== null && !this.allNodeNames.has(target))
+            return this.runtimeObject(toks, discover);
         if (found === undefined) {
             this.note(`object not converted: ${target !== null ? this.text(target) : "<param>"}`);
             return null;
@@ -1355,6 +1382,23 @@ export class Translator {
         }
         const rest = this.command(toks.slice(2), new Set([context]), discover);
         return rest === null ? null : [...toks.slice(0, 2), ...rest];
+    }
+
+    runtimeObject(toks: Tok[], discover: boolean): Tok[] | null {
+        // `id:command` on an id that is no node of the level: an object made at run time under an id of its own - a
+        // screen element (THPS4's goal_got_trigger `root_window:GetTags`, as THUG2's own goal_utilities does), a
+        // panel. What it is isn't known here: only the members every object has (ANY_OBJECT: CObject's), and run only
+        // while it is there (`ObjectExists id=` - the tracker's lookup the call itself makes; THUG2 runs a missing
+        // object's command on the skater). As a condition: false (the guard).
+        if (toks[2]!.t !== 0x16) {
+            this.note("object call form");
+            return null;
+        }
+        const kept = this.command(toks.slice(2), new Set([ANY_OBJECT]), discover);
+        if (kept === null) return null;
+        this.guard = toks.slice(0, 1);
+        this.guardById = true;
+        return [...toks.slice(0, 2), ...kept];
     }
 
     checkedAnims(toks: Tok[]): Tok[] {
@@ -1410,9 +1454,10 @@ export class Translator {
             context = SKATER;
         } else if (this.objects.has(obj)) {
             context = this.objects.get(obj) as Context;
+        } else if (!this.allNodeNames.has(obj)) {
+            return this.runtimeObject(toks, discover);
         } else {
-            if (this.allNodeNames.has(obj) && !this.nodeNames.has(obj))
-                this.note(`node not converted: ${this.text(obj)}`);
+            if (!this.nodeNames.has(obj)) this.note(`node not converted: ${this.text(obj)}`);
             else this.note(`object call on: ${this.text(obj)}`);
             return null;
         }
@@ -1532,6 +1577,7 @@ export class Translator {
             return [nameTok(checksum("GotParam"), content[0]!.i), content[0]!];
         }
         this.guard = null;
+        this.guardById = false;
         let kept = content.length ? this.command(content, contexts, discover) : null;
         if (kept !== null && this.guard !== null) {
             // (a member of one of the level's objects as a condition: false - the object may not be there)
@@ -1539,6 +1585,7 @@ export class Translator {
             kept = null;
         }
         this.guard = null;
+        this.guardById = false;
         if (kept === null) return this.never(toks.length ? toks[0]!.i : 0);
         return kept;
     }
@@ -1567,6 +1614,7 @@ export class Translator {
         const contexts = this.contexts.get(name)!;
         const items: Item[] = [];
         const stmts = statements(body);
+        const skaterIds = this.objects.size ? this.skaterIdLocals(stmts) : null;
         const ifs: [number, boolean][] = [];
         const switches: Switch[] = [];
         const loops: boolean[] = []; // per open begin: whether a statement of it was left out
@@ -1578,6 +1626,7 @@ export class Translator {
             const content = st.filter((t) => !EOL.includes(t.t));
             const eol = st.filter((t) => EOL.includes(t.t)).slice(-1);
             const orig = st[0]!.i;
+            this.skaterIds = skaterIds?.[n] ?? new Set();
             if (n === 0 || !content.length) {
                 // (the default-parameters line, or an empty line)
                 for (const t of st) items.push({ kind: "tok", tok: t, orig: t.i });
@@ -1661,6 +1710,7 @@ export class Translator {
                 tokItems(content);
             } else {
                 this.guard = null;
+                this.guardById = false;
                 const kept = this.command(content, contexts, discover);
                 if (kept === null) {
                     loops.fill(true);
@@ -1676,12 +1726,16 @@ export class Translator {
                     counter += 1;
                     const number = counter;
                     items.push({ kind: "if", n: number, orig });
-                    tokItems([...Translator.guardCondition(this.guard, orig), new Tok(0x01, Buffer.alloc(0), orig)]);
+                    tokItems([
+                        ...Translator.guardCondition(this.guard, orig, this.guardById),
+                        new Tok(0x01, Buffer.alloc(0), orig),
+                    ]);
                     tokItems([...kept, new Tok(0x01, Buffer.alloc(0), orig)]);
                     items.push({ kind: "label", key: `else:${number}`, orig });
                     items.push({ kind: "label", key: `end:${number}`, orig });
                     items.push({ kind: "tok", tok: new Tok(0x28, Buffer.alloc(0), orig), orig });
                     this.guard = null;
+                    this.guardById = false;
                 } else {
                     tokItems(kept);
                 }
@@ -1689,14 +1743,138 @@ export class Translator {
             if (switches.length) switches[switches.length - 1]!.body += 1;
             for (const t of eol) items.push({ kind: "tok", tok: t, orig: t.i });
         });
+        this.skaterIds = new Set();
         if (ifs.length) throw new RangeError(`${this.text(name)}: if without endif`);
         if (switches.length) throw new RangeError(`${this.text(name)}: switch without endswitch`);
         return this.assemble(name, items);
     }
 
-    // The condition guarding `object:member` (this.guard: the object's tokens - a node's name, or `<param>`).
-    static guardCondition(guard: readonly Tok[], orig: number): Tok[] {
-        const byId = guard[0]!.t === 0x2d;
+    // The locals that hold the skater's id before each statement of a script (by its index in `stmts`): set by
+    // GetSkaterId (THUG2's 0x005AD6C0 puts the local skater's id - skater 0's with skater=0 - in ObjId; it's always
+    // there in a game) and copied by `<a> = <b>`; until something else may set them: an assignment, Obj_GetID (ObjId:
+    // the object's own id), a script called (its return may hand anything back). GetSkaterId skater=<n>, SkaterExists
+    // and GetCurrentSkaterID set ObjId to a skater's id or leave it: kept as it was. C functions that copy data into
+    // the parameters (GetTags, GoalManager_GetGoalParams) aren't counted: no THPS4 tag or goal parameter is called
+    // ObjId or skaterId. Along the script's flow: what holds on every path into a statement (both sides of an if, every
+    // case of a switch, a loop's way back and its breaks; a statement-level random, an elseif: nothing). Statement 0
+    // (the default parameters) starts with none.
+    skaterIdLocals(stmts: readonly Tok[][]): ReadonlySet<number>[] {
+        type State = Set<number> | null; // (null: no path reaches it)
+        const meet = (a: State, b: State): State =>
+            a === null ? b : b === null ? a : new Set([...a].filter((n) => b.has(n)));
+        const same = (a: State, b: State): boolean =>
+            a === b || (a !== null && b !== null && a.size === b.size && [...a].every((n) => b.has(n)));
+        const objId = checksum("ObjId");
+        const getSkater = checksum("GetSkaterId");
+        const getId = checksum("Obj_GetID");
+        const skaterArg = checksum("skater");
+        const isScript = (n: number): boolean =>
+            this.thug2.scripts.has(n) ||
+            this.provided.has(n) ||
+            (this.where.has(n) && !this.thug2.cfuncs.has(n) && !this.thug2.members.has(n));
+        // the state after a statement's (or a condition's) tokens run
+        const effect = (content: readonly Tok[], state: Set<number>): Set<number> => {
+            let k = 0;
+            while (k < content.length && (content[k]!.t === 0x39 || content[k]!.t === 0x0e)) k += 1; // (not, '(')
+            const c = content.slice(k);
+            const target =
+                c[0]?.t === 0x2d && c[2]?.t === 0x07
+                    ? c[1]!.name()
+                    : c[0]?.t === 0x16 && c[1]?.t === 0x07
+                      ? c[0]!.name()
+                      : null;
+            if (target !== null) {
+                // `<a> = <b>` / `a = <b>`: a holds the skater's id when b does; any other value: it doesn't
+                const from = c[0]!.t === 0x2d ? 3 : 2;
+                const value = c.slice(from);
+                const copied = value.length === 2 && value[0]!.t === 0x2d && state.has(value[1]!.name()!);
+                const out = new Set(state);
+                if (copied) out.add(target);
+                else out.delete(target);
+                return out;
+            }
+            const command = c[0]?.t === 0x2d && c[2]?.t === 0x42 ? c[3] : c[1]?.t === 0x42 ? c[2] : c[0];
+            const name = command?.t === 0x16 ? command.name()! : null;
+            if (name === null) return state;
+            if (name === getSkater) {
+                const at = c.indexOf(command!);
+                const args = argsOf(c.slice(at + 1));
+                const index = args.find(([key]) => key === skaterArg)?.[1];
+                if (index === undefined || (index.t === 0x17 && u32(index.p) === 0)) return new Set([...state, objId]);
+                return state;
+            }
+            if (name === getId) {
+                const out = new Set(state);
+                out.delete(objId);
+                return out;
+            }
+            return isScript(name) ? new Set() : state;
+        };
+        const before: State[] = stmts.map(() => null);
+        const back = new Map<number, State>(); // loop start -> the state at its repeat (the last pass's)
+        for (let pass = 0; pass < 32; pass++) {
+            let state: State = new Set();
+            const ifs: { pre: State; thenEnd: State; hasElse: boolean }[] = [];
+            const switches: { pre: State; ends: State[]; started: boolean; hasDefault: boolean }[] = [];
+            const loops: { at: number; breaks: State[] }[] = [];
+            const nextBack = new Map<number, State>();
+            stmts.forEach((st, n) => {
+                before[n] = state;
+                const content = st.filter((t) => !EOL.includes(t.t));
+                if (n === 0 || !content.length) return;
+                const head = content[0]!.t;
+                if (head === 0x25) {
+                    if (state !== null) state = effect(content.slice(1), state);
+                    ifs.push({ pre: state, thenEnd: null, hasElse: false });
+                } else if (head === 0x26 && ifs.length) {
+                    const top = ifs[ifs.length - 1]!;
+                    top.thenEnd = state;
+                    top.hasElse = true;
+                    state = top.pre;
+                } else if (head === 0x28 && ifs.length) {
+                    const top = ifs.pop()!;
+                    state = top.hasElse ? meet(top.thenEnd, state) : meet(top.pre, state);
+                } else if (head === 0x3c) {
+                    switches.push({ pre: state, ends: [], started: false, hasDefault: false });
+                } else if ((head === 0x3e || head === 0x3f) && switches.length) {
+                    const top = switches[switches.length - 1]!;
+                    if (top.started) top.ends.push(state);
+                    top.started = true;
+                    if (head === 0x3f) top.hasDefault = true;
+                    state = top.pre;
+                } else if (head === 0x3d && switches.length) {
+                    const top = switches.pop()!;
+                    if (top.started) top.ends.push(state);
+                    if (!top.hasDefault) top.ends.push(top.pre);
+                    state = top.ends.reduce<State>((a, b) => meet(a, b), null);
+                } else if (head === 0x20) {
+                    loops.push({ at: n, breaks: [] });
+                    state = meet(state, back.get(n) ?? null);
+                } else if (head === 0x21 && loops.length) {
+                    const top = loops.pop()!;
+                    nextBack.set(top.at, state);
+                    state = top.breaks.reduce<State>((a, b) => meet(a, b), state);
+                } else if (head === 0x22) {
+                    if (loops.length) loops[loops.length - 1]!.breaks.push(state);
+                    state = loops.length ? null : new Set();
+                } else if (head === 0x29) {
+                    state = null; // return
+                } else if (RANDOMS.includes(head) || head === 0x2e || head === 0x27 || head === 0x47 || head === 0x48) {
+                    state = new Set(); // (a random's branches, a jump, an elseif: not followed)
+                } else if (state !== null) {
+                    state = effect(content, state);
+                }
+            });
+            const stable = [...nextBack].every(([k, v]) => same(back.get(k) ?? null, v));
+            for (const [k, v] of nextBack) back.set(k, meet(back.get(k) ?? null, v) ?? v);
+            if (stable) break;
+        }
+        return before.map((s) => s ?? new Set());
+    }
+
+    // The condition guarding `object:member` (this.guard: the object's tokens - a node's name, or `<param>`; byId: an
+    // object made at run time, runtimeObject).
+    static guardCondition(guard: readonly Tok[], orig: number, byId = guard[0]!.t === 0x2d): Tok[] {
         return [
             nameTok(checksum(byId ? "ObjectExists" : "IsAlive"), orig),
             nameTok(checksum(byId ? "id" : "name"), orig),

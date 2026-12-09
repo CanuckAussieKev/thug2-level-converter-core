@@ -193,3 +193,10 @@ test("writeAdditions: a partial convert keeps the people of the levels it didn't
     });
     assert.equal(fs.readFileSync(path.join(dir, pedModels.FILE), "utf-8"), again);
 });
+
+test("appendToArray: the file's last array, closed on the line of NeverScript's __register_checksums__ list", () => {
+    const text = "a = [\n    {x}\n]\nb = [\n    {y}\n]__register_checksums__ x y\n";
+    const out = pedModels.appendToArray(text, "b", ["{z}"]);
+    assert.equal(out, "a = [\n    {x}\n]\nb = [\n    {y}\n    {z}\n]__register_checksums__ x y\n");
+    assert.equal(pedModels.appendToArray(text, "a", ["{w}"]).split("\n")[2], "    {w}");
+});

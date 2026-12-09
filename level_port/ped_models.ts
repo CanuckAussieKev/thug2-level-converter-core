@@ -108,7 +108,9 @@ export function appendToArray(text: string, list: string, entries: readonly stri
     if (!entries.length) return text;
     const start = new RegExp(`^${list} = \\[\\s*$`, "im").exec(text);
     if (start === null) throw new Error(`no ${list} = [ in the file`);
-    const close = /^\][ \t]*$/m.exec(text.slice(start.index));
+    // (the file's last array: its __register_checksums__ list on the same line - THUG2's cas_ped_f.qb
+    // ped_f_accessories, round THPS4PEDS)
+    const close = /^\](?=[ \t]*$|__register_checksums__)/m.exec(text.slice(start.index));
     if (close === null) throw new Error(`${list}: no closing ]`);
     const at = start.index + close.index;
     const added = entries.map((e) => `${e.replace(/^/gm, "    ")}\n`).join("");

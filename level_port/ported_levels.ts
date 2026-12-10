@@ -21,6 +21,9 @@
 //                 start scripts)
 //   startup_script (optional) the same for the level structure's startup_script (THUG1's: loads its sounds)
 //   goals_script  (optional) the same for the level structure's goals_script (THUG1's <LV>_Goals: its multiplayer goals)
+//   extranetanimsscript (optional) the same for the level structure's extranetanimsscript, which THUG2's load_level runs
+//                 only in a network game (where it runs no load_level_anims): the animation sets of the peds a network
+//                 game makes there (THPS4's goal pros on THPS4's rig)
 //   more_level_qbs (optional) the level structure's more_level_qbs: more .qb files the level loads (paths as the level
 //                 structure writes them, "levels\<level>\<level>_thugpro.qb")
 // and, at the top level next to `levels`, an optional `title`: the level select section's title for a converter this
@@ -64,6 +67,7 @@ export interface LevelEntry {
     setup_script?: string;
     startup_script?: string;
     goals_script?: string;
+    extranetanimsscript?: string;
     more_level_qbs?: string[];
     staging?: string;
     [key: string]: unknown;
@@ -217,6 +221,11 @@ export function levelsQbText(manifest: Manifest): string {
         if (truthy(entry.goals_script)) {
             // (run by load_level for any level: THUG1's <LV>_Goals adds the multiplayer game modes' goals)
             lines.push(`    goals_script=${entry.goals_script} `);
+        }
+        if (truthy(entry.extranetanimsscript)) {
+            // (load_level runs it only in a network game, after the particle textures - THUG2's own key, which none of
+            // its levels uses: the animation sets a network game needs, load_level_anims running only outside one)
+            lines.push(`    extranetanimsscript=${entry.extranetanimsscript} `);
         }
         if (Array.isArray(entry.more_level_qbs) && entry.more_level_qbs.length > 0) {
             // (LoadQB'd by load_level after the level's own .qb: THUGPRO's level changes, nj_thugpro.qb)

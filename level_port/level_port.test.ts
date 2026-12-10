@@ -870,3 +870,11 @@ test("killCommands: a script that does other work besides killing is no kill zon
     assert.equal(kills.has(checksum("MissedScript")), false);
     assert.equal(kills.get(checksum("PlainScript")), "KillSkater node=R_Cones");
 });
+
+test("levelsQbText: a level's extranetanimsscript in its level structure (round NETPEDS)", async () => {
+    const { levelsQbText } = await import("./ported_levels.ts");
+    const entry = { level: "kon", display: "THPS4 KONA", name: "Kona", level_num: 1, default_stats: 6, lighting: {} };
+    const text = levelsQbText({ levels: [{ ...entry, extranetanimsscript: "kon_net_anims" }] });
+    assert.match(text, /^ {4}extranetanimsscript=kon_net_anims $/m);
+    assert.doesNotMatch(levelsQbText({ levels: [entry] }), /extranetanimsscript/);
+});

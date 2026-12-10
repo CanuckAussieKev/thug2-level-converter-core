@@ -140,3 +140,86 @@ export function casEdit(additions: Additions, file: "cas_ped_m" | "cas_ped_f"): 
 export function profileEdit(additions: Additions): (text: string) => string {
     return (text) => appendGlobals(text, additions.profiles);
 }
+
+// A ported ped on its own rig in a network game (round NETPEDS - the user's decision: every ped authentic, network
+// games included). THUG2's scripts\game\ped.qb gives every ped but a pigeon the skater's rig in a network game -
+// ped_add_components' `if ((InNetGame) or (LevelIs load_sk5ed) ...)` branch: an animblender with animName
+// animload_thps6_human and a skeleton component thps6_human - and ped_init_model's `if InNetGame` the judge's model
+// (Peds/Ped_Judge/Ped_Judge.skin), because a network game loads none of a level's animation sets (Levels.qb load_level
+// runs load_level_anims only `if ! InNetGame`; skutils.qb do_load_unloadable `if inNetGame { load_peds = 0 }`: the
+// network game's smaller Netanims.pre in place of anims.pre - memory). The animblender's set is the one its structure's
+// skeletonName names (BlendChannel::configure_from_data 0x00419DD0's channel: ReferenceChecksum, else skeletonName),
+// so a ped on THPS4's rig in that branch read THPS4_human's set, unloaded there: "no animation Default in the set
+// THPS4_human" (Kona, round THPS4INTRO). A converter that loads a level's sets in a network game too (the level
+// structure's extranetanimsscript) puts NET_OWN_RIG on the peds whose sets it loads; with it ped_add_components and
+// ped_init_model run their single-player branch in a network game as well (the ped's own skeleton, animations and
+// profile model). Peds without it - THUG2's and THUGPRO's levels' - keep THUG2's network branch.
+export const NET_OWN_RIG = "NetGameOwnRig";
+
+// The block that opens on `lines[open]` (at or after column `from`): the index of the line its closing brace is on,
+// and where on it (the column of the brace that brings the depth back to 0).
+function blockEnd(lines: readonly string[], open: number, from = 0): { line: number; column: number } {
+    let depth = 0;
+    for (let i = open; i < lines.length; i++) {
+        const line = lines[i]!.replace(/"[^"]*"/g, (s) => " ".repeat(s.length)); // (braces in strings don't count)
+        for (let c = i === open ? from : 0; c < line.length; c++) {
+            if (line[c] === "{") depth++;
+            else if (line[c] === "}" && --depth === 0) return { line: i, column: c };
+        }
+    }
+    throw new Error(`ped.qb: no end to the block at line ${open + 1}`);
+}
+
+function scriptLine(lines: readonly string[], name: string): number {
+    const at = lines.findIndex((l) => l.trim().toLowerCase() === `script ${name.toLowerCase()} {`);
+    if (at < 0) throw new Error(`ped.qb: no script ${name}`);
+    return at;
+}
+
+const indent = (lines: readonly string[]): string[] => lines.map((l) => (l.trim() ? `    ${l}` : l));
+
+// THUG2's decompiled scripts\game\ped.qb with NET_OWN_RIG's branch (see there): ped_add_components' network branch
+// runs its single-player branch's statements for a ped with the flag, and ped_init_model's network branch is skipped
+// for one. Anything else in the file is unchanged; a file that already has the flag is returned as it is.
+export function netRigEdit(text: string): string {
+    if (new RegExp(`\\b${NET_OWN_RIG}\\b`).test(text)) return text;
+    const eol = text.includes("\r\n") ? "\r\n" : "\n";
+    const lines = text.split(/\r?\n/);
+    // ped_add_components: if ((InNetGame) or ...) { <net> } else { <own> }
+    //   -> if ((InNetGame) or ...) { if GotParam NetGameOwnRig { <own> } else { <net> } } else { <own> }
+    const add = scriptLine(lines, "ped_add_components");
+    const addEnd = blockEnd(lines, add).line;
+    const net = lines.findIndex((l, i) => i > add && i < addEnd && /^\s*if \(\(InNetGame\) or /i.test(l));
+    if (net < 0) throw new Error("ped.qb: ped_add_components has no network branch");
+    const netEnd = blockEnd(lines, net);
+    if (!/^\s*\} else \{\s*$/.test(lines[netEnd.line]!))
+        throw new Error("ped.qb: ped_add_components' network branch has no else");
+    const ownEnd = blockEnd(lines, netEnd.line, netEnd.column + 1).line;
+    const netBody = lines.slice(net + 1, netEnd.line);
+    const ownBody = lines.slice(netEnd.line + 1, ownEnd);
+    const pad = /^\s*/.exec(lines[net]!)![0];
+    lines.splice(
+        net + 1,
+        netEnd.line - net - 1,
+        `${pad}    if GotParam ${NET_OWN_RIG} {`,
+        ...indent(ownBody),
+        `${pad}    } else {`,
+        ...indent(netBody),
+        `${pad}    } `,
+    );
+    // ped_init_model: if InNetGame { <net, ending in return> } -> if InNetGame { if ! GotParam NetGameOwnRig { <net> } }
+    const init = scriptLine(lines, "ped_init_model");
+    const initNet = lines.findIndex((l, i) => i > init && /^\s*if InNetGame \{\s*$/i.test(l));
+    const initEnd = initNet < 0 ? -1 : blockEnd(lines, initNet).line;
+    if (initNet < 0 || initEnd >= blockEnd(lines, init).line)
+        throw new Error("ped.qb: ped_init_model has no network branch");
+    const initPad = /^\s*/.exec(lines[initNet]!)![0];
+    lines.splice(
+        initNet + 1,
+        initEnd - initNet - 1,
+        `${initPad}    if ! GotParam ${NET_OWN_RIG} {`,
+        ...indent(lines.slice(initNet + 1, initEnd)),
+        `${initPad}    } `,
+    );
+    return lines.join(eol);
+}

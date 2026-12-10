@@ -200,3 +200,60 @@ test("appendToArray: the file's last array, closed on the line of NeverScript's 
     assert.equal(out, "a = [\n    {x}\n]\nb = [\n    {y}\n    {z}\n]__register_checksums__ x y\n");
     assert.equal(pedModels.appendToArray(text, "a", ["{w}"]).split("\n")[2], "    {w}");
 });
+
+test("netRigEdit: a ped with NET_OWN_RIG keeps its own rig and model in a network game (round NETPEDS)", () => {
+    const ped = [
+        "script ped_add_components {",
+        "    if ((InNetGame) or (LevelIs load_sk5ed) or (LevelIs load_sk5ed_gameplay)) {",
+        "        CreateComponentFromStructure component=skeleton <...> skeletonName=thps6_human ",
+        "    } else {",
+        "        if GotParam skeletonName {",
+        "            CreateComponentFromStructure component=skeleton <...> skeleton=<skeletonName> ",
+        "        } ",
+        "    } ",
+        "    CreateComponentFromStructure component=model <...> ",
+        "} ",
+        "script ped_init_model {",
+        "    if InNetGame {",
+        '        Obj_InitModel model="Peds/{x}/Ped_Judge.skin" use_asset_manager=1 ',
+        "        return ",
+        "    } ",
+        "    Obj_InitModelFromProfile struct=<profile> ",
+        "} ",
+        "",
+    ].join("\n");
+    const out = pedModels.netRigEdit(ped);
+    assert.equal(
+        out,
+        [
+            "script ped_add_components {",
+            "    if ((InNetGame) or (LevelIs load_sk5ed) or (LevelIs load_sk5ed_gameplay)) {",
+            "        if GotParam NetGameOwnRig {",
+            "            if GotParam skeletonName {",
+            "                CreateComponentFromStructure component=skeleton <...> skeleton=<skeletonName> ",
+            "            } ",
+            "        } else {",
+            "            CreateComponentFromStructure component=skeleton <...> skeletonName=thps6_human ",
+            "        } ",
+            "    } else {",
+            "        if GotParam skeletonName {",
+            "            CreateComponentFromStructure component=skeleton <...> skeleton=<skeletonName> ",
+            "        } ",
+            "    } ",
+            "    CreateComponentFromStructure component=model <...> ",
+            "} ",
+            "script ped_init_model {",
+            "    if InNetGame {",
+            "        if ! GotParam NetGameOwnRig {",
+            '            Obj_InitModel model="Peds/{x}/Ped_Judge.skin" use_asset_manager=1 ',
+            "            return ",
+            "        } ",
+            "    } ",
+            "    Obj_InitModelFromProfile struct=<profile> ",
+            "} ",
+            "",
+        ].join("\n"),
+    );
+    assert.equal(pedModels.netRigEdit(out), out); // (once only)
+    assert.throws(() => pedModels.netRigEdit("script ped_init_model {\n} \n"), /no script ped_add_components/);
+});

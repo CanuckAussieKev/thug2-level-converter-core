@@ -16,7 +16,7 @@ test("the release has a build for each supported system, each with a SHA-256", (
         assert.match(file[1], /^[0-9a-f]{64}$/, system);
     }
     assert.equal(releaseFile("freebsd", "x64"), null);
-    assert.equal(RELEASE.tag, "thug2-v1");
+    assert.equal(RELEASE.tag, "thug2-v2");
     assert.equal(sha256(new Uint8Array()), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
 });
 

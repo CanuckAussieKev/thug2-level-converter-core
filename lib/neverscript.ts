@@ -23,16 +23,16 @@ import { DECOMP } from "./decomp.ts";
 
 export const RELEASE = {
     repository: "CanuckAussieKev/NeverScript",
-    tag: "thug2-v1",
+    tag: "thug2-v2",
     // `${process.platform}-${process.arch}` -> the release's file and its SHA-256
     files: {
-        "win32-x64": ["ns-windows-amd64.exe", "3a81ce40e97b040ca5503d555bbcd945d21f4e513a0f0d7bc0d12408f42de8c3"],
-        "win32-ia32": ["ns-windows-386.exe", "956d7ff3583f7599f51ba0e48e611659ea49432753339352ad86417d754d53ae"],
+        "win32-x64": ["ns-windows-amd64.exe", "f90913217af04965278b55bdd9c1723a4e57388de3bc1f5feac675dd08fb41d2"],
+        "win32-ia32": ["ns-windows-386.exe", "a235b77966ba346ebc82a7935d4eeca30cb1c058973788ea3ec650572f0a2b59"],
         // (Windows on Arm runs the x64 build)
-        "win32-arm64": ["ns-windows-amd64.exe", "3a81ce40e97b040ca5503d555bbcd945d21f4e513a0f0d7bc0d12408f42de8c3"],
-        "linux-x64": ["ns-linux-amd64", "4aa3d7cd12dacb47eea9148b67c55b0bdeceedee79251ff8240e3f6742668102"],
-        "darwin-arm64": ["ns-darwin-arm64", "824bcf3d02443427dc04013c2e3bf676c6c4c7718ba9c48f287438f50c5767a8"],
-        "darwin-x64": ["ns-darwin-amd64", "5ee26af31c695636ba0b0b61c0cd6e8d45b22a181b7e04a9c5300efbbf677a63"],
+        "win32-arm64": ["ns-windows-amd64.exe", "f90913217af04965278b55bdd9c1723a4e57388de3bc1f5feac675dd08fb41d2"],
+        "linux-x64": ["ns-linux-amd64", "afbaef089462d25e1827ad9dcc2cea8411435561642af685c90aad44ed1d3802"],
+        "darwin-arm64": ["ns-darwin-arm64", "4a0aa1b06070a67c0c36a18c41ad4eee9c1cf731370171e22a8f6278c5073044"],
+        "darwin-x64": ["ns-darwin-amd64", "8f40156cab4a31a54a1d9f8ee5ca1910d1151ebd3d1fb44387d65feed4dba291"],
     } as Readonly<Record<string, readonly [string, string]>>,
 } as const;
 

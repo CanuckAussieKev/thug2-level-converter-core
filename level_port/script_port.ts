@@ -552,6 +552,9 @@ export class Thug2 {
     readonly anims = new Set<number>();
     // every name a script uses (not `object:` calls) - what THUG2's scripts refer to
     readonly bodies = new Map<number, Set<number>>();
+    // every name a global's value uses (a struct's keys and values: Goal_SkateLetters_genericParams' S_obj_id =
+    // TRG_Goal_Letter_S...) - the default node names THUG2's goal scripts take from their generic params
+    readonly globalBodies = new Map<number, Set<number>>();
     // the commands a script runs on its object (scriptNeeds)
     readonly uses = new Map<number, Use[]>();
     readonly needs = new Map<string, Set<string>>();
@@ -615,9 +618,22 @@ export class Thug2 {
         const toks = [...qb.tokens(data, true)];
         let depth = 0;
         let current: number | null = null;
+        // (a global's value being read: its name, the braces / brackets open in it, whether a value token came)
+        let global: { names: Set<number>; open: number; value: boolean } | null = null;
         toks.forEach(([, t, p], k) => {
             const next = toks[k + 1];
+            if (global !== null && depth === 0) {
+                if (t === 0x01 || t === 0x02) {
+                    if (global.open <= 0 && global.value) global = null;
+                } else if (!(t === 0x07 && !global.value)) {
+                    global.value = true;
+                    if (t === 0x03 || t === 0x05) global.open += 1;
+                    else if (t === 0x04 || t === 0x06) global.open -= 1;
+                    else if (t === 0x16) global.names.add(u32(p));
+                }
+            }
             if (t === 0x23 && next !== undefined && next[1] === 0x16) {
+                global = null;
                 current = u32(next[2]);
                 this.scripts.add(current);
                 this.bodies.set(current, new Set());
@@ -625,7 +641,13 @@ export class Thug2 {
             } else if (t === 0x24) {
                 depth -= 1;
             } else if (t === 0x16 && depth === 0 && next !== undefined && next[1] === 0x07) {
+                // (a struct's `key =` inside a global's value is counted as a global too, as before)
                 this.globals.add(u32(p));
+                if (global === null) {
+                    const names = this.globalBodies.get(u32(p)) ?? new Set<number>();
+                    this.globalBodies.set(u32(p), names);
+                    global = { names, open: 0, value: false };
+                }
             } else if (
                 t === 0x16 &&
                 depth > 0 &&

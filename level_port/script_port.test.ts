@@ -335,3 +335,35 @@ test("THUG2's C functions are data (no exe needed); the list is the exe's table 
     }
     assert.deepEqual(sp.Thug2.cfuncNames(fs.readFileSync(exe)), CFUNC_NAMES);
 });
+
+test("Thug2: the names a global's value uses (a goal type's generic params: its default node names)", () => {
+    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    Object.assign(thug2, {
+        scripts: new Set(),
+        globals: new Set(),
+        anims: new Set(),
+        bodies: new Map(),
+        globalBodies: new Map(),
+        uses: new Map(),
+    });
+    // Goal_X_genericParams = { S_obj_id = TRG_Goal_Letter_S  init = X_Init }   Other = [ ]
+    // script AddGoal_X { GoalManager_AddGoal params = Goal_X_genericParams }
+    const pairs = t2(
+        ...["Goal_X_genericParams", 0x07, 0x03, EOL],
+        ...["S_obj_id", 0x07, "TRG_Goal_Letter_S", EOL],
+        ...["init", 0x07, "X_Init", EOL, 0x04, EOL],
+        ...["Other", 0x07, 0x05, EOL, 0x06, EOL],
+        ...[0x23, "AddGoal_X", EOL, "GoalManager_AddGoal", "params", 0x07, "Goal_X_genericParams", EOL, 0x24, EOL],
+    ).map(([t, p]) => Buffer.concat([Buffer.from([t]), p]));
+    (thug2 as unknown as { readQb(data: Buffer): void }).readQb(Buffer.concat([...pairs, Buffer.from([0x00])]));
+    const names = (v: Set<number> | undefined): number[] => [...(v ?? [])].sort((a, b) => a - b);
+    const want = (...n: string[]): number[] => n.map(checksum).sort((a, b) => a - b);
+    assert.deepEqual(
+        names(thug2.globalBodies.get(checksum("Goal_X_genericParams"))),
+        want("S_obj_id", "TRG_Goal_Letter_S", "init", "X_Init"),
+    );
+    assert.deepEqual(names(thug2.globalBodies.get(checksum("Other"))), []);
+    assert.ok(thug2.globals.has(checksum("Other")));
+    assert.ok(thug2.bodies.get(checksum("AddGoal_X"))?.has(checksum("Goal_X_genericParams")));
+    assert.equal(thug2.globalBodies.has(checksum("S_obj_id")), false);
+});

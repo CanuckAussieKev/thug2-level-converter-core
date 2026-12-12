@@ -4,13 +4,16 @@
 //
 //   node level_port/terrain_audit.ts <levels folder | level folder> ... [--terrain-ns <terrain.ns>] [--thug2 <game folder>]
 //
-// A level folder holds <name>.col.xbx and the level's scripts as <name>.ts (or .ns). THUG2's sound tables are read from
+// A level folder holds <name>.col.xbx and the level's scripts as <name>.ts / .ns (or .qb, decompiled with NeverScript). THUG2's sound tables are read from
 // scripts\game\terrain.ns (--terrain-ns, or <game folder>\Data\scripts\game\terrain.ns - the unpacked game). Prints
 // per level the faces whose terrain is not loaded ("silent") and, over all levels, the same per terrain.
 
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { helpFromHeader, isMain, print, runMain } from "../lib/cli.ts";
+import { requireNs } from "../lib/neverscript.ts";
 import * as thug2Col from "./thug2_col.ts";
 import { THUG2_TERRAIN_TABLE, THUG2_TERRAINS_WITHOUT_SOUNDS } from "./thug2_material.ts";
 
@@ -43,6 +46,9 @@ export function loadedTerrains(text: string): Set<string> {
     return found;
 }
 
+// load_level runs SetTerrainDefault before the level's LoadTerrain (nodes.TERRAINS' comment).
+const ALWAYS_LOADED = "DEFAULT";
+
 export interface LevelTerrains {
     faces: number;
     perTerrain: Map<string, number>; // faces per terrain name ("#<n>" for an index THUG2's table lacks)
@@ -61,7 +67,8 @@ export function auditLevel(
             result.faces += 1;
             result.perTerrain.set(name, (result.perTerrain.get(name) ?? 0) + 1);
             // silent: nothing loaded for it, though THUG2 has a sound table for the terrain
-            if (!loaded.has(name) && sounds.has(name)) result.silent.set(name, (result.silent.get(name) ?? 0) + 1);
+            if (!loaded.has(name) && name !== ALWAYS_LOADED && sounds.has(name))
+                result.silent.set(name, (result.silent.get(name) ?? 0) + 1);
         }
     }
     return result;
@@ -77,13 +84,24 @@ function levelFolders(given: string): string[] {
         .sort();
 }
 
+// The level's script text: <name>.ts / .ns, else its .qb decompiled with NeverScript (a converter's output).
 function scriptText(folder: string): string | null {
     const name = path.basename(folder);
     for (const ext of [".ts", ".ns"]) {
         const file = path.join(folder, `${name}${ext}`);
         if (fs.existsSync(file)) return fs.readFileSync(file, "utf8");
     }
-    return null;
+    const qb = path.join(folder, `${name}.qb`);
+    if (!fs.existsSync(qb)) return null;
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "terrain_audit-"));
+    try {
+        const out = path.join(tmp, "x.ns");
+        const result = spawnSync(requireNs(), ["-d", qb, "-o", out], { cwd: tmp });
+        if (result.error) throw result.error;
+        return fs.readFileSync(out, "utf8");
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
 }
 
 async function main(): Promise<number> {

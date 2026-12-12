@@ -31,6 +31,7 @@
 // are randomised); where that order mattered there the Python tool wasn't deterministic. Here a set keeps the order
 // the contexts were added in.)
 
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { sortedNumbers } from "../lib/numbers.ts";
 import { pack, unpackNumbers } from "../lib/struct.ts";
@@ -1146,9 +1147,12 @@ export class Translator {
         );
     }
 
-    // (round NODROP) A name no source file defines as a script and THUG2 has no script, C function or member of.
+    // (round NODROP) A name the source game defines nowhere as a script (in any of its files - knowGameScripts; a converter
+    // that hasn't said has nothing defined nowhere) and THUG2 has no script, C function or member of.
     definedNowhere(name: number): boolean {
         return (
+            GAME_SCRIPTS.known &&
+            !GAME_SCRIPTS.names.has(name) &&
             !this.where.has(name) &&
             !this.thug2.scripts.has(name) &&
             !this.thug2.cfuncs.has(name) &&
@@ -2191,4 +2195,49 @@ export function objectsCreated(codes: Iterable<Uint8Array>): { names: Set<number
         });
     }
     return { names, prefixes };
+}
+
+// (round NODROP) Every script the source game defines, in any of its files (scriptsDefinedIn over all of them): what
+// Translator.definedNowhere decides against.
+const GAME_SCRIPTS = { known: false, names: new Set<number>() };
+export function knowGameScripts(names: Iterable<number>): void {
+    GAME_SCRIPTS.known = true;
+    for (const n of names) GAME_SCRIPTS.names.add(n);
+}
+
+// knowGameScripts of every .qb file under `folder` (a THPS-format game's data folder); returns how many files.
+export function knowGameScriptsIn(folder: string): number {
+    let files = 0;
+    const names: number[] = [];
+    const walk = (dir: string): void => {
+        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+            const p = path.join(dir, e.name);
+            if (e.isDirectory()) walk(p);
+            else if (e.name.toLowerCase().endsWith(".qb")) {
+                files += 1;
+                names.push(...scriptsDefinedIn(fs.readFileSync(p)));
+            }
+        }
+    };
+    walk(folder);
+    knowGameScripts(names);
+    return files;
+}
+
+// The scripts a THPS-format .qb file (THPS3 / THPS4 / THUG1: tokens as qb.tokens reads them) defines: `script <name>`.
+// (A file the reader can't walk is searched for the bytes 0x23 0x16 <name> instead: a script name too many rather than
+// one missed.)
+export function scriptsDefinedIn(data: Uint8Array): number[] {
+    const out: number[] = [];
+    try {
+        const toks = [...qb.tokens(data, true)];
+        toks.forEach(([, t], k) => {
+            const next = toks[k + 1];
+            if (t === 0x23 && next !== undefined && next[1] === 0x16) out.push(u32(next[2]));
+        });
+    } catch {
+        for (let i = 0; i + 6 <= data.length; i++)
+            if (data[i] === 0x23 && data[i + 1] === 0x16) out.push(u32(data, i + 2));
+    }
+    return out;
 }

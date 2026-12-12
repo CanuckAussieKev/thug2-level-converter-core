@@ -55,7 +55,8 @@ the [THUG2 decompilation](https://github.com/CanuckAussieKev/thug2-decomp) runs 
 Here although only some converters use them - each THUG2-side, or shared by converters of unrelated games:
 `level_port/thug2_material.ts` and `tri_strip.ts` (THUG2's materials and strips: the THPS2, THPS3 and Project 8
 converters), `mips.ts` (THPS2, THPS3), `ped_ai.ts` (THUG2's ped animations: THPS3, THUG1), `ramp_collision.ts`
-(THUG2's ramp flags: THPS2), `stream_pack.ts` (a ported game's streams as a pcm.wad + pcm.dat pack of THUG2's form,
+(THUG2's ramp flags: THPS2), `proxim_cull.ts` (the proximity nodes that only cull by where the camera is - their showing side, run once
+outside net games: THPS3, THPS4), `stream_pack.ts` (a ported game's streams as a pcm.wad + pcm.dat pack of THUG2's form,
 `<staging>/streams/<game>/`, installed with the level's files: THPS4), `movers.ts` (THUG2's solid moving props: THPS3), `script_check.ts` (THUG2's script
 faults: THUG1), `thug2_skeleton.ts` (THUG2's skeletons and animations: THPS3's people and the content pipeline's
 THAW BMX), `lib/frame_diff.ts` (the THPS2

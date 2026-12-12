@@ -44,6 +44,76 @@ export const THUG2_TERRAIN_TYPES = [
     "GENERIC2",
 ] as const;
 
+// All of Terrain_Types (scripts\game\terrain.qb), in its order: a face's terrain byte is an index into it (the 36 above
+// are its first entries; THPS4's terrain list - scripts\terrain.qb - runs 0..40 in the same order, WETCONC = 37,
+// METALFENCE = 38, GRINDTRAIN = 39, GRINDROPE = 40).
+export const THUG2_TERRAIN_TABLE = [
+    "DEFAULT",
+    "CONCSMOOTH",
+    "CONCROUGH",
+    "METALSMOOTH",
+    "METALROUGH",
+    "METALCORRUGATED",
+    "METALGRATING",
+    "METALTIN",
+    "WOOD",
+    "WOODMASONITE",
+    "WOODPLYWOOD",
+    "WOODFLIMSY",
+    "WOODSHINGLE",
+    "WOODPIER",
+    "BRICK",
+    "TILE",
+    "ASPHALT",
+    "ROCK",
+    "GRAVEL",
+    "SIDEWALK",
+    "GRASS",
+    "GRASSDRIED",
+    "DIRT",
+    "DIRTPACKED",
+    "WATER",
+    "ICE",
+    "SNOW",
+    "SAND",
+    "PLEXIGLASS",
+    "FIBERGLASS",
+    "CARPET",
+    "CONVEYOR",
+    "CHAINLINK",
+    "METALFUTURE",
+    "GENERIC1",
+    "GENERIC2",
+    "WHEELS",
+    "WETCONC",
+    "METALFENCE",
+    "GRINDTRAIN",
+    "GRINDROPE",
+    "GRINDWIRE",
+    "GRINDCONC",
+    "GRINDROUNDMETALPOLE",
+    "GRINDCHAINLINK",
+    "GRINDMETAL",
+    "GRINDWOODRAILING",
+    "GRINDWOODLOG",
+    "GRINDWOOD",
+    "GRINDPLASTIC",
+    "GRINDELECTRICWIRE",
+    "GRINDCABLE",
+    "GRINDCHAIN",
+    "GRINDPLASTICBARRIER",
+    "GRINDNEONLIGHT",
+    "GRINDGLASSMONSTER",
+    "GRINDBANYONTREE",
+    "GRINDBRASSRAIL",
+    "GRINDCATWALK",
+    "GRINDTANKTURRET",
+] as const;
+
+// The terrains of that table with no STANDARD_TERRAIN_<name> sound table in THUG2's terrain.qb (LoadTerrainSounds has
+// nothing to load for them; the terrain audit, level_port/terrain_audit.ts, checks this list against the file).
+export const THUG2_TERRAINS_WITHOUT_SOUNDS: readonly string[] = ["WHEELS"];
+
 // How a face is drawn: opaque, half (blended by the vertex alpha) or add.
 export type Blend = "opaque" | "half" | "add";
 

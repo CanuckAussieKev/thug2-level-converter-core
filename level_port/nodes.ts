@@ -17,6 +17,7 @@ import * as qb from "./qb.ts";
 import { checksum, Name, type QbFile, type QbValue, type Statement, Struct, Vector } from "./qb.ts";
 import { type Element, encodeValue, globalArraySpan, replaceGlobalArray } from "./qb_write.ts";
 import * as thug2Col from "./thug2_col.ts";
+import { THUG2_TERRAIN_TABLE, THUG2_TERRAINS_WITHOUT_SOUNDS } from "./thug2_material.ts";
 import { TABLE_MEMBERS } from "./thug2_members.ts";
 
 export type Names = Map<number, string>;
@@ -1106,8 +1107,55 @@ export const TERRAINS = [
     "GRINDBANYONTREE",
 ];
 
-export function loadTerrainNs(): string {
-    return `script LoadTerrain {\n${TERRAINS.map((t) => `    LoadTerrainSounds terrain=TERRAIN_${t} \n`).join("")}}`;
+// A level's LoadTerrain: the terrains above and `used` (names, without TERRAIN_) - every terrain the level's collision
+// faces and nodes use. THUG2 plays a terrain's sounds (rolling, landing, grinding) only where the level's LoadTerrain
+// loaded them: a face of a terrain left out of it is silent to roll over, whatever the source game played there (THPS4's
+// School: dirt, rough metal, shingles... - 1,200 faces). THUG2's own levels list the terrains they use the same way.
+// Terrains without a sound table (THUG2_TERRAINS_WITHOUT_SOUNDS) have nothing to load.
+export function loadTerrainNs(used: Iterable<string> = []): string {
+    const all = [...TERRAINS];
+    for (const t of used) if (!all.includes(t) && !THUG2_TERRAINS_WITHOUT_SOUNDS.includes(t)) all.push(t);
+    return `script LoadTerrain {\n${all.map((t) => `    LoadTerrainSounds terrain=TERRAIN_${t} \n`).join("")}}`;
+}
+
+// The terrain names (THUG2_TERRAIN_TABLE) of a collision's faces' terrain indices; an index the table lacks is left out
+// (the audit reports it).
+export function terrainNames(indices: Iterable<number>): string[] {
+    const found = new Set<string>();
+    for (const i of indices) {
+        const name = THUG2_TERRAIN_TABLE[i];
+        if (name !== undefined) found.add(name);
+    }
+    return [...found];
+}
+
+// The terrain indices of every face of a collision file.
+export function colTerrains(col: { objects: readonly { faces: readonly (readonly number[])[] }[] }): Set<number> {
+    const found = new Set<number>();
+    for (const o of col.objects) for (const f of o.faces) found.add(f[1]!);
+    return found;
+}
+
+// The terrain names the nodes' TerrainType values give (the names that are THUG2's).
+export function nodeTerrains(nodes: readonly Struct[]): string[] {
+    const byChecksum = new Map<number, string>(THUG2_TERRAIN_TABLE.map((t) => [checksum(`TERRAIN_${t}`), t]));
+    const found = new Set<string>();
+    for (const node of nodes) {
+        const value = node.get("TerrainType");
+        const name = value instanceof Name ? byChecksum.get(value.value) : undefined;
+        if (name !== undefined) found.add(name);
+    }
+    return [...found];
+}
+
+// The node array text with its LoadTerrain written again to also load `used` (terrain names): for a converter that
+// knows the final collision (hand edits applied) after the node array's text is made.
+export function withLoadTerrain(text: string, used: Iterable<string>): string {
+    const block = /script LoadTerrain \{[^{}]*\}/;
+    const found = block.exec(text);
+    if (found === null) throw new FormatError("withLoadTerrain: the text has no LoadTerrain script");
+    const loaded = [...found[0].matchAll(/LoadTerrainSounds terrain=TERRAIN_(\w+)/g)].map((m) => m[1]!);
+    return text.replace(block, () => loadTerrainNs([...loaded, ...used]));
 }
 
 // THUG2's terrain types (scripts\game\terrain.qb): a node's TerrainType has to be one of them.
@@ -1207,7 +1255,7 @@ export function nodeArrayNs(
     for (const [script, command] of sorted) {
         if (used.has(script)) lines.push(`script ${qb.nameText(script, names)} {\n    ${command}\n}`);
     }
-    lines.push(loadTerrainNs());
+    lines.push(loadTerrainNs(nodeTerrains(nodes)));
     return `${lines.join("\n")}\n`;
 }
 

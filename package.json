@@ -144,6 +144,10 @@
       "types": "./level_port/thug2_cfuncs.ts",
       "default": "./level_port/thug2_cfuncs.js"
     },
+    "./level_port/terrain_audit.ts": {
+      "types": "./level_port/terrain_audit.ts",
+      "default": "./level_port/terrain_audit.js"
+    },
     "./level_port/thug2_col.ts": {
       "types": "./level_port/thug2_col.ts",
       "default": "./level_port/thug2_col.js"
@@ -251,6 +255,7 @@
     "level_port/ramp_check.ts",
     "level_port/script_check.ts",
     "level_port/script_diff.ts",
+    "level_port/terrain_audit.ts",
     "level_port/texture_check.ts",
     "level_port/zfight.ts",
     "level_port/zfight_raster.ts",

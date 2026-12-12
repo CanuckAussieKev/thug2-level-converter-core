@@ -70,6 +70,8 @@ Used by `thug2-thps4-level-converter/thps4_levels` (THPS4), `thug2-thug1-level-c
   select signs, copying into the overlay.
 - `col_check.ts`, `script_diff.ts` - CLIs: a collision file's BSP check; converted scripts compared between two
   staging folders.
+- `terrain_audit.ts` - CLI: per converted level, the collision faces whose terrain the level's LoadTerrain doesn't load
+  (silent to roll over - nodes.loadTerrainNs / withLoadTerrain) (`--thug2 <game folder>` for THUG2's sound tables).
 - `ramp_collision.ts` - collision flags for ramps of ports whose source decides skatability itself (THPS2): steep
   faces continuing a ramp made skatable, faces lying on a more rideable one given its flags (THUG2's rules in its
   header). `ramp_check.ts` - CLI: per level, concave ramp joins by bend and what ramp_collision would still change

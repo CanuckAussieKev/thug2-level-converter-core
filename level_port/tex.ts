@@ -5,6 +5,7 @@
 
 import { hex8 } from "../lib/text.ts";
 import { FormatError, Reader, Writer } from "./binio.ts";
+import * as dxt from "./dxt.ts";
 
 export interface Texture {
     checksum: number;
@@ -145,4 +146,28 @@ export function checkLoadable(tex: TexFile, name: string): void {
             );
         }
     }
+}
+
+export type AlphaKind = "opaque" | "binary" | "smooth";
+
+// How a texture uses alpha: all 255 (give or take 8) opaque, only 0 / 255 a cut-out (binary), anything between smooth.
+export function alphaKind(bgra: Uint8Array): AlphaKind {
+    let opaque = true;
+    for (let i = 3; i < bgra.length; i += 4) {
+        const a = bgra[i]!;
+        if (a > 8 && a < 247) return "smooth";
+        if (a !== 255) opaque = false;
+    }
+    return opaque ? "opaque" : "binary";
+}
+
+// A texture's top mip level as BGRA texels (DXT ones decoded).
+export function topLevel(t: Texture): Buffer {
+    const first = t.levels[0];
+    if (first === undefined) throw new Error("texture without levels");
+    if (t.dxt === 0) {
+        if (t.texelDepth !== 32 || t.palette.length) throw new Error(`${t.texelDepth}-bit textures not handled`);
+        return first;
+    }
+    return dxt.decode(first, t.width, t.height, t.dxt);
 }

@@ -59,7 +59,7 @@ converters), `mips.ts` (THPS2, THPS3), `ped_ai.ts` (THUG2's ped animations: THPS
 `<staging>/streams/<game>/`, installed with the level's files: THPS4), `movers.ts` (THUG2's solid moving props: THPS3), `script_check.ts` (THUG2's script
 faults: THUG1), `thug2_skeleton.ts` (THUG2's skeletons and animations: THPS3's people and the content pipeline's
 THAW BMX), `lib/frame_diff.ts` (the THPS2
-converter, the pipeline's HD art and menus).
+converter and the content pipeline's image tools).
 
 ## Public API
 

@@ -44,10 +44,6 @@
       "types": "./level_port/geometry.ts",
       "default": "./level_port/geometry.js"
     },
-    "./level_port/hd_textures.ts": {
-      "types": "./level_port/hd_textures.ts",
-      "default": "./level_port/hd_textures.js"
-    },
     "./level_port/layouts.ts": {
       "types": "./level_port/layouts.ts",
       "default": "./level_port/layouts.js"

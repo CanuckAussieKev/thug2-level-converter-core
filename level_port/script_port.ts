@@ -1025,6 +1025,10 @@ export class Translator {
     skaterIds: ReadonlySet<number> = new Set();
     readonly created = new Set<number>(); // objects a kept Create makes (`name:` on them is kept)
     readonly createdPrefixes = new Set<string>(); // and the prefix= of kept Creates (lower case)
+    // (round PROGOALS) the object of the `object:command` being translated (its node name), else null: a rewrite of the
+    // command checks it against that object, not the script's runners (THPS4's `TRG_BMX_Bike:Obj_PlayAnim ...` in a
+    // script its rider runs)
+    onTarget: number | null = null;
     readonly referenced = new Set<number>(); // node names kept statements pass as values (discovery)
     readonly thug2: Thug2;
     readonly inheritParams: boolean;
@@ -1405,12 +1409,29 @@ export class Translator {
         }
         if (!Array.isArray(found)) throw new TypeError("objects: give [context, created at start] for every object");
         const [context, atStart] = found;
-        if (!discover && !atStart && !this.created.has(target!)) {
+        if (!discover && !atStart && !this.created.has(target!) && !this.createdByPrefix(target!)) {
             this.note(`object never created: ${this.text(target!)}`);
             return null;
         }
-        const rest = this.command(toks.slice(2), new Set([context]), discover);
+        // (round PROGOALS: the object it runs on, for the rewrites - onTarget)
+        const outer = this.onTarget;
+        this.onTarget = target;
+        let rest: Tok[] | null;
+        try {
+            rest = this.command(toks.slice(2), new Set([context]), discover);
+        } finally {
+            this.onTarget = outer;
+        }
         return rest === null ? null : [...toks.slice(0, 2), ...rest];
+    }
+
+    // (round PROGOALS) Whether a kept `Create prefix=` makes the node (its name starts with one of the prefixes - any case,
+    // as the game's prefix lookup): as much created as one a kept `Create name=` makes. THPS4's Kona pro challenge's
+    // `Create prefix="TRG_BMX_"` makes its BMX rider and bike, whose `TRG_BMX_Rider:Obj_PlayAnim ...` were left out.
+    createdByPrefix(target: number): boolean {
+        const text = this.text(target).toLowerCase();
+        for (const prefix of this.createdPrefixes) if (prefix && text.startsWith(prefix)) return true;
+        return false;
     }
 
     runtimeObject(toks: Tok[], discover: boolean): Tok[] | null {

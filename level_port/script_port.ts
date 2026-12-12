@@ -35,6 +35,8 @@ import * as path from "node:path";
 import { sortedNumbers } from "../lib/numbers.ts";
 import { pack, unpackNumbers } from "../lib/struct.ts";
 import { decodeLatin1, encodeLatin1, hex8 } from "../lib/text.ts";
+import { ADDED_MEMBERS } from "./added_members.ts";
+import { recordDrops } from "./drop_audit.ts";
 import * as prx from "./prx.ts";
 import * as qb from "./qb.ts";
 import { checksum } from "./qb.ts";
@@ -208,7 +210,15 @@ export function addContext(context: string, components: ReadonlySet<string>, byN
 
 // C functions / THUG2 scripts left out although THUG2 has them: they'd change the game outside the level (global
 // flags are the save's: unlocks), drive the skater (THPS3's state machine names), start goals / cutscenes / cameras,
-// show THPS3's panel messages, or stop streams (StopStream without a name halts every stream, THUG2's music too).
+// or show THPS3's panel messages.
+// (round NODROP: the stream commands are kept - StopStream, Obj_PlayStream, Obj_StopStream. StopStream stops the sound
+// streams only, by name or all of them (halt_streams 0x00453BD0: the stream slots), as THPS3's and THPS4's
+// (THPS4's 0x00509780); the music plays on a channel of its own that no stream command touches - the reason given
+// here before, "it halts THUG2's music too", was wrong. A game object's stream members run on its stream component:
+// converters give the objects that run them one (nodes.supportStreams) and say so with TranslatorOptions.components.
+// Obj_ApplyScaling is kept too: THUG2's model component reads THPS3's / THPS4's x= y= z= (model_component_members.cpp,
+// gfx::scale_from_args).)
+// PrintStruct is kept too (round NODROP): THUG2's prints the structure to the log, as the source games' did.
 // Printf, LoadSound and PlayStream are not here (round TPPASS2): THUGPRO's ports keep them and THUG2 copes - Printf only
 // logs, LoadSound of a sound it hasn't logs the file name and loads nothing, PlayStream of a stream it hasn't starts
 // no channel.
@@ -231,12 +241,8 @@ export const LEFT_OUT: ReadonlySet<string> = new Set(
         "LaunchPanelMessage",
         "LaunchLocalPanelMessage",
         "LaunchConsoleMessage",
-        "PrintStruct",
         "LoadStreamHeader",
         "AddMusicTrack",
-        "Obj_PlayStream",
-        "Obj_StopStream",
-        "StopStream",
         "PlayMovie",
         "Vibrate",
         "DoFlash",
@@ -262,7 +268,6 @@ export const LEFT_OUT: ReadonlySet<string> = new Set(
         "BashOff",
         "ChangeLevel",
         "LoadLevel",
-        "Obj_ApplyScaling",
         "SwitchOnAtomic",
         "SwitchOffAtomic",
         "Obj_PlayAnim",
@@ -611,6 +616,7 @@ export class Thug2 {
         };
         for (const [name, component] of TABLE_MEMBERS) add(name, [component]);
         for (const [name, who] of NAMED_MEMBERS) add(checksum(name), who);
+        for (const [name, who] of ADDED_MEMBERS) add(checksum(name), who); // (the decomp's engine's own: added_members.ts)
         return [members, new Set(TABLE_MEMBERS.map(([name]) => name))];
     }
 
@@ -947,6 +953,9 @@ export interface TranslatorOptions {
     // Create 0x005A2E50 and Kill 0x005A32C0 reach the sector's geometry only through CSector's SetVisibility /
     // SetActive / 0x0049EA30, which skip a null one - only Visible / Invisible / Shatter don't). THPS3's (PC-THPS3-17).
     collisionOnly?: Iterable<number>;
+    // (round NODROP) the objects the scripts loaded with these create too (objectsCreated of another translation's
+    // output: a career's world runs the level's own scripts - its Creates make objects the career's scripts address)
+    created?: { names: Iterable<number>; prefixes: Iterable<string> } | undefined;
     // more of LEFT_OUT / RENAMES (another game's)
     leftOut?: Iterable<string>;
     renames?: Readonly<Record<string, string>> | null;
@@ -979,6 +988,8 @@ export interface TranslatorOptions {
     ownKills?: Iterable<number>;
     // `not` conditions looked into, and a condition naming anything left out is false (THUG1's).
     strictConditions?: boolean;
+    // (round NODROP) what this translation is, for the drop audit (drop_audit.ts): "free skate", "career", "model"...
+    auditPart?: string;
     // sector name prefixes (any case) that must stay drawn: Invisible / Kill with a prefix= overlapping one are left
     // out (THPS3 Warehouse's lit set, kept in place of the dark set its flicker script switched to - PC-THPS3-1).
     shownPrefixes?: Iterable<string>;
@@ -1018,6 +1029,7 @@ export class Translator {
     translating: number | null = null; // (the script translate() is on)
     readonly strictConditions: boolean;
     readonly shownPrefixes: string[];
+    readonly auditPart: string;
     guard: Tok[] | null = null;
     // (the guard is a run-time object's id, not a node's: ObjectExists id= rather than IsAlive name=)
     guardById = false;
@@ -1083,12 +1095,15 @@ export class Translator {
         this.keptIn = new Set([...(options.keptIn ?? [])].map((n) => n.toLowerCase()));
         this.ownKills = new Set(options.ownKills ?? []);
         this.strictConditions = options.strictConditions ?? false;
+        this.auditPart = options.auditPart ?? "scripts";
         this.thug2 = thug2;
         this.inheritParams = options.inheritParams ?? false;
         this.proximInside = options.proximInside ?? false;
         this.undrawn = new Set(options.undrawn ?? []);
         this.collisionOnly = new Set(options.collisionOnly ?? []);
         this.provided = new Set(options.provided ?? []);
+        for (const n of options.created?.names ?? []) this.created.add(n);
+        for (const p of options.created?.prefixes ?? []) this.createdPrefixes.add(p.toLowerCase());
         this.names = names;
         for (const s of sources) {
             for (const name of s.scripts.keys()) this.where.set(name, s);
@@ -1124,6 +1139,17 @@ export class Translator {
         // (THUG2's own command of the name wins: THPS3's Goto is a script, THUG2's a C function)
         return (
             this.where.has(name) &&
+            !this.thug2.scripts.has(name) &&
+            !this.thug2.cfuncs.has(name) &&
+            !this.thug2.members.has(name) &&
+            !this.provided.has(name)
+        );
+    }
+
+    // (round NODROP) A name no source file defines as a script and THUG2 has no script, C function or member of.
+    definedNowhere(name: number): boolean {
+        return (
+            !this.where.has(name) &&
             !this.thug2.scripts.has(name) &&
             !this.thug2.cfuncs.has(name) &&
             !this.thug2.members.has(name) &&
@@ -1308,6 +1334,14 @@ export class Translator {
                 }
                 continue;
             }
+            if (this.definedNowhere(value.name()!)) {
+                // (round NODROP: a script neither game defines - THPS4's Sch_Float_FrontToBack1 `EndGap ...
+                // trickscript=Sch_Float_FrontToBack`, Alc_Goal_Race3_Deactivate's `SpawnScript
+                // Alc_Goal_Race3_DeactivateSpawn`: the source game ran the statement and its script lookup found nothing,
+                // so nothing of it ran; THUG2's does the same - QbScript::bind_script 0x00474540 stops a script whose
+                // name has no code. The statement is kept as it is)
+                continue;
+            }
             if (this.thug2.scripts.has(value.name()!) && this.isLeftOut(this.text(value.name()!).toLowerCase())) {
                 // (a THUG2 script left out as a command is left out as a script to run too - THPS4's
                 // maybe_auto_load_from_memory_card handed out as an exception script)
@@ -1410,8 +1444,11 @@ export class Translator {
         if (!Array.isArray(found)) throw new TypeError("objects: give [context, created at start] for every object");
         const [context, atStart] = found;
         if (!discover && !atStart && !this.created.has(target!) && !this.createdByPrefix(target!)) {
-            this.note(`object never created: ${this.text(target!)}`);
-            return null;
+            // (round NODROP) Nothing here creates the object: the source game ran such a statement on the script's own
+            // object (THPS4's statement executor 0x00411CE0: the `name:` lookup 0x00425BF0 found nothing - the
+            // script's object, +0x3DC, instead; none: false) - so does THUG2 for the statement without its `name:`.
+            // (THUG2 itself would run it on object 0, the skater: execute_command, cscript_exec.cpp.)
+            return this.command(toks.slice(2), contexts, discover);
         }
         // (round PROGOALS: the object it runs on, for the rewrites - onTarget)
         const outer = this.onTarget;
@@ -1654,6 +1691,7 @@ export class Translator {
         this.usedGlobals = new Set();
         const out = new Map<number, Buffer>();
         for (const name of sortedNumbers(this.contexts.keys())) out.set(name, this.translate(name, false));
+        recordDrops(this.auditPart, this.leftOut);
         return out;
     }
 
@@ -2125,4 +2163,32 @@ export function* plainTokens(code: Uint8Array): Generator<[number, Buffer]> {
         if (t === 0x47 || t === 0x48 || t === 0x49) continue;
         yield [t, p];
     }
+}
+
+// (round NODROP) The objects compiled scripts (THUG2 tokens - a translation's output) create: `Create name=<x>` and
+// `Create prefix="<text>"` (lower case) - for another translation's TranslatorOptions.created.
+export function objectsCreated(codes: Iterable<Uint8Array>): { names: Set<number>; prefixes: Set<string> } {
+    const names = new Set<number>();
+    const prefixes = new Set<string>();
+    const create = checksum("create");
+    const nameKey = checksum("name");
+    const prefixKey = checksum("prefix");
+    for (const code of codes) {
+        const toks = [...plainTokens(code)];
+        let inCreate = false;
+        toks.forEach(([t, p], k) => {
+            if (t === 0x01 || t === 0x02) inCreate = false;
+            else if (t === 0x16 && u32(p) === create && (k === 0 || [0x01, 0x02].includes(toks[k - 1]![0])))
+                inCreate = true;
+            else if (inCreate && t === 0x07 && k >= 1 && k + 1 < toks.length) {
+                const [kt, kp] = toks[k - 1]!;
+                const [vt, vp] = toks[k + 1]!;
+                if (kt !== 0x16) return;
+                if (u32(kp) === nameKey && vt === 0x16) names.add(u32(vp));
+                else if (u32(kp) === prefixKey && (vt === 0x1b || vt === 0x1c))
+                    prefixes.add(decodeLatin1(qb.rstripNul(Buffer.from(vp))).toLowerCase());
+            }
+        });
+    }
+    return { names, prefixes };
 }

@@ -68,6 +68,14 @@ for TypeScript, the `.js` npm built for Node) - what the converters, the content
 a module not listed is internal. Its `commands` lists the tools with a command line (`node level_port/zfight.ts ...`
 in a clone; `node tools/pipeline/run.ts level_port/zfight.ts ...` in the decomp); importing a module never runs one.
 
+## The drop audit
+
+`level_port/drop_audit.ts` counts everything a converter leaves out of a level - each statement a translation drops (by
+its reason: `left out: <command>`, `not in THUG2: <command>`...), the nodes and model nodes not converted - when the
+environment names a file: `THUG2_DROP_AUDIT=<file.jsonl>` (one line per game / level, part and reason). Convert every
+level of the games with it set, then `node level_port/drop_audit.ts <after.jsonl> [<before.jsonl>] [--detail <class or
+part>]` prints the counts by game, part (free skate, career, models...) and class, before and after.
+
 ## Using it
 
 A converter (or any project) depends on it from git, pinned to a tagged commit by https, and imports its exports by

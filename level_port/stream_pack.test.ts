@@ -5,7 +5,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import { packStreams, writeStreamPack } from "./stream_pack.ts";
+import { checksum } from "./qb.ts";
+import { packStreams, streamsPlayed, writeStreamPack } from "./stream_pack.ts";
 
 const bink = (n: number): Buffer => Buffer.concat([Buffer.from("BIKi", "latin1"), Buffer.alloc(n, 7)]);
 
@@ -47,4 +48,26 @@ test("writeStreamPack: <staging>/streams/<game>/pcm.wad + pcm.dat; none: the old
     } finally {
         fs.rmSync(staging, { recursive: true, force: true });
     }
+});
+
+test("streamsPlayed: the stream names after Obj_PlayStream / PlayStream in compiled scripts (round NODROP)", () => {
+    const word = (w: string): Buffer => {
+        const b = Buffer.alloc(5);
+        b[0] = 0x16;
+        b.writeUInt32LE(checksum(w), 1);
+        return b;
+    };
+    const code = Buffer.concat([
+        word("Obj_PlayStream"),
+        word("ParadeMusic"),
+        Buffer.from([0x01]),
+        word("PlayStream"),
+        word("Announcer01"),
+        word("vol"),
+        Buffer.from([0x07, 0x01]),
+        word("StopStream"),
+        word("Other"),
+        Buffer.from([0x01]),
+    ]);
+    assert.deepEqual([...streamsPlayed([code])].sort(), [checksum("ParadeMusic"), checksum("Announcer01")].sort());
 });

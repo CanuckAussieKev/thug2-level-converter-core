@@ -36,6 +36,10 @@
       "types": "./level_port/common.ts",
       "default": "./level_port/common.js"
     },
+    "./level_port/drop_audit.ts": {
+      "types": "./level_port/drop_audit.ts",
+      "default": "./level_port/drop_audit.js"
+    },
     "./level_port/dxt.ts": {
       "types": "./level_port/dxt.ts",
       "default": "./level_port/dxt.js"
@@ -250,6 +254,7 @@
     "level_port/col_check.ts",
     "level_port/compare_nodes.ts",
     "level_port/components.ts",
+    "level_port/drop_audit.ts",
     "level_port/layer_check.ts",
     "level_port/ped_rig_check.ts",
     "level_port/ramp_check.ts",

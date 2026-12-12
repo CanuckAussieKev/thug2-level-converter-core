@@ -1469,13 +1469,17 @@ function flagNodes(
     users: ReadonlySet<number>,
     flag: string,
     classes: ReadonlySet<string> | null,
+    named: ReadonlySet<number> = new Set(),
 ): [string, number] {
+    // (`named`: nodes flagged by their name - those a script addresses as `name:command`)
     const has = new RegExp(`\\b${flag}\\b`, "i");
     let marked = 0;
     const fix = (match: Match): string => {
         const node = match.str(0);
         const script = search(/\bTriggerScript=(#?\w+)/, node);
-        if (script === null || !users.has(nameValue(script.str(1))) || search(has, node)) return node;
+        const name = search(/\bName=(#?\w+)/, node);
+        const byName = name !== null && named.has(nameValue(name.str(1)));
+        if ((!byName && (script === null || !users.has(nameValue(script.str(1))))) || search(has, node)) return node;
         const cls = search(/\bClass=(\w+)/, node);
         if (cls === null || (classes !== null && !classes.has(cls.str(1).toLowerCase()))) return node;
         marked += 1;
@@ -1515,7 +1519,36 @@ export function supportStreams(
     // whose SpawnSound runs a script on the same object). THPS4's trams run THUG2's Car_Generic01, whose tire squeal
     // (SpawnSound Auto_SFX_Car_Tire_Squeal) plays a stream: on a LevelObject without the component, a crash when the
     // car brakes for the skater (Alcatraz, San Francisco). Returns [text, nodes marked].
-    return flagNodes(text, scriptsUsing(text, scripts, STREAM_MEMBER_SET, more), "SupportStreams", GAME_OBJECT_CLASSES);
+    // (round NODROP: and every one a script runs a stream member on by name - `TRG_Parade_Float_Sea:Obj_PlayStream ...`:
+    // THPS3's and THPS4's objects could all play streams, so their stream commands are kept and the object they name has
+    // to have the component)
+    return flagNodes(
+        text,
+        scriptsUsing(text, scripts, STREAM_MEMBER_SET, more),
+        "SupportStreams",
+        GAME_OBJECT_CLASSES,
+        objectsAddressed(scripts, STREAM_MEMBER_SET),
+    );
+}
+
+// (round NODROP) The objects compiled scripts run one of `commands` on by name (`object:command` - a name, 0x42, the
+// command).
+export function objectsAddressed(
+    scripts: ReadonlyMap<number, Uint8Array> | null,
+    commands: ReadonlySet<number>,
+): Set<number> {
+    const out = new Set<number>();
+    for (const code of scripts?.values() ?? []) {
+        const toks = [...qb.tokens(Buffer.concat([code, Buffer.from([0])]), true)];
+        for (let k = 0; k + 2 < toks.length; k++) {
+            const [, t, p] = toks[k]!;
+            const [, t2] = toks[k + 1]!;
+            const [, t3, p3] = toks[k + 2]!;
+            if (t === 0x16 && t2 === 0x42 && t3 === 0x16 && commands.has(intFromBytesLE(p3.subarray(0, 4))))
+                out.add(intFromBytesLE(p.subarray(0, 4)));
+        }
+    }
+    return out;
 }
 
 // Python's re.split(r"[\s,]+", text.strip()) without the empty parts.

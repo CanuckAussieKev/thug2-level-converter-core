@@ -367,3 +367,42 @@ test("Thug2: the names a global's value uses (a goal type's generic params: its 
     assert.ok(thug2.bodies.get(checksum("AddGoal_X"))?.has(checksum("Goal_X_genericParams")));
     assert.equal(thug2.globalBodies.has(checksum("S_obj_id")), false);
 });
+
+// (round NODROP) compiled statements: a name (0x16 + checksum), `=` (0x07), a string (0x1B + length + text and a 0),
+// end of line (0x01)
+const nameTok = (w: string): Buffer => Buffer.concat([Buffer.from([0x16]), pack("<I", checksum(w))]);
+const stringTok = (text: string): Buffer => {
+    const bytes = Buffer.from(`${text}\0`, "latin1");
+    return Buffer.concat([Buffer.from([0x1b]), pack("<I", bytes.length), bytes]);
+};
+const EQ = Buffer.from([0x07]);
+const END = Buffer.from([0x01]);
+
+test("objectsCreated: the names and prefixes a script's Creates make", () => {
+    const code = Buffer.concat([
+        nameTok("Create"),
+        nameTok("name"),
+        EQ,
+        nameTok("TRG_Thing01"),
+        END,
+        nameTok("Create"),
+        nameTok("prefix"),
+        EQ,
+        stringTok("TRG_Pigeon"),
+        END,
+        nameTok("Kill"),
+        nameTok("name"),
+        EQ,
+        nameTok("TRG_Other"),
+        END,
+    ]);
+    const made = sp.objectsCreated([code]);
+    assert.deepEqual([...made.names], [checksum("TRG_Thing01")]);
+    assert.deepEqual([...made.prefixes], ["trg_pigeon"]);
+});
+
+test("the object variables are members every object has (added_members.ts)", () => {
+    const [members] = sp.Thug2.memberTable();
+    for (const name of ["Obj_VarSet", "Obj_VarGet", "Obj_VarInc", "Obj_VarEQ", "Obj_VarGT", "Obj_VarLT"])
+        assert.deepEqual(members.get(checksum(name)), ["object"]);
+});

@@ -10,7 +10,7 @@ import { pack } from "../lib/struct.ts";
 import * as qb from "./qb.ts";
 import { Name, type QbValue, Struct } from "./qb.ts";
 import { encodeValue } from "./qb_write.ts";
-import { SCRIPTS_FOLDER, skaterProfile, stageScripts } from "./skater_profile.ts";
+import { readScripts, SCRIPTS_FOLDER, skaterProfile, stageScripts } from "./skater_profile.ts";
 
 const c = qb.checksum;
 const n = (text: string): Name => new Name(c(text));
@@ -98,6 +98,25 @@ test("no custom skater: no profile", () => {
         Buffer.from([0x01, 0x00]),
     ]);
     assert.equal(skaterProfile([new qb.QbFile(data, "x.qb")], "x"), undefined);
+});
+
+test("readScripts reads what it can and names the rest", () => {
+    // a value of a token no value has (0x23, a script's start) where a global's value should be
+    const bad = Buffer.concat([
+        Buffer.from([0x01, 0x16]),
+        pack("<I", c("x") >>> 0),
+        Buffer.from([0x07, 0x23, 0x01, 0x00]),
+    ]);
+    const good = Buffer.concat([global("x", 1), names("x"), Buffer.from([0x01, 0x00])]);
+    const r = readScripts([
+        { data: good, label: "good.qb" },
+        { data: bad, label: "bad.qb" },
+    ]);
+    assert.deepEqual(
+        r.files.map((f) => f.name),
+        ["good.qb"],
+    );
+    assert.deepEqual(r.unread, ["bad.qb"]);
 });
 
 test("stageScripts copies the folder's .qb files only", () => {

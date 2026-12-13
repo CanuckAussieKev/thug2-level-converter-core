@@ -43,6 +43,25 @@ export function stageScripts(folder: string, out: string): number {
 
 const isStruct = (v: QbValue | undefined): v is Struct => v instanceof Struct;
 
+// The game's scripts read for skaterProfile: each file whose globals this reader can read; the others' names in
+// `unread` (THPS4's cas_skater_*.qb hold script tokens inside values - not the skater profiles' files; the content
+// pipeline's career_tricks.ts reads the staged scripts the same way).
+export function readScripts(sources: readonly { data: Uint8Array; label: string }[]): {
+    files: qb.QbFile[];
+    unread: string[];
+} {
+    const files: qb.QbFile[] = [];
+    const unread: string[] = [];
+    for (const s of sources) {
+        try {
+            files.push(new qb.QbFile(s.data, s.label));
+        } catch {
+            unread.push(s.label);
+        }
+    }
+    return { files, unread };
+}
+
 // The game's skater profiles (any global array of structures with a name and a default_trick_mapping - THPS3's and
 // THPS4's skater_profile.qb master_skater_list) as the career profile's bindings: each skater's key map, whole (its
 // default_trick_mapping global, aliases followed, the key-map groups it names - THPS3's VertLip, FreestyleFlips... -

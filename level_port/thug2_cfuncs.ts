@@ -1259,7 +1259,8 @@ export const CFUNC_NAMES: readonly string[] = [
     "MultiplayerOnly",
 ];
 
-// The script commands the decomp's engine adds after THUG2's own (its src/app/command_table.cpp, NOT ORIGINAL): the
+// The script commands the decomp's engine adds to THUG2's own (NOT ORIGINAL - registered at start-up, its
+// app/extensions.cpp register_added_script_commands): the
 // source games' commands THUG2 lacks, implemented with their meaning so the converters keep the statements that call
 // them. PauseClock / UnPauseClock (round LEFTOUT34B): the run clock - the goals' timers - paused and resumed, as THPS3's
 // (0x0041E9F0 / 0x0041EA60) and THPS4's (0x0050D3B0 / 0x0050D3C0). (THPS3 spells the second UnpauseClock: checksums

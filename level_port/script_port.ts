@@ -324,6 +324,9 @@ export const SCRIPT_COMMANDS: ReadonlyMap<string, Context | "same"> = new Map<st
     // (round LEFTOUT34B: THUG2's SpawnSkaterScript spawns its script on the skater - the source games' (THPS3's, THPS4's:
     // CPF_AP_BailCheck, the letters' GotLetter2) the same; it was LEFT_OUT, the THPS4 career kept it by hand)
     ["spawnskaterscript", SKATER],
+    // (round LEFTOUT34B: MakeSkaterGoto's state, run by the skater - THUG2's, or the source game's own brought along:
+    // skaterGotoRewrite)
+    ["makeskatergoto", SKATER],
 ]);
 // C functions that look a geometry node's scene sector up (Translator.withoutUndrawn).
 export const SECTOR_COMMANDS: ReadonlySet<string> = new Set(["visible", "invisible", "create", "kill", "shatter"]);
@@ -415,9 +418,12 @@ export function nameTok(value: number, i: number): Tok {
 
 // MakeSkaterGoto (LEFT_OUT: goals and cut scenes send the skater into their own states) kept by one rule wherever a
 // converter keeps it (THPS4's since round C4RULES2, THPS3's since round LEFTOUT34B - moved here from the THPS4
-// converter): kept where THUG2's skater has the state, except in a restart's trigger script a state that holds the
-// skater. The skater is THUG2's - its state machine THUG2's scripts -, so a state only the source game's skater has is
-// left out (THPS3's tricks.qb SkaterBreakGlass, SkaterPushPed...: its own bail scripts).
+// converter): the state is THUG2's skater's where THUG2 has one of the name, else the source game's own state script,
+// brought along from the files the converter brings (SCRIPT_COMMANDS, run by the skater: THPS4's level minigame states,
+// THPS3's competition sequences' skater states); left out in a restart's trigger script when it holds the skater, and
+// where the state can't be brought ("script not available") - the source game's skater scripts themselves (THPS3's
+// tricks.qb SkaterBreakGlass, SkaterPushPed: its own bails) are its skater, not the level's (DEFAULT_SOURCES): the
+// skater is THUG2's.
 // A holding state (holdingStates): the source game's skater state script takes the pad away and never moves on - no
 // EnablePlayerInput, no goto (THPS4's tricks.qb FreezeSkater, EndOfRun, goal_utilities' Skater_GoalInit). The source
 // game lets something else send the skater on: a goal's next state, the game's restart. A restart's own trigger script
@@ -449,10 +455,9 @@ export function restartScripts(array: readonly qb.QbValue[]): Set<number> {
     }
     return out;
 }
-// The rewrite: `thug2Scripts` THUG2's scripts, `holds` holdingStates, `restarts` restartScripts, `current` the script
-// being translated; `target` maps a state to the one it goes to (a career's renamed ones), else itself.
+// The rewrite: `holds` holdingStates, `restarts` restartScripts, `current` the script being translated; `target` maps a
+// state to the one it goes to (a career's renamed ones), else itself.
 export function skaterGotoRewrite(
-    thug2Scripts: ReadonlySet<number>,
     holds: ReadonlySet<number>,
     restarts: ReadonlySet<number>,
     current: () => number | null,
@@ -462,7 +467,6 @@ export function skaterGotoRewrite(
         const state = toks[1];
         if (state === undefined || state.t !== 0x16) return null;
         const to = target(state.name()!);
-        if (!thug2Scripts.has(to)) return null;
         const script = current();
         if (holds.has(state.name()!) && script !== null && restarts.has(script)) return null;
         return to === state.name() ? toks : [toks[0]!, nameTok(to, state.i), ...toks.slice(2)];
@@ -1066,6 +1070,14 @@ export interface TranslatorOptions {
 // THPS3's (THPS3.exe 0x0041ECA0) and THPS4's (THPS4.exe 0x0050D450) do.
 export const ON_RUNNING_SKATER: ReadonlySet<number> = new Set(["DoFlash"].map(checksum));
 
+// The animation commands the skater keeps (Translator.skaterAnimation; LEFT_OUT spells them).
+const SKATER_ANIM_COMMANDS: ReadonlySet<string> = new Set([
+    "obj_playanim",
+    "obj_cycleanim",
+    "obj_waitanimfinished",
+    "obj_setanimcyclemode",
+]);
+
 // The skater start scripts a restart node's TriggerScript sends the skater to when it is put there (THPS3's and THUG1's
 // restarts: `MakeSkaterGoto DropIn` / `MakeSkaterGoto StartSkating1`; THUG2 runs a restart's TriggerScript on the skater
 // - game/rider/rider.cpp jump_to_spawn): THUG2's own (game/skater/tricks.qb), so the call is kept although
@@ -1348,7 +1360,11 @@ export class Translator {
             // (`name = value`: sets a parameter of the running script; with `full` handled above)
             return toks;
         }
-        if (this.isLeftOut(text) && !skaterStart(text, toks, (n) => this.text(n))) {
+        if (
+            this.isLeftOut(text) &&
+            !skaterStart(text, toks, (n) => this.text(n)) &&
+            !this.skaterAnimation(text, toks, contexts)
+        ) {
             this.note(`left out: ${this.text(name)}`);
             return null;
         }
@@ -1422,6 +1438,10 @@ export class Translator {
                 // Alc_Goal_Race3_DeactivateSpawn`: the source game ran the statement and its script lookup found nothing,
                 // so nothing of it ran; THUG2's does the same - QbScript::bind_script 0x00474540 stops a script whose
                 // name has no code. The statement is kept as it is)
+                continue;
+            }
+            if (text === "makeskatergoto" && this.thug2.scripts.has(value.name()!)) {
+                // (a state THUG2's skater has: its own, run as THUG2 runs it - skaterGotoRewrite)
                 continue;
             }
             if (this.thug2.scripts.has(value.name()!) && this.isLeftOut(this.text(value.name()!).toLowerCase())) {
@@ -1600,6 +1620,37 @@ export class Translator {
             k += 1;
         }
         return out;
+    }
+
+    // (round LEFTOUT34B) The skater's own animation commands: kept where only the skater runs the script and every
+    // animation the statement names is one THUG2 loads (an animation the skater hasn't crashes THUG2 - 0x00482BA0; one
+    // passed in, `<anim>`, can't be checked and is left out). The source games' skater states (THPS3's comp sequences'
+    // SkaterJudgedAnims_*, Player_1st_Idle...) cycle the skater's animations: THUG2's skater runs them on its own
+    // animation component as their skater did.
+    skaterAnimation(text: string, toks: readonly Tok[], contexts: ReadonlySet<Context>): boolean {
+        if (!SKATER_ANIM_COMMANDS.has(text) || contexts.size === 0 || ![...contexts].every((c) => c === SKATER))
+            return false;
+        for (let k = 1; k < toks.length; k++) {
+            const t = toks[k]!;
+            if (t.t === 0x2d) return false; // (a local)
+            if (t.t !== 0x16 || toks[k + 1]?.t !== 0x07 || !this.text(t.name()!).toLowerCase().includes("anim"))
+                continue;
+            const value = toks[k + 2];
+            if (value === undefined || value.t === 0x2d) return false;
+            if (value.t === 0x16) {
+                if (!this.thug2.anims.has(value.name()!)) return false;
+                continue;
+            }
+            if (!RANDOMS.includes(value.t)) continue;
+            // (a random choice: every name up to the next parameter)
+            for (let j = k + 3; j < toks.length; j++) {
+                const v = toks[j]!;
+                if (v.t === 0x16 && toks[j + 1]?.t === 0x07) break;
+                if (v.t === 0x2d) return false;
+                if (v.t === 0x16 && !this.thug2.anims.has(v.name()!)) return false;
+            }
+        }
+        return true;
     }
 
     isLeftOut(text: string): boolean {

@@ -413,6 +413,62 @@ export function nameTok(value: number, i: number): Tok {
     return new Tok(0x16, pack("<I", value), i);
 }
 
+// MakeSkaterGoto (LEFT_OUT: goals and cut scenes send the skater into their own states) kept by one rule wherever a
+// converter keeps it (THPS4's since round C4RULES2, THPS3's since round LEFTOUT34B - moved here from the THPS4
+// converter): kept where THUG2's skater has the state, except in a restart's trigger script a state that holds the
+// skater. The skater is THUG2's - its state machine THUG2's scripts -, so a state only the source game's skater has is
+// left out (THPS3's tricks.qb SkaterBreakGlass, SkaterPushPed...: its own bail scripts).
+// A holding state (holdingStates): the source game's skater state script takes the pad away and never moves on - no
+// EnablePlayerInput, no goto (THPS4's tricks.qb FreezeSkater, EndOfRun, goal_utilities' Skater_GoalInit). The source
+// game lets something else send the skater on: a goal's next state, the game's restart. A restart's own trigger script
+// runs after the restart has reset the skater, so a hold there outlasts it - THPS4's skate shop's restart froze the
+// skater under the shop's menu camera and its front end's menu sent him on, which the port hasn't.
+// (the source game's skater commands that give the pad back or move the skater on to another state)
+export const MOVES_ON: ReadonlySet<number> = new Set(
+    ["EnablePlayerInput", "Goto", "GotoPreserveParams", "GotoRandomScript", "MakeSkaterGoto"].map(checksum),
+);
+export function holdingStates(sources: readonly Source[]): Set<number> {
+    const disable = checksum("DisablePlayerInput");
+    const out = new Set<number>();
+    for (const s of sources)
+        for (const [name, body] of s.scripts) {
+            const named = body.filter((t) => t.t === 0x16).map((t) => t.name()!);
+            if (named.includes(disable) && !named.some((n) => MOVES_ON.has(n))) out.add(name);
+        }
+    return out;
+}
+// The trigger scripts of `array`'s restarts (Class Restart).
+export function restartScripts(array: readonly qb.QbValue[]): Set<number> {
+    const restart = checksum("Restart");
+    const out = new Set<number>();
+    for (const n of array) {
+        if (!(n instanceof qb.Struct)) continue;
+        const cls = n.get("Class");
+        const script = n.get("TriggerScript");
+        if (cls instanceof qb.Name && cls.value === restart && script instanceof qb.Name) out.add(script.value);
+    }
+    return out;
+}
+// The rewrite: `thug2Scripts` THUG2's scripts, `holds` holdingStates, `restarts` restartScripts, `current` the script
+// being translated; `target` maps a state to the one it goes to (a career's renamed ones), else itself.
+export function skaterGotoRewrite(
+    thug2Scripts: ReadonlySet<number>,
+    holds: ReadonlySet<number>,
+    restarts: ReadonlySet<number>,
+    current: () => number | null,
+    target: (state: number) => number = (state) => state,
+): (toks: Tok[]) => Tok[] | null {
+    return (toks) => {
+        const state = toks[1];
+        if (state === undefined || state.t !== 0x16) return null;
+        const to = target(state.name()!);
+        if (!thug2Scripts.has(to)) return null;
+        const script = current();
+        if (holds.has(state.name()!) && script !== null && restarts.has(script)) return null;
+        return to === state.name() ? toks : [toks[0]!, nameTok(to, state.i), ...toks.slice(2)];
+    };
+}
+
 // A rewrite that adds the bare flag `flag` to the statement (round LEFTOUT34B: the source games' PauseSkaters /
 // UnPauseSkaters, which pause the run clock too, as THUG2's with the engine's `clock` flag).
 export function withBareFlag(flag: string): (toks: Tok[]) => Tok[] {

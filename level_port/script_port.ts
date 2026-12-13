@@ -996,6 +996,12 @@ export interface TranslatorOptions {
     shownPrefixes?: Iterable<string>;
 }
 
+// THUG2's commands that take the running script's object as the skater without checking it: kept only where the skater
+// runs the script, or where the statement names the skater (skater=<n>) - run by another object they read it as a
+// skater (round LEFTOUT34). DoFlash: 0x005A0680 takes the flash's viewport from the running object as a skater, as
+// THPS3's (THPS3.exe 0x0041ECA0) and THPS4's (THPS4.exe 0x0050D450) do.
+export const ON_RUNNING_SKATER: ReadonlySet<number> = new Set(["DoFlash"].map(checksum));
+
 // The skater start scripts a restart node's TriggerScript sends the skater to when it is put there (THPS3's and THUG1's
 // restarts: `MakeSkaterGoto DropIn` / `MakeSkaterGoto StartSkating1`; THUG2 runs a restart's TriggerScript on the skater
 // - game/rider/rider.cpp jump_to_spawn): THUG2's own (game/skater/tricks.qb), so the call is kept although
@@ -1280,6 +1286,14 @@ export class Translator {
         }
         if (this.isLeftOut(text) && !skaterStart(text, toks, (n) => this.text(n))) {
             this.note(`left out: ${this.text(name)}`);
+            return null;
+        }
+        if (
+            ON_RUNNING_SKATER.has(name) &&
+            ![...contexts].every((c) => c === SKATER) &&
+            !argsOf(toks.slice(1)).some(([k]) => k === checksum("skater"))
+        ) {
+            this.note(`run by an object that isn't the skater: ${this.text(name)}`);
             return null;
         }
         if (toks.length > 2 && toks[1]!.t === 0x42) return this.objectCall(toks, discover);

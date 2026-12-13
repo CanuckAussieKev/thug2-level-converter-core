@@ -406,3 +406,15 @@ test("the object variables are members every object has (added_members.ts)", () 
     for (const name of ["Obj_VarSet", "Obj_VarGet", "Obj_VarInc", "Obj_VarEQ", "Obj_VarGT", "Obj_VarLT"])
         assert.deepEqual(members.get(checksum(name)), ["object"]);
 });
+
+test("DoFlash: kept where the skater runs it or skater= names one, left out on any other object (round LEFTOUT34)", () => {
+    const tr = memberTranslator();
+    tr.keptIn.add("doflash");
+    const flash = [name("DoFlash"), name("duration"), tok(0x07), tok(0x1a, pack("<f", 0.25))];
+    assert.notEqual(tr.command(flash, new Set([sp.SKATER]), false), null);
+    assert.equal(tr.command(flash, new Set([sp.OBJECT]), false), null);
+    assert.equal(tr.command(flash, new Set([sp.SKATER, sp.OBJECT]), false), null);
+    assert.equal(tr.command(flash, new Set([sp.NONE]), false), null);
+    const named = [...flash, name("skater"), tok(0x07), tok(0x17, pack("<i", 0))];
+    assert.notEqual(tr.command(named, new Set([sp.OBJECT]), false), null);
+});

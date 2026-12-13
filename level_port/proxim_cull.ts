@@ -54,8 +54,11 @@ export interface NodeView {
 }
 
 // Whether a converted node is drawn: level geometry, a level object, a ped, a vehicle, a particle object, a game
-// object with a model (a ghost - model "none" - is a sound's or a script's host, never seen).
+// object with a model (a ghost - model "none" - is a sound's or a script's host, never seen). An occluder's geometry
+// (the node's Occluder flag - THUG1's trp_occlude_* boxes) isn't seen either: it is the engine's occlusion polygon
+// (Create / Kill switch it on and off - the decomp's game/commands/node_object_cfuncs.cpp mark_as_occluder).
 export function isDrawnNode(node: qb.Struct, names: ReadonlyMap<number, string>): boolean {
+    if (node.hasFlag("Occluder")) return false;
     const cls = node.get("Class");
     const text = (cls instanceof qb.Name ? (names.get(cls.value) ?? "") : "").toLowerCase();
     if (["levelgeometry", "levelobject", "pedestrian", "vehicle", "particleobject", "environmentobject"].includes(text))
@@ -139,12 +142,28 @@ function targets(args: readonly [number, Buffer][], view: NodeView, links: reado
     return any ? out : out.filter((n) => view.byName.get(n)?.drawn === true);
 }
 
-// What the script `script` does on each camera side (following the scripts it calls, in `code`).
+// A statement that shows / takes away drawn nodes or tells objects something (round NOHIDE: proxim_hide.ts rewrites
+// them): the script it is in, the offset of its command's token in that script's body (`code`'s bytes), its command,
+// the camera's side it runs on (null: either), the nodes it names (every class) and the drawn ones among them.
+export interface Site {
+    script: number;
+    at: number;
+    command: number;
+    kind: "shows" | "hides" | "tells";
+    side: Side | null;
+    named: number[];
+    drawn: number[];
+    args: Buffer; // (its argument tokens' bytes, as the body has them)
+}
+
+// What the script `script` does on each camera side (following the scripts it calls, in `code`); `site`, when given,
+// is told of each statement that shows, takes away or tells (once per side it is reached on).
 export function readProxim(
     script: number,
     code: ReadonlyMap<number, Uint8Array>,
     view: NodeView,
     links: readonly number[],
+    site?: (s: Site) => void,
 ): ProximReading {
     const reading: ProximReading = {
         inside: { shows: new Set(), hides: new Set(), told: new Set(), other: new Set() },
@@ -157,9 +176,11 @@ export function readProxim(
         if (bytes === undefined || seen.has(name)) return;
         seen.add(name);
         const toks: [number, Buffer][] = [];
-        for (const [, t, p] of qb.tokens(Buffer.concat([bytes, Buffer.from([0])]), true)) {
+        const offsets: number[] = [];
+        for (const [o, t, p] of qb.tokens(Buffer.concat([bytes, Buffer.from([0])]), true)) {
             if (t === 0x00 || t === 0x2b) break;
             toks.push([t, p]);
+            offsets.push(o);
         }
         // (if frames: the side the branch is on, or null; whether in its else; for a multiplayer test, whether its
         // then-branch runs with one player)
@@ -203,9 +224,23 @@ export function readProxim(
             }
             lineStart = false;
             const args: [number, Buffer][] = [];
+            const at = i;
             let j = i + 1;
             while (j < toks.length && !EOL.has(toks[j]![0])) args.push(toks[j++]!);
             i = j - 1;
+            const argBytes = (): Buffer =>
+                Buffer.from(bytes.subarray(offsets[at]! + 5, j < offsets.length ? offsets[j]! : bytes.length));
+            const tell = (kind: Site["kind"], side: Side | null, named: number[], drawn: number[]): void =>
+                site?.({
+                    script: name,
+                    at: offsets[at]!,
+                    command: nameOf(p),
+                    kind,
+                    side,
+                    named,
+                    drawn,
+                    args: argBytes(),
+                });
             if (unreached()) continue;
             const command = nameOf(p);
             const word = SHOWS.get(command) ?? HIDES.get(command) ?? view.text(command).toLowerCase();
@@ -223,12 +258,14 @@ export function readProxim(
                 const to = targets(args, view, links, true);
                 if (to.length) {
                     for (const s of sides) for (const n of to) s.told.add(n);
+                    tell("tells", side, to, to);
                     continue;
                 }
             }
             if (SHOWS.has(command) || HIDES.has(command)) {
                 const hit = targets(args, view, links);
                 for (const s of sides) for (const n of hit) (SHOWS.has(command) ? s.shows : s.hides).add(n);
+                if (site) tell(SHOWS.has(command) ? "shows" : "hides", side, targets(args, view, links, true), hit);
                 continue;
             }
             if (side === null) reading.always.add(word);

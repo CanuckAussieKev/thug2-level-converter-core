@@ -65,7 +65,8 @@ pipeline's trick set and the career profile's default key bindings from the game
 `stream_pack.ts` (a ported game's streams as a pcm.wad + pcm.dat pack of THUG2's form,
 `<staging>/streams/<game>/`, installed with the level's files: THPS4), `movers.ts` (THUG2's solid moving props: THPS3), `save_buffer.ts` and `career_save.ts` (a source game's
 career save in the struct-buffer format, and the careers json's `save_import` mapping a ported career imports it by:
-THPS3, THPS4), `script_check.ts` (THUG2's script
+THPS3, THPS4), `snd.ts` (THUG2's sound effect files: a source game's wav or samples as the 4-bit ADPCM .snd THUG2
+reads, and back - THPS3, THPS4, THAW, the content pipeline's THAW BMX), `script_check.ts` (THUG2's script
 faults: THUG1), `thug2_skeleton.ts` (THUG2's skeletons and animations: THPS3's people and the content pipeline's
 THAW BMX), `lib/frame_diff.ts` (the THPS2
 converter and the content pipeline's image tools).

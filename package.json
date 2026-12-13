@@ -156,6 +156,10 @@
       "types": "./level_port/script_port.ts",
       "default": "./level_port/script_port.js"
     },
+    "./level_port/snd.ts": {
+      "types": "./level_port/snd.ts",
+      "default": "./level_port/snd.js"
+    },
     "./level_port/staging.ts": {
       "types": "./level_port/staging.ts",
       "default": "./level_port/staging.js"

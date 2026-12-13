@@ -62,7 +62,10 @@ Used by `thug2-thps4-level-converter/thps4_levels` (THPS4), `thug2-thug1-level-c
   converted levels (`node level_port/ped_rig_check.ts <overlay folders>`).
 - `peds_cars.ts` - THPS4's peds and cars made again as THUG2's own (THUG2's ped AI walking / vert skating, its
   Car_Generic01 on the same paths, THUG2's profiles and models).
-- `script_port.ts` - the script translator (all four games); its TriggerType translation (`triggerType`) is shared.
+- `script_port.ts` - the script translator (all four games); its TriggerType translation (`triggerType`) is shared, and
+  so is the reading of an `Anim =` parameter (`animValue` + `randomChoices`: the ONE value after `=` - a name, a
+  parameter, a random's choices; bare flags after it are flags - used by the skater's animation commands here and the
+  THPS3 / THPS4 converters' ped animation rules).
 - `thug2_members.ts` - THUG2's script member functions and the components that run them, generated from the exe
   by `node tools/extract_members.ts` (committed: the converters don't need data/derived).
 - `common.ts` - NeverScript compiling, writing a level's files, lighting keys, THUG2 round trips.

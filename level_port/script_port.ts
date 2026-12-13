@@ -372,6 +372,44 @@ export function u32(b: Uint8Array, at = 0): number {
     return unpackNumbers("<I", b, at)[0]!;
 }
 
+// The animation an `Anim =` parameter names: the ONE value after `=` - a name, a parameter (`<Idle2>`: its values are
+// what the scripts give it), or a random's choices (`Anim = Random(@Clap @Cheer)`: each branch's first token). Whatever
+// follows that value is the statement's other parameters: the bare flags the source games write after it
+// (`Obj_PlayAnim Anim = GunRun Cycle`, `NoRestart`, `Backwards`) are no animations. (Reading every name up to the next
+// `key =` as one took a flag for an animation no set has, and the statement was left out: the object held the last
+// clip's pose.) `at`: the value's index in `toks`; `choices(k)`: the indices where the random at `k` starts its
+// branches (randomChoices for a script's Toks). One rule for every converter (rounds T3PEDS, BATCH10).
+export interface AnimToken {
+    readonly t: number;
+    readonly p: Buffer;
+}
+export function animValue(
+    toks: readonly AnimToken[],
+    at: number,
+    choices: (k: number) => readonly number[],
+): { names: number[]; params: number[] } {
+    const names: number[] = [];
+    const params: number[] = [];
+    const one = (k: number): void => {
+        const t = toks[k];
+        if (t?.t === 0x16) names.push(u32(t.p));
+        else if (t?.t === 0x2d && toks[k + 1]?.t === 0x16) params.push(u32(toks[k + 1]!.p));
+    };
+    const value = toks[at];
+    if (value !== undefined && RANDOMS.includes(value.t)) for (const k of choices(at)) one(k);
+    else one(at);
+    return { names, params };
+}
+
+// animValue's `choices` for a script's Toks: the indices (in `toks`) of the tokens a random's jumps go to.
+export function randomChoices(toks: readonly Tok[]): (k: number) => number[] {
+    return (k) =>
+        (toks[k]!.targets ?? []).flatMap((target) => {
+            const at = toks.findIndex((x) => x.i === target);
+            return at < 0 ? [] : [at];
+        });
+}
+
 // A token of a script: t (token), p (payload), i (its index in the source file's tokens), targets (jumps: the indices
 // of the tokens they go to). weights: a random's own weights (THUG2-format sources: THAW's), else 1 each. adjust: a
 // 0x49 short jump that lands one byte before its target token (a switch case's first short break: one before the
@@ -1637,18 +1675,12 @@ export class Translator {
                 continue;
             const value = toks[k + 2];
             if (value === undefined || value.t === 0x2d) return false;
-            if (value.t === 0x16) {
-                if (!this.thug2.anims.has(value.name()!)) return false;
-                continue;
-            }
-            if (!RANDOMS.includes(value.t)) continue;
-            // (a random choice: every name up to the next parameter)
-            for (let j = k + 3; j < toks.length; j++) {
-                const v = toks[j]!;
-                if (v.t === 0x16 && toks[j + 1]?.t === 0x07) break;
-                if (v.t === 0x2d) return false;
-                if (v.t === 0x16 && !this.thug2.anims.has(v.name()!)) return false;
-            }
+            if (value.t !== 0x16 && !RANDOMS.includes(value.t)) continue;
+            // (the one value - a name or a random's choices; bare flags after it are flags: animValue)
+            const named = animValue(toks, k + 2, randomChoices(toks));
+            // (a parameter, or a random whose choices aren't read, can't be checked)
+            if (named.params.length || !named.names.length || named.names.some((n) => !this.thug2.anims.has(n)))
+                return false;
         }
         return true;
     }

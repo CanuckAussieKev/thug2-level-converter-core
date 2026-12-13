@@ -418,3 +418,17 @@ test("DoFlash: kept where the skater runs it or skater= names one, left out on a
     const named = [...flash, name("skater"), tok(0x07), tok(0x17, pack("<i", 0))];
     assert.notEqual(tr.command(named, new Set([sp.OBJECT]), false), null);
 });
+
+test("animValue: the one value after `Anim =` - a name, a parameter, a random's choices; flags after it are flags (round BATCH10)", () => {
+    const at = (toks: sp.Tok[]): sp.Tok[] =>
+        toks.map((t, i) => new sp.Tok(t.t, t.p, i, t.t === 0x2f ? [i + 1, i + 3] : null));
+    const flagged = at([name("Anim"), tok(0x07), name("GunRun"), name("Cycle")]);
+    assert.deepEqual(sp.animValue(flagged, 2, sp.randomChoices(flagged)), { names: [checksum("GunRun")], params: [] });
+    const param = at([name("Anim"), tok(0x07), tok(0x2d), name("Rotate"), name("Cycle")]);
+    assert.deepEqual(sp.animValue(param, 2, sp.randomChoices(param)), { names: [], params: [checksum("Rotate")] });
+    const random = at([name("Anim"), tok(0x07), tok(0x2f), name("Clap"), tok(0x2e), name("Cheer"), name("Cycle")]);
+    assert.deepEqual(sp.animValue(random, 2, sp.randomChoices(random)), {
+        names: [checksum("Clap"), checksum("Cheer")],
+        params: [],
+    });
+});

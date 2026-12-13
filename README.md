@@ -60,7 +60,9 @@ what one side of a proximity node takes away and the other shows stays shown - I
 "made if it isn't alive" outside net games -, the rest of the script - fog, lights, sounds - kept; a swap of two
 versions in one place - the level's scene says - keeps the near side's version and hides the far side's stand-in; the
 counts by level - `node level_port/proxim_hide.ts <levels folder>`: THPS3, THPS4, THUG1, THAW, the content pipeline's
-THUG2 levels), `stream_pack.ts` (a ported game's streams as a pcm.wad + pcm.dat pack of THUG2's form,
+THUG2 levels), `skater_profile.ts` (a ported career's tricks from its game's files: its scripts staged for the content
+pipeline's trick set and the career profile's default key bindings from the game's skater profiles - THPS3, THPS4),
+`stream_pack.ts` (a ported game's streams as a pcm.wad + pcm.dat pack of THUG2's form,
 `<staging>/streams/<game>/`, installed with the level's files: THPS4), `movers.ts` (THUG2's solid moving props: THPS3), `script_check.ts` (THUG2's script
 faults: THUG1), `thug2_skeleton.ts` (THUG2's skeletons and animations: THPS3's people and the content pipeline's
 THAW BMX), `lib/frame_diff.ts` (the THPS2

@@ -63,7 +63,9 @@ counts by level - `node level_port/proxim_hide.ts <levels folder>`: THPS3, THPS4
 THUG2 levels), `skater_profile.ts` (a ported career's tricks from its game's files: its scripts staged for the content
 pipeline's trick set and the career profile's default key bindings from the game's skater profiles - THPS3, THPS4),
 `stream_pack.ts` (a ported game's streams as a pcm.wad + pcm.dat pack of THUG2's form,
-`<staging>/streams/<game>/`, installed with the level's files: THPS4), `movers.ts` (THUG2's solid moving props: THPS3), `script_check.ts` (THUG2's script
+`<staging>/streams/<game>/`, installed with the level's files: THPS4), `movers.ts` (THUG2's solid moving props: THPS3), `save_buffer.ts` and `career_save.ts` (a source game's
+career save in the struct-buffer format, and the careers json's `save_import` mapping a ported career imports it by:
+THPS3, THPS4), `script_check.ts` (THUG2's script
 faults: THUG1), `thug2_skeleton.ts` (THUG2's skeletons and animations: THPS3's people and the content pipeline's
 THAW BMX), `lib/frame_diff.ts` (the THPS2
 converter and the content pipeline's image tools).

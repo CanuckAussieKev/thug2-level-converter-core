@@ -62,6 +62,9 @@ Used by `thug2-thps4-level-converter/thps4_levels` (THPS4), `thug2-thug1-level-c
   converted levels (`node level_port/ped_rig_check.ts <overlay folders>`).
 - `peds_cars.ts` - THPS4's peds and cars made again as THUG2's own (THUG2's ped AI walking / vert skating, its
   Car_Generic01 on the same paths, THUG2's profiles and models).
+- `save_buffer.ts` - the struct-buffer format the source games' saves (and THUG2's) are written in: read, and written
+  for tests' synthetic saves. `career_save.ts` - a source game's career save as its ported career imports it (the
+  careers json's `save_import`, what the THUG2 decompilation's career_import reads): THPS3, THPS4.
 - `script_port.ts` - the script translator (all four games); its TriggerType translation (`triggerType`) is shared, and
   so is the reading of an `Anim =` parameter (`animValue` + `randomChoices`: the ONE value after `=` - a name, a
   parameter, a random's choices; bare flags after it are flags - used by the skater's animation commands here and the

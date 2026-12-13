@@ -28,6 +28,10 @@
       "types": "./level_port/black_check.ts",
       "default": "./level_port/black_check.js"
     },
+    "./level_port/career_save.ts": {
+      "types": "./level_port/career_save.ts",
+      "default": "./level_port/career_save.js"
+    },
     "./level_port/col_check.ts": {
       "types": "./level_port/col_check.ts",
       "default": "./level_port/col_check.js"
@@ -135,6 +139,10 @@
     "./level_port/retail_budget.ts": {
       "types": "./level_port/retail_budget.ts",
       "default": "./level_port/retail_budget.js"
+    },
+    "./level_port/save_buffer.ts": {
+      "types": "./level_port/save_buffer.ts",
+      "default": "./level_port/save_buffer.js"
     },
     "./level_port/script_check.ts": {
       "types": "./level_port/script_check.ts",

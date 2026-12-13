@@ -94,7 +94,8 @@ function level(): LevelFile[] {
                 [on("Kill", "Steps"), on("Create", "Escalator")],
             ),
         ),
-        script("TRG_OnceScript", ifInside([on("Kill", "Gone")], [])),
+        // (a one-way kill in a node that does more than cull: the fog on its other side)
+        script("TRG_OnceScript", ifInside([on("Kill", "Gone")], [[...word("SetFogActive"), ...EOL]])),
         Buffer.from([0x01]),
         names(
             "lv_NodeArray",
@@ -145,10 +146,11 @@ test("the interior is held: what one side hides and the other shows; the swap an
     const h = findHides(lv);
     const kinds = new Map(h.nodes.map((x) => [x.node, x.kind]));
     assert.equal(kinds.get(c("TRG_Room")), "held");
-    assert.equal(kinds.get(c("TRG_Escalator")), "swap");
+    assert.equal(kinds.get(c("TRG_Escalator")), "unplaced swap"); // (no scene: where the two are isn't known)
     assert.equal(kinds.get(c("TRG_Once")), "nothing hidden");
     const room = h.nodes.find((x) => x.node === c("TRG_Room"))!;
-    assert.equal(room.hidingSide, "outside");
+    assert.equal(room.heldBy.inside.size, 0);
+    assert.deepEqual([...room.heldBy.outside].sort(), [...room.held].sort());
     // (the occluder isn't drawn: neither held nor counted)
     assert.deepEqual([...room.held].sort(), [c("Room01"), c("Room02"), c("Ped01")].sort());
     assert.deepEqual(room.mood.outside, ["setfogactive"]);
@@ -236,4 +238,76 @@ test("applyHides refuses a statement that isn't there", () => {
     const h = findHides(readLevel(files));
     const wrong = h.rewrites.map((r) => ({ ...r, at: r.at + 1 }));
     assert.throws(() => applyHides(files, wrong, "nohide_lv"));
+});
+
+// The escalator's two forms placed: in one place a swap (the moving Steps, shown inside, held; the static Escalator,
+// the far side's stand-in, always hidden), apart two culls (both held).
+test("a swap by where its two sets are: the near side's version kept, the stand-in gone; apart, two culls", () => {
+    const files = level();
+    const box = (x: number): [number, number, number, number, number, number] => [x, 0, 0, x + 100, 50, 300];
+    const same = readLevel(files, {
+        boxes: new Map([
+            [c("Escalator"), box(0)],
+            [c("Steps"), box(0)],
+        ]),
+    });
+    const h = findHides(same);
+    const esc = h.nodes.find((x) => x.node === c("TRG_Escalator"))!;
+    assert.equal(esc.kind, "swap");
+    assert.deepEqual([...esc.held], [c("Steps")]);
+    assert.deepEqual([...esc.standIn], [c("Escalator")]);
+    const mine = h.rewrites.filter((r) => r.script === c("TRG_EscalatorScript"));
+    // inside: Kill Escalator stays, Create Steps -> made once; outside: Kill Steps -> kept alive, Create Escalator -> gone
+    assert.deepEqual(mine.map((r) => r.kind).sort(), ["create", "kill", "unshow"]);
+    assert.equal(audit(same, h).kept, 0);
+    const r = noHide(files, "nohide_lv", {
+        boxes: new Map([
+            [c("Escalator"), box(0)],
+            [c("Steps"), box(0)],
+        ]),
+    });
+    const [a, b] = scriptSpans(r.files[0]!).get(c("nohide_lv_3")) ?? scriptSpans(r.files[0]!).get(c("nohide_lv_2"))!;
+    assert.ok(a < b);
+    const apart = readLevel(files, {
+        boxes: new Map([
+            [c("Escalator"), box(0)],
+            [c("Steps"), box(5000)],
+        ]),
+    });
+    const e2 = findHides(apart).nodes.find((x) => x.node === c("TRG_Escalator"))!;
+    assert.equal(e2.kind, "held");
+    assert.deepEqual([...e2.held].sort(), [c("Escalator"), c("Steps")].sort());
+    assert.equal(audit(apart).kept, 0);
+});
+
+test("a node that only culls holds what its hiding side takes away, shown again or not (CULL2's reading)", () => {
+    const files = level();
+    const spans = scriptSpans(files[0]!.data).get(c("TRG_OnceScript"))!;
+    const data = Buffer.concat([
+        files[0]!.data.subarray(0, spans[0] + 6),
+        Buffer.from(ifInside([on("Kill", "Gone")], [])),
+        files[0]!.data.subarray(spans[1] - 1),
+    ]);
+    const lv = readLevel([{ name: "lv.qb", data }, files[1]!]);
+    const h = findHides(lv);
+    const once = h.nodes.find((x) => x.node === c("TRG_Once"))!;
+    assert.equal(once.kind, "held");
+    assert.deepEqual([...once.heldBy.inside], [c("Gone")]);
+    assert.ok(h.rewrites.some((r) => r.script === c("TRG_OnceScript") && r.kind === "kill"));
+});
+
+test("a return: what follows it in its branch never runs", () => {
+    const files = level();
+    // TRG_OnceScript: if Inside return Kill Gone endif - nothing taken away
+    const body = [0x47, 0, 0, ...word("Inside"), ...EOL, 0x29, ...EOL, ...on("Kill", "Gone"), 0x28, ...EOL];
+    const spans = scriptSpans(files[0]!.data).get(c("TRG_OnceScript"))!;
+    const data = Buffer.concat([
+        files[0]!.data.subarray(0, spans[0] + 6),
+        Buffer.from(body),
+        files[0]!.data.subarray(spans[1] - 1),
+    ]);
+    const lv = readLevel([{ name: "lv.qb", data }, files[1]!]);
+    const once = findHides(lv).nodes.find((x) => x.node === c("TRG_Once"))!;
+    assert.equal(audit(lv).oneWay, 0);
+    assert.equal(once.kind, "nothing hidden");
 });

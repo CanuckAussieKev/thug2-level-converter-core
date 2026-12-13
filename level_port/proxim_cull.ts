@@ -1,20 +1,15 @@
-// Round CULL2: the proximity nodes that only cull - a source game's hand-made distance cull of objects or sectors by
+// Round CULL2: reading a proximity node's script - a source game's hand-made distance cull of objects or sectors by
 // where the camera is (Canada's birds and peds, Airport's blowers; THPS4's "framerate fighters" hiding a campus's far
-// side). Their script, as translated (THUG2 code), is read by the branches on the camera's side - `if Inside` (THPS3's
+// side). Its script, as translated (THUG2 code), is read by the branches on the camera's side - `if Inside` (THPS3's
 // `if inside`: THUG2's Inside command) or `if GotParam Inside` (THPS4's, our watcher's parameter) - and what each side
 // does to the drawn things it names: shows them (Create, Visible, the create-once script) or takes them away (Kill,
-// Invisible). A node whose one side takes drawn things away with nothing drawn in their place, and whose other side
-// takes nothing away, is a cull: its showing side is written on it (THUG2's ProximNode ShownSide, our watcher's
-// shown_inside / shown_outside) and outside a net game the game runs that side once and never culls (the decomp's
-// src/engine/objects/proximity.h ProximShownSide; objects/dormancy.h: nothing is culled by distance outside net games).
-// Kept as they were (the original's in every game):
-//   - a level-of-detail swap (Airport's escalators: the static escalator outside, the moving steps inside) - each side
-//     takes one form away and shows the other: something is drawn either way;
-//   - a node whose sides do anything else besides showing and hiding (sounds, reverb, fog, goals, the camera...) or
-//     whose things aren't drawn (sound emitters: ghost objects without a model);
-//   - a node whose script doesn't branch on the camera's side.
-// Shared by the converters whose games cull by proximity nodes (THPS3's ProximNodes, THPS4's watchers) - here in the
-// core since one copy serves them all (round BATCH6; was a file in each converter).
+// Invisible). verdict(): a node whose one side takes drawn things away with nothing drawn in their place, and whose
+// other side takes nothing away, only culls; else why not (a swap - each side shows one form -, a side that does more -
+// sounds, reverb, fog, goals, the camera -, nothing taken away, no camera branch).
+// Round NOHIDE: proxim_hide.ts reads every node with it and rewrites what hides (it replaced CULL2's ShownSide - the
+// engine running a cull's showing side once - and THPS4's shown_inside / shown_outside: one path).
+// Shared by the converters whose games cull by proximity nodes - here in the core since one copy serves them all
+// (round BATCH6; was a file in each converter).
 
 import * as qb from "./qb.ts";
 
@@ -75,6 +70,7 @@ const NOT = 0x39;
 const IF = 0x47;
 const ELSE = 0x48;
 const ENDIF = 0x28;
+const RETURN = 0x29;
 const NAME = 0x16;
 const STRING = 0x1b;
 const EQUALS = 0x07;
@@ -84,7 +80,7 @@ const NAME_KEY = qb.checksum("name");
 const PREFIX = qb.checksum("prefix");
 const LINKS = qb.checksum("Links");
 // The tests of a game with more than one player: false where the showing side is used - one player, no net game
-// (the game's ProximShownSide); their branches are read as that game takes them.
+// (the rule is for a one-player game); their branches are read as that game takes them.
 const MULTIPLAYER = new Set(["InNetGame", "InMultiplayerGame", "InSplitScreenGame"].map(qb.checksum));
 
 // Whether a condition is one of those (its tokens: [NOT] <test>): null when it is something else, else whether its
@@ -185,7 +181,11 @@ export function readProxim(
         // (if frames: the side the branch is on, or null; whether in its else; for a multiplayer test, whether its
         // then-branch runs with one player)
         const frames: { side: Side | null; inElse: boolean; runs: boolean | null }[] = [];
-        const unreached = (): boolean => frames.some((f) => f.runs !== null && f.runs === f.inElse);
+        // (a return: the statements after it, to the end of its branch - or of the script - never run: THAW's
+        // Beverly Hills culls return before they do anything)
+        let returned: number | null = null;
+        const unreached = (): boolean =>
+            returned !== null || frames.some((f) => f.runs !== null && f.runs === f.inElse);
         const current = (): Side | null => {
             for (let f = frames.length - 1; f >= 0; f--) {
                 const frame = frames[f]!;
@@ -212,10 +212,16 @@ export function readProxim(
             }
             if (t === ELSE) {
                 if (frames.length) frames[frames.length - 1]!.inElse = true;
+                if (returned === frames.length) returned = null;
                 continue;
             }
             if (t === ENDIF) {
                 frames.pop();
+                if (returned !== null && returned > frames.length) returned = null;
+                continue;
+            }
+            if (t === RETURN) {
+                if (returned === null) returned = frames.length;
                 continue;
             }
             if (!(lineStart && t === NAME)) {
@@ -279,7 +285,7 @@ export function readProxim(
 
 // What a side takes away and doesn't show again: what it hides, and what it tells something without showing it (a
 // ped told to go - its own script kills it).
-function takesAway(side: SideEffects): number[] {
+export function takesAway(side: SideEffects): number[] {
     return [...side.hides, ...side.told].filter((n) => !side.shows.has(n));
 }
 

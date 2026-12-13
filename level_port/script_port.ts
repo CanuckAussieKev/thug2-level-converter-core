@@ -450,6 +450,30 @@ export class Tok {
     }
 }
 
+// (round BATCH11) A source game's file name written with its extension as an argument - THPS3's ped scripts'
+// `Obj_PlayStream la2_vo_avoid1a_cr.vag`, compiled as name, `.`, name: the stream is the name (Data\Streams\Peds\
+// la2_vo_avoid1a_cr.mp3); THUG2 has no member of a bare name outside an expression, and its script reader refuses one
+// there (the TS translation left the whole file out: THPS3's Canada career). The `.<name>` after a bare name, outside
+// parentheses, is taken off (a parameter's member, `<p>.x`, and a global's in an expression stay).
+export function withoutFileExtensions(toks: Tok[], note: (what: string) => void = () => {}): Tok[] {
+    let depth = 0;
+    let out: Tok[] | null = null;
+    for (let k = 0; k < toks.length; k++) {
+        const t = toks[k]!;
+        if (t.t === 0x0e) depth += 1;
+        else if (t.t === 0x0f) depth -= 1;
+        const bare = k > 0 && toks[k - 1]!.t === 0x16 && !(k > 1 && toks[k - 2]!.t === 0x2d);
+        if (depth === 0 && t.t === 0x08 && bare && toks[k + 1]?.t === 0x16) {
+            out ??= toks.slice(0, k);
+            note("a file name's extension taken off");
+            k += 1;
+            continue;
+        }
+        out?.push(t);
+    }
+    return out ?? toks;
+}
+
 export function nameTok(value: number, i: number): Tok {
     return new Tok(0x16, pack("<I", value), i);
 }
@@ -1322,6 +1346,7 @@ export class Translator {
     command(toks: Tok[], contexts: ReadonlySet<Context>, discover: boolean): Tok[] | null {
         // The statement's tokens (no line end) as THUG2 tokens, or null to leave it out (noted). `discover`: also
         // queue the scripts it needs.
+        toks = withoutFileExtensions(toks, (what) => this.note(what));
         const first = toks[0]!;
         if (first.t === 0x2d && this.objects.size && toks.length > 3 && toks[1]!.t === 0x16 && toks[2]!.t === 0x42) {
             // (<param>:command - an object the script was handed: checked as a game object's, run while it's alive)

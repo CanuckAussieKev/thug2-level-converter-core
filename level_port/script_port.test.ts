@@ -432,3 +432,15 @@ test("animValue: the one value after `Anim =` - a name, a parameter, a random's 
         params: [],
     });
 });
+
+test("withoutFileExtensions: a bare name's .<ext> taken off outside parentheses; a parameter's member and an expression's stay", () => {
+    const n = (s: string): sp.Tok => sp.nameTok(checksum(s), 0);
+    const t = (type: number): sp.Tok => new sp.Tok(type, Buffer.alloc(0), 0);
+    const kinds = (toks: sp.Tok[]): (number | null)[] => toks.map((x) => x.name() ?? x.t);
+    const stream = [n("Obj_PlayStream"), n("la2_vo_avoid1a_cr"), t(0x08), n("vag")];
+    assert.deepEqual(kinds(sp.withoutFileExtensions(stream)), kinds([n("Obj_PlayStream"), n("la2_vo_avoid1a_cr")]));
+    const member = [n("Printf"), t(0x2d), n("p"), t(0x08), n("x")];
+    assert.equal(sp.withoutFileExtensions(member), member);
+    const expression = [n("if"), t(0x0e), n("Global"), t(0x08), n("field"), t(0x0f)];
+    assert.equal(sp.withoutFileExtensions(expression), expression);
+});

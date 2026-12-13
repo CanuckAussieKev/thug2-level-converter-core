@@ -41,7 +41,7 @@ import { recordDrops } from "./drop_audit.ts";
 import * as prx from "./prx.ts";
 import * as qb from "./qb.ts";
 import { checksum } from "./qb.ts";
-import { CFUNC_NAMES } from "./thug2_cfuncs.ts";
+import { CFUNC_NAMES, ENGINE_CFUNC_NAMES } from "./thug2_cfuncs.ts";
 import { NAMED_MEMBERS, TABLE_MEMBERS, COMPONENTS as THUG2_COMPONENTS } from "./thug2_members.ts";
 
 export const EOL: readonly number[] = [0x01, 0x02];
@@ -251,7 +251,6 @@ export const LEFT_OUT: ReadonlySet<string> = new Set(
         "KillSkater",
         "SK3_KillSkater",
         "SK3_KillSkater_Water",
-        "SpawnSkaterScript",
         "Goal_GotLetter",
         "SetTrickName",
         "SetTrickScore",
@@ -322,6 +321,9 @@ export const SCRIPT_COMMANDS: ReadonlyMap<string, Context | "same"> = new Map<st
     ["obj_spawnscript", "same"],
     ["obj_switchscript", "same"],
     ["gotorandomscript", "same"],
+    // (round LEFTOUT34B: THUG2's SpawnSkaterScript spawns its script on the skater - the source games' (THPS3's, THPS4's:
+    // CPF_AP_BailCheck, the letters' GotLetter2) the same; it was LEFT_OUT, the THPS4 career kept it by hand)
+    ["spawnskaterscript", SKATER],
 ]);
 // C functions that look a geometry node's scene sector up (Translator.withoutUndrawn).
 export const SECTOR_COMMANDS: ReadonlySet<string> = new Set(["visible", "invisible", "create", "kill", "shatter"]);
@@ -409,6 +411,12 @@ export class Tok {
 
 export function nameTok(value: number, i: number): Tok {
     return new Tok(0x16, pack("<I", value), i);
+}
+
+// A rewrite that adds the bare flag `flag` to the statement (round LEFTOUT34B: the source games' PauseSkaters /
+// UnPauseSkaters, which pause the run clock too, as THUG2's with the engine's `clock` flag).
+export function withBareFlag(flag: string): (toks: Tok[]) => Tok[] {
+    return (toks) => [...toks, nameTok(checksum(flag), toks[0]!.i)];
 }
 
 // --- TriggerType ----------------------------------------------------------------------------------------------------
@@ -567,7 +575,7 @@ export class Thug2 {
 
     constructor(thug2: string) {
         this.root = thug2;
-        this.cfuncs = new Set(CFUNC_NAMES.map(checksum));
+        this.cfuncs = new Set([...CFUNC_NAMES, ...ENGINE_CFUNC_NAMES].map(checksum));
         [this.members, this.tableMembers] = Thug2.memberTable();
         for (const [, data] of prx.entries(path.join(thug2, "Data", "pre", "qb_scripts.prx"), (n) =>
             n.toLowerCase().endsWith(".qb"),

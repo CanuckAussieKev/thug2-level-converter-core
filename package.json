@@ -286,6 +286,7 @@
     "level_port/layer_check.ts",
     "level_port/ped_rig_check.ts",
     "level_port/proxim_hide.ts",
+    "level_port/qb_format_check.ts",
     "level_port/ramp_check.ts",
     "level_port/script_check.ts",
     "level_port/script_diff.ts",

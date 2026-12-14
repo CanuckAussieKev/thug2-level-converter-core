@@ -2391,8 +2391,9 @@ export function knowGameScripts(names: Iterable<number>): void {
     for (const n of names) GAME_SCRIPTS.names.add(n);
 }
 
-// knowGameScripts of every .qb file under `folder` (a THPS-format game's data folder); returns how many files.
-export function knowGameScriptsIn(folder: string): number {
+// knowGameScripts of every .qb file under `folder` (a THPS-format game's data folder), read as `game` writes them
+// (scriptsDefinedIn); returns how many files.
+export function knowGameScriptsIn(folder: string, game: qb.QbGame): number {
     let files = 0;
     const names: number[] = [];
     const walk = (dir: string): void => {
@@ -2401,7 +2402,7 @@ export function knowGameScriptsIn(folder: string): number {
             if (e.isDirectory()) walk(p);
             else if (e.name.toLowerCase().endsWith(".qb")) {
                 files += 1;
-                names.push(...scriptsDefinedIn(fs.readFileSync(p)));
+                names.push(...scriptsDefinedIn(fs.readFileSync(p), game));
             }
         }
     };
@@ -2410,13 +2411,14 @@ export function knowGameScriptsIn(folder: string): number {
     return files;
 }
 
-// The scripts a THPS-format .qb file (THPS3 / THPS4 / THUG1: tokens as qb.tokens reads them) defines: `script <name>`.
-// (A file the reader can't walk is searched for the bytes 0x23 0x16 <name> instead: a script name too many rather than
-// one missed.)
-export function scriptsDefinedIn(data: Uint8Array): number[] {
+// The scripts a THPS-format .qb file of `game` defines: `script <name>`, its tokens read as that game writes them
+// (qb.RANDOM_WEIGHTS - round RNDTOK: THPS3's and THPS4's files read with THUG2's weighted randoms lost every script
+// after a Random in the file). (A file the reader can't walk is searched for the bytes 0x23 0x16 <name> instead: a
+// script name too many rather than one missed.)
+export function scriptsDefinedIn(data: Uint8Array, game: qb.QbGame): number[] {
     const out: number[] = [];
     try {
-        const toks = [...qb.tokens(data, true)];
+        const toks = [...qb.tokens(data, qb.RANDOM_WEIGHTS[game])];
         toks.forEach(([, t], k) => {
             const next = toks[k + 1];
             if (t === 0x23 && next !== undefined && next[1] === 0x16) out.push(u32(next[2]));

@@ -1,10 +1,10 @@
 // THPS4 / THUG1 .qb files: read the global data (`name = value` at the top level: node arrays, level structures) and
 // the checksum names, and write values as NeverScript text (NeverScript (docs/neverscript.md) compiles that to THUG2 .qb).
 //
-// The token stream is THUG2's (src/game/script/qb.h) in both. THUG1's is THUG2's exactly; THPS4's differs in the
-// random tokens: its 0x2F / 0x37 / 0x40 / 0x41 are {u32 count, count x u32 jump offset} - THUG1 / THUG2 have a u16
-// weight per entry before the offsets - which is why NeverScript's THUG2 decompiler stops in THPS4 files (QbFile's
-// `weights`). Scripts (0x23 ... 0x24) are split into statements, not decoded further.
+// The token stream is THUG2's (src/game/script/qb.h) in both. THUG1's is THUG2's exactly; THPS3's and THPS4's differ
+// in the random tokens: their 0x2F / 0x37 / 0x40 / 0x41 are {u32 count, count x u32 jump offset} - THUG1 / THUG2 have
+// a u16 weight per entry before the offsets - which is why NeverScript's THUG2 decompiler stops in THPS4 files (QbFile's
+// `weights`; each game's: RANDOM_WEIGHTS). Scripts (0x23 ... 0x24) are split into statements, not decoded further.
 //
 // Values: Name, Local, Arg, AllArgs, Expr, Struct, Vector ("vector" / "pair"), a number (an int), a Float (a float:
 // JavaScript can't tell 1.0 from 1, NeverScript can), a string, a boolean, an array.
@@ -158,6 +158,14 @@ export const FIXED: ReadonlyMap<number, number> = new Map([
     [0x48, 2],
     [0x49, 2],
 ]);
+
+// Whether a game's random tokens (0x2F / 0x37 / 0x40 / 0x41) carry the u16 weights - `tokens`' `weights` for that
+// game's .qb files. Facts from the games' own files (randomWeightsAudit, level_port/qb_format_check.ts): read the
+// right way, every file ends on its 0x00 token and every random's offsets land on token starts; read the other way,
+// the files with randoms don't (THPS3: 26 of 244 loose .qb, THPS4: 39 of 356 fail with weights; THUG1: 64 of 334
+// .qb in its .pre archives fail without). THUG2's are its own (src/game/script/qb.h).
+export const RANDOM_WEIGHTS = { thps3: false, thps4: false, thug1: true, thug2: true } as const;
+export type QbGame = keyof typeof RANDOM_WEIGHTS;
 
 // A token: [offset, token, payload].
 export type Token = [number, number, Buffer];

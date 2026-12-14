@@ -99,17 +99,20 @@ export function unswizzleOrder(w: number, h: number): number[] {
 }
 
 export function depalettise(tex: TexFile): number {
-    // THPS4's 8-bit paletted textures (a few skies, one London texture: 256 x BGRA palette, indices row by row)
-    // as 32-bit A8R8G8B8 - the texture loader (0x004CAE90) makes paletted ones 32-bit textures but its palette path
-    // isn't the plain one the shipped THUG2 files use; 32-bit (texel depth 32, DXT 0) is.
+    // THPS4's and THUG1's 8-bit paletted textures (a few skies, one London texture: 256 x BGRA palette, indices row by
+    // row; a Create-a-Skater head each - THPS4's head_margera, THUG1's head_thomas -: a 16-colour palette, 64 bytes,
+    // with the same 8-bit indices) as 32-bit A8R8G8B8 - the texture loader (0x004CAE90) makes paletted ones 32-bit
+    // textures but its palette path isn't the plain one the shipped THUG2 files use; 32-bit (texel depth 32, DXT 0) is.
+    // A palette is any number of BGRA colours up to 256; an index past it is an error.
     let changed = 0;
     for (const t of tex.textures) {
         if (!t.palette.length) continue;
-        if (t.texelDepth !== 8 || t.palette.length !== 1024) {
+        if (t.texelDepth !== 8 || t.palette.length % 4 !== 0 || t.palette.length > 1024) {
             throw new FormatError(
                 `texture ${hex8(t.checksum)}: ${t.texelDepth}-bit with a ${t.palette.length}-byte palette`,
             );
         }
+        const colours = t.palette.length / 4;
         const levels: Buffer[] = [];
         t.levels.forEach((level, n) => {
             const w = Math.max(1, Math.floor(t.width / 2 ** n));
@@ -123,6 +126,9 @@ export function depalettise(tex: TexFile): number {
                 // (Python: colors[level[i]] - an index past the level raises)
                 const index = level[i];
                 if (index === undefined) throw new RangeError("index out of range");
+                if (index >= colours) {
+                    throw new FormatError(`texture ${hex8(t.checksum)}: index ${index} past its ${colours} colours`);
+                }
                 t.palette.copy(out, k * 4, index * 4, index * 4 + 4);
             });
             levels.push(out);

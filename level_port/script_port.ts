@@ -947,11 +947,18 @@ export class Source {
             if (k === undefined) throw new RangeError(`no token at 0x${offset.toString(16)} (a jump's target)`); // (KeyError)
             return k;
         };
+        // (a script inside a structure - depth > 0, a Create-a-Skater part's disqualify_script - is that structure's
+        // entry, not one of the file's scripts: its body is skipped)
+        let depth = 0;
         let k = 0;
         while (k < toks.length) {
             const [, t, p] = toks[k]!;
+            if (t === 0x03 || t === 0x05) depth++;
+            else if (t === 0x04 || t === 0x06) depth--;
             if (t === 0x2b) {
                 this.names.set(u32(p), decodeLatin1(p.subarray(4, p.length - 1)));
+            } else if (t === 0x23 && depth > 0 && toks[k + 1]?.[1] === 0x16) {
+                while (k < toks.length && toks[k]![1] !== 0x24) k++;
             } else if (t === 0x23 && k + 1 < toks.length && toks[k + 1]![1] === 0x16) {
                 const name = u32(toks[k + 1]![2]);
                 const body: Tok[] = [];

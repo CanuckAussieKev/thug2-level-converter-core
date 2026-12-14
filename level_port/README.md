@@ -55,7 +55,9 @@ Used by `thug2-thps4-level-converter/thps4_levels` (THPS4), `thug2-thug1-level-c
   spot (`node level_port/texture_check.ts <levels folder> [<level> ...] [--top N]`).
 - `layer_check.ts` - CLI: per level, mip chains that stop short and how much layer area has a z bias between -
   a port compared with THUG2's own (`node level_port/layer_check.ts <levels folder> [<level> ...]`).
-- `qb.ts` - THPS4 / THUG1 qb files: globals, names, script statements; values as NeverScript text.
+- `qb.ts` - THPS4 / THUG1 qb files: globals, names, script statements; values as NeverScript text. `RANDOM_WEIGHTS`:
+  each game's random-token layout; `qb_format_check.ts` proves it from the game's files
+  (`node level_port/qb_format_check.ts --game thps4 <data folder>`).
 - `nodes.ts` - node arrays: what's kept, kill zones, THUG1's included structures.
 - `ped_rigs.ts` - every ported human ped on the skeleton its THUG2 profile's model is rigged to (Ped_Female for
   women, else THPS6_human) and the level's load_level_anims for Ped_Female's animations; `ped_rig_check.ts` audits

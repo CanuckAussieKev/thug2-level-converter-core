@@ -7,7 +7,8 @@
 // `weights`; each game's: RANDOM_WEIGHTS). Scripts (0x23 ... 0x24) are split into statements, not decoded further.
 //
 // Values: Name, Local, Arg, AllArgs, Expr, Struct, Vector ("vector" / "pair"), a number (an int), a Float (a float:
-// JavaScript can't tell 1.0 from 1, NeverScript can), a string, a boolean, an array.
+// JavaScript can't tell 1.0 from 1, NeverScript can), a string, a boolean, an array, a StructScript (a script held in
+// a structure).
 
 import * as zlib from "node:zlib";
 import { Float, floatText, formatFixed } from "../lib/numbers.ts";
@@ -79,7 +80,28 @@ export class Vector {
     }
 }
 
+// A script held in a structure: the entry `script <key> ... endscript` (THUG2's and THPS4's Create-a-Skater part
+// lists: a part's disqualify_script). Its statements as QbFile.scripts' (not decoded further) and its body's bytes
+// (between the key and the endscript) for writing it back unchanged; it has no NeverScript value form (toNs refuses).
+export class StructScript {
+    readonly statements: Statement[];
+    readonly code: Buffer;
+    constructor(statements: Statement[], code: Buffer) {
+        this.statements = statements;
+        this.code = code;
+    }
+}
+
+// Whether `value` holds a StructScript anywhere (such a value has no NeverScript form).
+export function holdsScript(value: QbValue): boolean {
+    if (value instanceof StructScript) return true;
+    if (value instanceof Struct) return value.entries.some(([, v]) => holdsScript(v));
+    if (Array.isArray(value)) return value.some(holdsScript);
+    return false;
+}
+
 export type QbValue =
+    | StructScript
     | Name
     | Local
     | Arg
@@ -227,6 +249,8 @@ export class QbFile {
     readonly globals: [Name, QbValue][] = []; // in file order
     // Scripts: name -> statements, each the list of its (token, payload) - not decoded further.
     readonly scripts = new Map<number, Statement[]>();
+    // Scripts held in structures, by the offset of their `script` token (parse makes each its structure's entry).
+    private readonly structScripts = new Map<number, StructScript>();
     private readonly toks: Token[];
 
     constructor(data: Uint8Array, name = "qb", weights = false) {
@@ -238,13 +262,21 @@ export class QbFile {
                 this.names.set(value, decodeLatin1(payload.subarray(4, payload.length - 1)));
             }
         }
+        // (a script inside a structure - depth > 0 - is that structure's entry, not a global script: kept by its
+        // `script` token's offset for parse)
+        let depth = 0;
         let i = 0;
         while (i < toks.length) {
-            if (toks[i]![1] === 0x23 && i + 1 < toks.length && toks[i + 1]![1] === 0x16) {
+            const t0 = toks[i]![1];
+            if (t0 === 0x03 || t0 === 0x05) depth++;
+            else if (t0 === 0x04 || t0 === 0x06) depth--;
+            if (t0 === 0x23 && i + 1 < toks.length && toks[i + 1]![1] === 0x16) {
+                const at0 = toks[i]![0];
                 const scriptName = u32At(toks[i + 1]![2], 0);
                 const statements: Statement[] = [];
                 let line: Statement = [];
                 i += 2;
+                const bodyStart = toks[i]?.[0] ?? data.length;
                 while (i < toks.length && toks[i]![1] !== 0x24) {
                     const [, t, p] = toks[i]!;
                     if (t === 0x01 || t === 0x02) {
@@ -256,7 +288,14 @@ export class QbFile {
                     i++;
                 }
                 if (line.length) statements.push(line);
-                this.scripts.set(scriptName, statements);
+                if (depth === 0) this.scripts.set(scriptName, statements);
+                else {
+                    const bodyEnd = toks[i]?.[0] ?? data.length;
+                    this.structScripts.set(
+                        at0,
+                        new StructScript(statements, asBuffer(data).subarray(bodyStart, bodyEnd)),
+                    );
+                }
             }
             i++;
         }
@@ -345,7 +384,14 @@ export class QbFile {
                     i += 1;
                     continue;
                 }
-                if (toks[i]![1] === 0x16 && at(toks, i + 1)[1] === 0x07) {
+                const held = toks[i]![1] === 0x23 ? this.structScripts.get(toks[i]![0]) : undefined;
+                if (held !== undefined) {
+                    // script <key> ... endscript: the entry key = the script
+                    const key = new Name(unpackNumbers("<I", at(toks, i + 1)[2])[0]!);
+                    while (at(toks, i)[1] !== 0x24) i++;
+                    i += 1;
+                    entries.push([key, held]);
+                } else if (toks[i]![1] === 0x16 && at(toks, i + 1)[1] === 0x07) {
                     const key = new Name(unpackNumbers("<I", toks[i]![2])[0]!);
                     const [value, next] = this.value(i + 2);
                     i = next;
@@ -416,6 +462,7 @@ export function fmtFloat(f: number): string {
 export function toNs(value: QbValue, names: ReadonlyMap<number, string>, indent = 0): string {
     const pad = "    ".repeat(indent);
     if (value instanceof Name) return nameText(value.value, names);
+    if (value instanceof StructScript) throw new TypeError("no NeverScript form for a script held in a structure");
     if (value instanceof AllArgs) return "<...>";
     if (value instanceof Arg) return `<${nameText(value.value, names)}>`;
     if (value instanceof Expr) return `(${toNs(value.left, names)} ${value.op} ${toNs(value.right, names)})`;

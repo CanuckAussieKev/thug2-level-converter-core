@@ -22,7 +22,20 @@ import {
 import * as pedRigs from "./ped_rigs.ts";
 import { Thug2Assets } from "./peds_cars.ts";
 import { lzssDecode } from "./prx.ts";
-import { checksum, fmtFloat, Name, nameText, QbFile, type Statement, Struct, toNs, Vector } from "./qb.ts";
+import {
+    checksum,
+    fmtFloat,
+    holdsScript,
+    Name,
+    nameText,
+    QbFile,
+    type Statement,
+    Struct,
+    StructScript,
+    toNs,
+    Vector,
+} from "./qb.ts";
+import { encodeValue } from "./qb_write.ts";
 import { type Thug2, Translator } from "./script_port.ts";
 import * as tex from "./tex.ts";
 import * as thug2Col from "./thug2_col.ts";
@@ -124,6 +137,49 @@ test("QbFile reads globals, negative numbers and floats", () => {
     assert.equal(array[0]!.get("x"), -3);
     const y = array[0]!.get("y");
     assert.ok(y instanceof Float && y.value === -1.5);
+});
+
+test("QbFile: a script held in a structure is that structure's entry, not a global script; written back unchanged", () => {
+    // parts = [ { desc_id=A script disqualify_script SetPart part=body endscript } ] then script Top endscript - the
+    // layout of THUG2's / THPS4's Create-a-Skater part lists
+    const name = (n: string): Buffer => {
+        const b = Buffer.alloc(5);
+        b[0] = 0x16;
+        b.writeUInt32LE(checksum(n), 1);
+        return b;
+    };
+    const part = Buffer.concat([
+        Buffer.from([0x03, 0x01]),
+        name("desc_id"),
+        Buffer.from([0x07]),
+        name("A"),
+        Buffer.from([0x01, 0x23]),
+        name("disqualify_script"),
+        Buffer.from([0x01]),
+        name("SetPart"),
+        name("part"),
+        Buffer.from([0x07]),
+        name("body"),
+        Buffer.from([0x01, 0x24, 0x01, 0x04]),
+    ]);
+    const data = Buffer.concat([
+        name("parts"),
+        Buffer.from([0x07, 0x05, 0x01]),
+        part,
+        Buffer.from([0x01, 0x06, 0x01, 0x23]),
+        name("Top"),
+        Buffer.from([0x01, 0x24, 0x01, 0x00]),
+    ]);
+    const q = new QbFile(data);
+    const parts = q.get("parts") as Struct[];
+    const held = parts[0]!.get("disqualify_script");
+    assert.ok(held instanceof StructScript);
+    assert.equal(held.statements.length, 1);
+    assert.equal(held.statements[0]![0]![1].readUInt32LE(0), checksum("SetPart"));
+    assert.ok(holdsScript(parts) && !holdsScript(parts[0]!.get("desc_id")!));
+    assert.deepEqual([...q.scripts.keys()], [checksum("Top")]);
+    assert.throws(() => toNs(parts, new Map()), TypeError);
+    assert.deepEqual(encodeValue(parts[0]!), part);
 });
 
 test("LZSS: a literal run and a back reference", () => {

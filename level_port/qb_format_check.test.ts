@@ -61,3 +61,17 @@ test("scriptsDefinedIn reads each game's layout: THPS3 / THPS4 past a Random (ro
     assert.deepEqual(scriptsDefinedIn(file(true), "thug1"), both);
     assert.deepEqual(scriptsDefinedIn(file(true), "thug2"), both);
 });
+
+test("scriptsDefinedIn: a script held in a structure (a Create-a-Skater part's disqualify_script) is not the file's", () => {
+    const data = Buffer.concat([
+        name("parts"),
+        Buffer.from([0x07, 0x05, 0x01, 0x03, 0x01, 0x23]),
+        name("disqualify_script"),
+        Buffer.from([0x01]),
+        name("SetPart"),
+        Buffer.from([0x01, 0x24, 0x01, 0x04, 0x01, 0x06, 0x01, 0x23]),
+        name("menu"),
+        Buffer.from([0x01, 0x24, 0x01, 0x00]),
+    ]);
+    for (const game of ["thps4", "thug2"] as const) assert.deepEqual(scriptsDefinedIn(data, game), [checksum("menu")]);
+});

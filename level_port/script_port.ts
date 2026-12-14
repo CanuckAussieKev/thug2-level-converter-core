@@ -2419,10 +2419,18 @@ export function scriptsDefinedIn(data: Uint8Array, game: qb.QbGame): number[] {
     const out: number[] = [];
     try {
         const toks = [...qb.tokens(data, qb.RANDOM_WEIGHTS[game])];
-        toks.forEach(([, t], k) => {
-            const next = toks[k + 1];
-            if (t === 0x23 && next !== undefined && next[1] === 0x16) out.push(u32(next[2]));
-        });
+        // (a script inside a structure - a Create-a-Skater part's disqualify_script - is that structure's entry, not
+        // a script the file defines: only depth 0 counts; a script's body is skipped whole)
+        let depth = 0;
+        for (let k = 0; k < toks.length; k++) {
+            const t = toks[k]![1];
+            if (t === 0x03 || t === 0x05) depth++;
+            else if (t === 0x04 || t === 0x06) depth--;
+            else if (t === 0x23 && toks[k + 1]?.[1] === 0x16) {
+                if (depth === 0) out.push(u32(toks[k + 1]![2]));
+                while (k < toks.length && toks[k]![1] !== 0x24) k++;
+            }
+        }
     } catch {
         for (let i = 0; i + 6 <= data.length; i++)
             if (data[i] === 0x23 && data[i + 1] === 0x16) out.push(u32(data, i + 2));

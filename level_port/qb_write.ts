@@ -5,12 +5,12 @@
 // added or replaced (a level's scripts .qb).
 //
 // The layout the game's own files use (and NeverScript writes): a structure is 0x03 0x01, each entry followed by 0x01,
-// 0x04; an array of structures 0x05 0x01, each followed by 0x01, 0x06; other arrays 0x05, the elements with 0x09
+// 0x04 (a script held in a structure: 0x23 <key> <its body> 0x24); an array of structures 0x05 0x01, each followed by 0x01, 0x06; other arrays 0x05, the elements with 0x09
 // between, 0x06; an entry `name = value` is 0x16 <name> 0x07 <value>, a flag / an included structure 0x16 <name>.
 
 import { Float } from "../lib/numbers.ts";
 import { pack } from "../lib/struct.ts";
-import { AllArgs, Arg, Expr, Local, Name, type QbValue, Struct, tokens, Vector } from "./qb.ts";
+import { AllArgs, Arg, Expr, Local, Name, type QbValue, Struct, StructScript, tokens, Vector } from "./qb.ts";
 
 function nameToken(value: number): Buffer {
     return Buffer.concat([Buffer.from([0x16]), pack("<I", value >>> 0)]);
@@ -51,6 +51,12 @@ export function encodeValue(value: QbValue): Buffer {
     if (value instanceof Struct) {
         const parts: Buffer[] = [Buffer.from([0x03, 0x01])];
         for (const [key, v] of value.entries) {
+            if (v instanceof StructScript) {
+                // script <key> ... endscript (its body's bytes as read)
+                if (key === null) throw new TypeError("a script held in a structure needs its key");
+                parts.push(Buffer.from([0x23]), nameToken(key.value), v.code, Buffer.from([0x24, 0x01]));
+                continue;
+            }
             if (key !== null) parts.push(nameToken(key.value), Buffer.from([0x07]));
             parts.push(encodeValue(v), Buffer.from([0x01]));
         }

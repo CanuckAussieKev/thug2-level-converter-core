@@ -444,3 +444,96 @@ test("withoutFileExtensions: a bare name's .<ext> taken off outside parentheses;
     const expression = [n("if"), t(0x0e), n("Global"), t(0x08), n("field"), t(0x0f)];
     assert.equal(sp.withoutFileExtensions(expression), expression);
 });
+
+// (round CAREERGLOBALS) A source game's globals that THUG2 has under one name.
+function scopingTranslator(
+    source: Record<string, number>,
+    thug2: Record<string, number>,
+    changed: string[] = [],
+): sp.Translator {
+    const thug2Globals = Object.assign(Object.create(sp.Thug2.prototype) as sp.Thug2, {
+        globals: new Set(Object.keys(thug2).map(checksum)),
+        scripts: new Set<number>(),
+        globalValue: (n: number): string | undefined => {
+            const hit = Object.entries(thug2).find(([k]) => checksum(k) === n);
+            return hit === undefined ? undefined : String(hit[1]);
+        },
+    });
+    const body = changed.flatMap((n) => [name("change"), name(n), tok(0x07), tok(0x17, pack("<i", 1)), tok(EOL)]);
+    const src = Object.assign(Object.create(sp.Source.prototype) as sp.Source, {
+        label: "gamemenu.qb",
+        names: new Map<number, string>(),
+        scripts: new Map<number, sp.Tok[]>(body.length ? [[checksum("setter"), body]] : []),
+        globals: new Map(Object.entries(source).map(([k, v]) => [checksum(k), v])),
+    });
+    const names = new Map<number, string>(
+        [...Object.keys(source), ...Object.keys(thug2), "change"].map((n) => [checksum(n), n]),
+    );
+    return new sp.Translator([src], thug2Globals, () => true, [], [], names, { scopeGlobals: "thps4" });
+}
+
+const asItems = (toks: sp.Tok[]): { kind: "tok"; tok: sp.Tok; orig: number }[] =>
+    toks.map((t) => ({ kind: "tok", tok: t, orig: 0 }));
+const spelled = (tr: sp.Translator, items: readonly { tok: sp.Tok }[]): string[] =>
+    items.map((i) => (i.tok.t === 0x16 ? tr.text(i.tok.name()!) : `0x${i.tok.t.toString(16)}`));
+
+test("scopeOf: a shared-name global with another value, or one the source's scripts change, is the game's own copy", () => {
+    const tr = scopingTranslator({ differs: 1, same: 1, flips: 0, onlyMine: 5 }, { differs: 0, same: 1, flips: 0 }, [
+        "flips",
+    ]);
+    assert.equal(tr.scopeOf(checksum("differs")), checksum("thps4_global_differs"));
+    assert.equal(tr.scopeOf(checksum("flips")), checksum("thps4_global_flips")); // (changed by the source: state)
+    assert.equal(tr.scopeOf(checksum("same")), null); // (the same constant)
+    assert.equal(tr.scopeOf(checksum("onlyMine")), null); // (THUG2 hasn't it: brought as it is)
+    assert.equal(tr.text(checksum("thps4_global_differs")), "thps4_global_differs");
+});
+
+test("scopeReferences: a name in an expression - an if's, parentheses', an assignment's right side - not an argument or a key", () => {
+    const tr = scopingTranslator({ differs: 1 }, { differs: 0 });
+    const own = "thps4_global_differs";
+    const items = asItems([
+        tok(EOL), // (the default parameters)
+        name("Cmd"),
+        name("differs"),
+        tok(EOL), // a name literal argument: stays
+        name("Cmd"),
+        name("key"),
+        tok(0x07),
+        name("differs"),
+        tok(EOL), // a value: stays
+        tok(0x2d),
+        name("differs"),
+        tok(EOL), // a parameter: stays
+        name("change"),
+        name("differs"),
+        tok(0x07),
+        tok(0x17, pack("<i", 2)),
+        tok(EOL), // the write: the game's own
+        name("local"),
+        tok(0x07),
+        name("differs"),
+        tok(0x0b),
+        tok(0x17, pack("<i", 1)),
+        tok(EOL), // right side: read
+        tok(0x39),
+        tok(0x0e),
+        name("differs"),
+        tok(0x07),
+        tok(0x17, pack("<i", 1)),
+        tok(0x0f),
+        tok(EOL), // (not (x == 1))
+    ]);
+    const before = spelled(tr, items);
+    const after = spelled(tr, tr.scopeReferences(items) as { tok: sp.Tok }[]);
+    const changed = after.flatMap((n, k) => (n !== before[k] ? [k] : []));
+    assert.deepEqual(
+        changed.map((k) => after[k]),
+        [own, own, own],
+    );
+    assert.deepEqual(
+        changed.map((k) => before[k - 1]),
+        ["change", "0x7", "0xe"],
+    ); // (change key; `local =`; an open parenthesis)
+    assert.deepEqual([...tr.usedGlobals], [checksum("differs")]);
+    assert.match(tr.globalsNs(), /^thps4_global_differs = 1\n$/);
+});

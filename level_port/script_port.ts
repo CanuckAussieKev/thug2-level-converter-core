@@ -670,6 +670,20 @@ const SAME_OBJECT_SCRIPTS: ReadonlySet<number> = new Set(
 // THUG2's commands: its C functions (thug2_cfuncs.ts, the game's CFunction table; cfuncNames reads it from an exe),
 // its member functions (level_port/thug2_members.ts: the components' tables and the members registered by name,
 // with the components that run them) and its scripts and globals (Data\pre\qb_scripts.prx).
+// (round CAREERGLOBALS) A global's value as NeverScript text with no names (two games' values are compared by it), or
+// "?" when it has no NeverScript form.
+function valueText(value: qb.QbValue): string {
+    try {
+        return qb.toNs(value, new Map());
+    } catch {
+        return "?";
+    }
+}
+
+// A source game's own copy of a global the game and THUG2 both have (under one name): `<game>_global_<name>`. The
+// source's scripts read and change this one, never THUG2's (as per the original: each game had only its own).
+export const scopedGlobalName = (game: string, name: string): string => `${game}_global_${name}`;
+
 export class Thug2 {
     static readonly CFUNC_TABLE = 0x67f3a0;
     static readonly CFUNC_COUNT = 0x4e6;
@@ -704,6 +718,27 @@ export class Thug2 {
         )) {
             this.readQb(data);
         }
+    }
+
+    private values: Map<number, string> | null = null;
+
+    // (round CAREERGLOBALS) A global's value as NeverScript text with no names (what two games' values are compared
+    // by), or undefined: THUG2 has no such global, or its value has no NeverScript form. Read on first use.
+    globalValue(name: number): string | undefined {
+        if (this.values === null) {
+            const values = new Map<number, string>();
+            for (const [file, data] of prx.entries(path.join(this.root, "Data", "pre", "qb_scripts.prx"), (n) =>
+                n.toLowerCase().endsWith(".qb"),
+            )) {
+                try {
+                    for (const [k, v] of new qb.QbFile(data, file, true).globals) values.set(k.value, valueText(v));
+                } catch {
+                    // (a file whose globals the reader can't take)
+                }
+            }
+            this.values = values;
+        }
+        return this.values.get(name);
     }
 
     static cfuncNames(exe: Buffer): string[] {
@@ -1074,6 +1109,10 @@ interface Switch {
 export type ObjectContext = Context | [Context, boolean];
 
 export interface TranslatorOptions {
+    // (round CAREERGLOBALS) the source game's id (thps3, thps4): a global its scripts read or change that THUG2 also
+    // has (by name) - with a different value, or one its scripts change - is the game's own copy, scopedGlobalName,
+    // declared with the source's value (globalsNs), every reference renamed. Without it such a name stays THUG2's.
+    scopeGlobals?: string;
     // scripts the level's .qb defines otherwise (its kill scripts) - used as THUG2's own.
     provided?: Iterable<number>;
     // a call of a brought script with no arguments passes the caller's (`<...>` added): THPS3's scripts rely on it (a
@@ -1212,6 +1251,9 @@ export class Translator {
     readonly components: Map<number, string>;
     protected callArgs: number[] | null = null;
     readonly renames: Map<number, number>;
+    readonly scopeGame: string | null;
+    private scopeMemo = new Map<number, number | null>();
+    private changedMemo: Set<number> | null = null;
     readonly skaters: Set<number>;
     protected todo: number[] = [];
 
@@ -1249,6 +1291,7 @@ export class Translator {
         this.strictConditions = options.strictConditions ?? false;
         this.auditPart = options.auditPart ?? "scripts";
         this.thug2 = thug2;
+        this.scopeGame = options.scopeGlobals ?? null;
         this.inheritParams = options.inheritParams ?? false;
         this.proximInside = options.proximInside ?? false;
         this.undrawn = new Set(options.undrawn ?? []);
@@ -1275,6 +1318,107 @@ export class Translator {
         for (const b of Object.values(allRenames)) setDefault(b);
         for (const text of [NEVER, "GotParam", "IsAlive", "Wait", "frame", "Name"]) setDefault(text);
         this.skaters = new Set(["Skater", "Skater2"].map(checksum));
+    }
+
+    // (round CAREERGLOBALS) The globals the source's scripts change (`change <name> = ...`), by checksum.
+    private changedGlobals(): Set<number> {
+        if (this.changedMemo === null) {
+            const out = new Set<number>();
+            const change = checksum("change");
+            for (const source of new Set(this.where.values())) {
+                for (const body of source.scripts.values()) {
+                    body.forEach((tok, k) => {
+                        const name = body[k + 1];
+                        if (tok.t === 0x16 && u32(tok.p) === change && name?.t === 0x16 && body[k + 2]?.t === 0x07)
+                            out.add(u32(name.p));
+                    });
+                }
+            }
+            this.changedMemo = out;
+        }
+        return this.changedMemo;
+    }
+
+    // (round CAREERGLOBALS) The name a source global goes by in the port: its scoped copy's checksum when THUG2 has a
+    // global of the name too and the source's differs (or its scripts change it), else null (kept as it is: THUG2
+    // hasn't it - it is brought as it is -, or the two are the same constant).
+    scopeOf(name: number): number | null {
+        if (this.scopeGame === null) return null;
+        const memo = this.scopeMemo.get(name);
+        if (memo !== undefined) return memo;
+        let scoped: number | null = null;
+        const value = this.globals.get(name);
+        if (value === undefined) return null; // (not memoised: a later translation may bring it)
+        const theirs = this.thug2.globalValue(name);
+        if (
+            theirs !== undefined &&
+            !this.thug2.scripts.has(name) &&
+            !this.where.has(name) &&
+            !hasLocal(value) &&
+            valueText(value) !== "?" &&
+            (valueText(value) !== theirs || this.changedGlobals().has(name))
+        ) {
+            const text = scopedGlobalName(this.scopeGame, this.text(name));
+            this.names.set(checksum(text), text);
+            scoped = checksum(text);
+        }
+        this.scopeMemo.set(name, scoped);
+        return scoped;
+    }
+
+    // The references to scoped globals in a script's items renamed, each one a used global (declared by globalsNs). A
+    // bare name is a global's value only in an expression (parse_expression: an `if` condition, parentheses, the
+    // right side of `change name =` / `name =`), where it is not a command's argument (after another name) nor a
+    // parameter (`<name>`) nor an object (`name:`); outside one it is a plain name, as it stays. `change name = ...`
+    // names the global it writes: that key is renamed too.
+    scopeReferences(items: readonly Item[]): Item[] {
+        const out = items.map((item) => item);
+        if (this.scopeGame === null) return out;
+        const change = checksum("change");
+        let inIf = false; // an `if` condition, up to its line end
+        let rightSide = false; // the right side of an assignment, up to its line end
+        let depth = 0;
+        let lineStart = true;
+        let before: Tok | null = null; // the token before this one on the line
+        const tokens = out.map((item) => (item.kind === "tok" ? item.tok : null));
+        out.forEach((item, k) => {
+            if (item.kind === "if") {
+                inIf = true;
+                before = null;
+                return;
+            }
+            if (item.kind !== "tok") {
+                before = null;
+                return;
+            }
+            const tok = item.tok;
+            const next = tokens[k + 1] ?? null;
+            if (EOL.includes(tok.t) && depth === 0) {
+                inIf = false;
+                rightSide = false;
+                lineStart = true;
+                before = null;
+                return;
+            }
+            if (tok.t === 0x0e) depth += 1;
+            else if (tok.t === 0x0f) depth -= 1;
+            if (tok.t === 0x16) {
+                const name = u32(tok.p);
+                const assignment = next?.t === 0x07 && (lineStart || (before?.t === 0x16 && u32(before.p) === change));
+                const key = before?.t === 0x16 && u32(before.p) === change && next?.t === 0x07;
+                const scoped = this.scopeOf(name);
+                const expression = inIf || rightSide || depth > 0;
+                const argument = before?.t === 0x16 || before?.t === 0x2d || before?.t === 0x42 || next?.t === 0x42;
+                if (scoped !== null && (key || (expression && !argument))) {
+                    this.usedGlobals.add(name);
+                    out[k] = { ...item, tok: nameTok(scoped, tok.i) };
+                }
+                if (assignment) rightSide = true;
+            }
+            lineStart = false;
+            before = tok;
+        });
+        return out;
     }
 
     text(value: number): string {
@@ -2196,7 +2340,8 @@ export class Translator {
         });
     }
 
-    assemble(name: number, items: readonly Item[]): Buffer {
+    assemble(name: number, unscoped: readonly Item[]): Buffer {
+        const items = this.scopeReferences(unscoped);
         const head = Buffer.concat([Buffer.from([0x23, 0x16]), pack("<I", name)]);
         const size: Record<string, number> = {
             if: 3,
@@ -2289,8 +2434,10 @@ export class Translator {
                 // (NeverScript doesn't read 'local strings': THPS4's trick structures' names)
                 continue;
             }
+            // (a global THUG2 has too, by name: the game's own copy - scopeOf - with the source's value)
+            const scoped = this.scopeOf(value);
             try {
-                lines.push(`${qb.nameText(value, this.names)} = ${qb.toNs(v, this.names)}`);
+                lines.push(`${qb.nameText(scoped ?? value, this.names)} = ${qb.toNs(v, this.names)}`);
             } catch (e) {
                 if (e instanceof TypeError) continue;
                 throw e;

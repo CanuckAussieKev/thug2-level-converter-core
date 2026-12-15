@@ -558,15 +558,18 @@ export function withBareFlag(flag: string): (toks: Tok[]) => Tok[] {
 
 // (round T4GOALS) THPS4's rail events as THUG2's (TranslatorOptions.railTriggers): the decomp's rails add a third event
 // that says which way (its trigger_events.h - THUG2's own grind onto {13,3} / off {13,4} can't tell): landed onto the
-// rail 15, on to its next segment 16, off its end 17. THPS4.exe fires a rail node's TRIGGER_LAND_ON when the skater
-// lands on it (0x004C1D50 pushes 3 to 0x004B90B0), TRIGGER_SKATE_ONTO on the next segment (0x004C2670 pushes 5 - after
-// 4, TRIGGER_SKATE_OFF, which THUG2 fires nothing for), TRIGGER_SKATE_OFF_EDGE off its end (the ground gone, 1) and
-// TRIGGER_JUMP_OFF jumping off (2, THUG2's own {2,4} on rails too). Each is a further alternative to the type's
-// geometry events.
+// rail 15, on to its next segment 16, off the rail without a jump 17. THPS4.exe's rail code fires a rail node's
+// TRIGGER_LAND_ON when the skater lands on it (0x004C6750 pushes 3 to 0x004C60A0), TRIGGER_SKATE_ONTO on the next
+// segment or a rail turned onto at a corner (0x004C4030 / 0x004C3910 push 5, on the new node), TRIGGER_SKATE_OFF off
+// the rail without a jump - its end (0x004C3910 pushes 4 on the node left) or something ahead (0x004C4030 pushes 4) -
+// and TRIGGER_JUMP_OFF jumping off (0x004C4030 pushes 2; THUG2's own {2,4} on rails too). (Round T4GOALS2: it never
+// fires TRIGGER_SKATE_OFF_EDGE (1) on a rail - only the ground's update 0x004C2670 does, with its SKATE_OFF / _ONTO
+// on the ground's own objects - so a rail script's TRIGGER_SKATE_OFF is what its end fires.) Each is a further
+// alternative to the type's geometry events.
 export const RAIL_TRIGGER_ARRAYS: Readonly<Record<string, readonly number[]>> = {
     TRIGGER_LAND_ON: [13, 15],
     TRIGGER_SKATE_ONTO: [13, 16],
-    TRIGGER_SKATE_OFF_EDGE: [13, 17],
+    TRIGGER_SKATE_OFF: [13, 17],
 };
 
 // THPS3's / THPS4's / THUG1's trigger types (their skutils.qb: TRIGGER_THROUGH 0 ... TRIGGER_LIP_JUMP 9, the same

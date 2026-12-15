@@ -629,3 +629,13 @@ test("objectExceptions: an engine whose objects had the exception commands as me
     }
     assert.equal(on.renames.get(checksum("SkaterInRadius")), checksum("ObjectInRadius")); // (RENAMES still)
 });
+
+test("appendScripts: a renamed command's new name written though the caller's names haven't it", () => {
+    const code = Buffer.concat([
+        Buffer.from([0x01, 0x16]),
+        pack("<I", checksum("Obj_SetObjectException")),
+        Buffer.from([0x01]),
+    ]);
+    const out = sp.appendScripts(Buffer.from([0x00]), new Map([[checksum("x"), code]]), new Map());
+    assert.ok(out.includes(Buffer.from("Obj_SetObjectException\0", "latin1")));
+});

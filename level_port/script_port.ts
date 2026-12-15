@@ -361,6 +361,10 @@ export const OBJECT_EXCEPTION_RENAMES: Readonly<Record<string, string>> = {
     Obj_ClearException: "Obj_ClearObjectException",
     Obj_ClearExceptions: "Obj_ClearObjectExceptions",
 };
+// Those engines by the id the converters and careers name their game with (a fact of each executable, above): what a
+// translation of that game's scripts sets objectExceptions by when it serves more than one game (the pipeline's career
+// tricks and Create-a-Skater).
+export const OBJECT_EXCEPTION_GAMES: ReadonlySet<string> = new Set(["thps3", "thps4"]);
 
 // A condition that is always false (an `if` whose command is left out): GotParam of a name no script passes.
 export const NEVER = "thps3_port_never";
@@ -2632,6 +2636,22 @@ function hasLocal(value: qb.QbValue): boolean {
     return false;
 }
 
+// (round T4GOALS5) The names the translator itself writes into the source game's scripts - its renames' targets and the
+// decomp's added members - by checksum: appendScripts names them whatever names its caller read from the source game
+// (THPS3's .qb files have no name for Obj_SetObjectException: its statements came out unnamed, cmd._0xd44ab774, in
+// the game's script text).
+let portNamesMade: Map<number, string> | null = null;
+function portNames(): ReadonlyMap<number, string> {
+    portNamesMade ??= new Map(
+        [
+            ...Object.values(RENAMES),
+            ...Object.values(OBJECT_EXCEPTION_RENAMES),
+            ...ADDED_MEMBERS.map(([name]) => name),
+        ].map((n) => [checksum(n), n]),
+    );
+    return portNamesMade;
+}
+
 export function appendScripts(
     compiled: Buffer,
     scripts: ReadonlyMap<number, Uint8Array>,
@@ -2657,7 +2677,7 @@ export function appendScripts(
         for (const [t, p] of plainTokens(code)) if (t === 0x16) used.add(u32(p));
     }
     for (const value of sortedNumbers(used)) {
-        const text = names.get(value);
+        const text = names.get(value) ?? portNames().get(value);
         if (text && checksum(text) === value) {
             out.push(Buffer.from([0x2b]), pack("<I", value), encodeLatin1(text), Buffer.from([0]));
         }

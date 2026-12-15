@@ -680,3 +680,116 @@ test("appendScripts: a renamed command's new name written though the caller's na
     const out = sp.appendScripts(Buffer.from([0x00]), new Map([[checksum("x"), code]]), new Map());
     assert.ok(out.includes(Buffer.from("Obj_SetObjectException\0", "latin1")));
 });
+
+test("MakeSkaterGoto to a skater-file state THUG2 lacks: brought with its closure, or the career's skater layer's by name (round PUSHPED, D-108)", () => {
+    // (THPS4's sk4_PedCollision.qb Ped_FallDownState `MakeSkaterGoto SkaterPushPed`: tricks.qb's state, which goes to
+    // THUG2's FlailHitWall; a state of it calls another of the skater files' scripts, which comes along; a level script
+    // calling a skater-file script directly - not a state - doesn't bring it)
+    const EOL_TOK = tok(0x01);
+    const source = (label: string, scripts: [string, sp.Tok[]][]): sp.Source => {
+        const s = Object.create(sp.Source.prototype) as sp.Source;
+        Object.assign(s, {
+            label,
+            names: new Map(),
+            scripts: new Map(scripts.map(([n, body]) => [checksum(n), [EOL_TOK, ...body, EOL_TOK]])),
+            globals: new Map(),
+        });
+        return s;
+    };
+    const tricks = source("tricks.qb", [
+        ["SkaterPushPed", [name("PushPedHelper"), EOL_TOK, name("Goto"), name("FlailHitWall")]],
+        ["PushPedHelper", [name("FlailVibrate"), EOL_TOK, name("SetTrickName")]],
+        ["OtherSkaterScript", [name("FlailVibrate")]],
+    ]);
+    const peds = source("sk4_PedCollision.qb", [
+        ["Ped_FallDownState", [name("MakeSkaterGoto"), name("SkaterPushPed")]],
+        ["Ped_Other", [name("OtherSkaterScript"), EOL_TOK, name("SetTrickName")]],
+    ]);
+    const [members, tableMembers] = sp.Thug2.memberTable();
+    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    Object.assign(thug2, {
+        cfuncs: new Set(CFUNC_NAMES.map(checksum)),
+        members,
+        tableMembers,
+        scripts: new Set(["FlailHitWall", "FlailVibrate"].map(checksum)),
+        globals: new Set(),
+        anims: new Set(),
+        uses: new Map(),
+        needs: new Map(),
+    });
+    const words = ["MakeSkaterGoto", "SkaterPushPed", "PushPedHelper", "OtherSkaterScript", "Goto", "FlailHitWall"];
+    const translator = (skaterLayer: boolean): sp.Translator =>
+        new sp.Translator(
+            [tricks, peds],
+            thug2,
+            (label) => label !== "tricks.qb",
+            [],
+            [],
+            new Map(words.map((w) => [checksum(w), w])),
+            {
+                skaterLayer,
+                // (MakeSkaterGoto is LEFT_OUT: a converter keeps it - keptIn - with core's rewrite)
+                keptIn: ["MakeSkaterGoto"],
+                rewrites: new Map([
+                    [checksum("MakeSkaterGoto"), sp.skaterGotoRewrite(new Set(), new Set(), () => null)],
+                ]),
+            },
+        );
+    assert.equal(sp.SKATER_FILES.test("Tricks.qb"), true);
+    assert.equal(sp.SKATER_FILES.test("sk4_PedCollision.qb"), false);
+    // free skate: the state and the script of the skater files it reaches brought, run by the skater
+    const free = translator(false);
+    const out = free.run([
+        [checksum("Ped_FallDownState"), sp.PED],
+        [checksum("Ped_Other"), sp.PED],
+    ]);
+    assert.equal(out.has(checksum("SkaterPushPed")), true);
+    assert.equal(out.has(checksum("PushPedHelper")), true);
+    assert.deepEqual([...free.contexts.get(checksum("SkaterPushPed"))!], [sp.SKATER]);
+    assert.equal(out.has(checksum("OtherSkaterScript")), false);
+    // (LEFT_OUT's skater commands: the state's own, kept; a level script's left out, as before)
+    const has = (script: string, word: string): boolean =>
+        out.get(checksum(script))!.includes(Buffer.concat([Buffer.from([0x16]), pack("<I", checksum(word))]));
+    assert.equal(has("PushPedHelper", "SetTrickName"), true);
+    assert.equal(has("Ped_Other", "SetTrickName"), false);
+    assert.equal(free.leftOut.get("script not available: SkaterPushPed"), undefined);
+    // a career: the skater layer's, kept by name, not brought
+    const career = translator(true);
+    const careerOut = career.run([[checksum("Ped_FallDownState"), sp.PED]]);
+    assert.equal(careerOut.has(checksum("SkaterPushPed")), false);
+    assert.equal(career.leftOut.get("script not available: SkaterPushPed"), undefined);
+    assert.notEqual(career.command([name("MakeSkaterGoto"), name("SkaterPushPed")], new Set([sp.PED]), false), null);
+});
+
+test("scriptNeeds: an `if (<ObjType> = <type>)` branch counts only for an object of that type (round PUSHPED)", () => {
+    // (THUG2's bails.qb GeneralBail: `Obj_GetType  if (<ObjType> = OBJECT_TYPE_PED)  goto Ped_Skater_BeginBail  endif`
+    // - the ped branch made every bail need the ped logic, so the skater's own bail states were refused to it)
+    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    const [members] = sp.Thug2.memberTable();
+    Object.assign(thug2, {
+        members,
+        scripts: new Set([checksum("Bail"), checksum("PedBail")]),
+        uses: new Map(),
+        needs: new Map(),
+    });
+    thug2.uses.set(
+        checksum("Bail"),
+        sp.Thug2.commandsOf(
+            t2(
+                ...["Obj_GetType", EOL],
+                ...[0x47, 0x0e, 0x2d, "ObjType", 0x07, "OBJECT_TYPE_PED", 0x0f, EOL, "Goto", "PedBail", EOL, 0x28, EOL],
+                ...["Vibrate", "actuator", EOL],
+            ),
+        ),
+    );
+    thug2.uses.set(checksum("PedBail"), sp.Thug2.commandsOf(t2(...["Obj_LockToObject", EOL])));
+    const needs = (type: number | null): string[] =>
+        [...thug2.scriptNeeds(checksum("Bail"), null, undefined, type)].sort();
+    const ped = sp.CONTEXT_OBJECT_TYPES[sp.PED]!;
+    const skater = sp.CONTEXT_OBJECT_TYPES[sp.SKATER]!;
+    assert.equal(ped, checksum("OBJECT_TYPE_PED"));
+    // (Obj_GetType is the composite object's member)
+    assert.deepEqual(needs(skater), ["compositeobject", "vibration"]);
+    assert.deepEqual(needs(ped), ["compositeobject", "lockobj", "vibration"]);
+    assert.deepEqual(needs(null), ["compositeobject", "lockobj", "vibration"]);
+});

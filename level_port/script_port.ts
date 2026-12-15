@@ -392,6 +392,14 @@ export const DEFAULT_SOURCES = [
     "skutils.qb",
 ];
 
+// (round PUSHPED) The source games' skater script files: the skater's trick and state scripts (tricks, air / ground /
+// manual / lip / wall / loop tricks, grind scripts, the trick lists' files), its bails and its skater particles - by
+// file name, as THPS3 and THPS4 name them (their Data\Scripts). A career's skater layer is every script of them
+// (thug2-content-pipeline career_tricks.ts); a MakeSkaterGoto state of them THUG2's skater lacks is brought from them
+// (skaterGotoRewrite's comment).
+export const SKATER_FILES =
+    /^(tricks|airtricks|groundtricks|manualtricks|liptricks|walltricks|looptricks|grindscripts|grindlist|alltricks|protricks|skater_misc|skater_procanim|bails|skater_m_bails|skater_particlesys)\.qb$/i;
+
 export function u32(b: Uint8Array, at = 0): number {
     return unpackNumbers("<I", b, at)[0]!;
 }
@@ -507,9 +515,15 @@ export function nameTok(value: number, i: number): Tok {
 // converter): the state is THUG2's skater's where THUG2 has one of the name, else the source game's own state script,
 // brought along from the files the converter brings (SCRIPT_COMMANDS, run by the skater: THPS4's level minigame states,
 // THPS3's competition sequences' skater states); left out in a restart's trigger script when it holds the skater, and
-// where the state can't be brought ("script not available") - the source game's skater scripts themselves (THPS3's
-// tricks.qb SkaterBreakGlass, SkaterPushPed: its own bails) are its skater, not the level's (DEFAULT_SOURCES): the
-// skater is THUG2's.
+// where the state can't be brought ("script not available").
+// (round PUSHPED, port decision D-108) A state THUG2's skater lacks that the source game's skater files define (SKATER_FILES:
+// THPS3's / THPS4's tricks.qb SkaterPushPed - a ped knocked over bounces the skater off -, SkaterBreakGlass,
+// SkaterCollideBall, BigBrake / SlalomBrake; bails.qb Spasmodic; groundtricks.qb Loop / LoopLand) is the source game's
+// skater's own state: in a career its skater layer holds it by name while the career runs (TranslatorOptions
+// skaterLayer - make_menu_level's career_tricks.ts, the engine's career_moves.h), so the statement is kept as it is;
+// elsewhere it is brought along from that file, translated for the skater, with what it reaches there (its own states
+// THUG2 lacks - the states' closure, Translator.skaterStates). Before, those files were the skater's, never the level's
+// (DEFAULT_SOURCES), and every such statement was left out.
 // A holding state (holdingStates): the source game's skater state script takes the pad away and never moves on - no
 // EnablePlayerInput, no goto (THPS4's tricks.qb FreezeSkater, EndOfRun, goal_utilities' Skater_GoalInit). The source
 // game lets something else send the skater on: a goal's next state, the game's restart. A restart's own trigger script
@@ -696,13 +710,25 @@ export function triggerType(toks: readonly Tok[], railTriggers = false): Tok[] |
 // A command a THUG2 script runs on the object running it (Thug2.uses): a member function or a THUG2 script (a call, or
 // one it goes to / spawns on the same object). guards: the parameters of the `if GotParam X` branches it is in - it
 // runs only when the caller passes all of them; passed: for a script call, the parameter names the statement passes
-// (keys and flags), all: it passes the caller's own (<...>).
+// (keys and flags), all: it passes the caller's own (<...>). types: (round PUSHPED) the object types of the
+// `if (<ObjType> = <type>)` branches it is in (after Obj_GetType) - it runs only on an object of those types.
 export interface Use {
     name: number;
     guards: readonly number[];
     passed: readonly number[];
     all: boolean;
+    types: readonly number[];
 }
+
+// (round PUSHPED) The object type Obj_GetType gives the objects of a context, where it is one (THUG2's type
+// checksums: the skater's OBJECT_TYPE_SKATER - src/game/rider/rider.cpp kOBJECTTYPESKATER -, a ped's OBJECT_TYPE_PED -
+// src/game/world/ped_logic_move.cpp kObjectTypePed). THUG2's bails test it (bails.qb GeneralBail: `if (<ObjType> =
+// OBJECT_TYPE_PED) goto Ped_Skater_BeginBail`): that branch never runs on the skater, so it doesn't count for it.
+export const CONTEXT_OBJECT_TYPES: Readonly<Partial<Record<Context, number>>> = {
+    [SKATER]: checksum("OBJECT_TYPE_SKATER"),
+    [PED]: checksum("OBJECT_TYPE_PED"),
+};
+const OBJ_TYPE = checksum("ObjType");
 
 // THUG2 commands whose first unnamed name is a script run on the same object (scriptNeeds follows them).
 const SAME_OBJECT_SCRIPTS: ReadonlySet<number> = new Set(
@@ -920,26 +946,41 @@ export class Thug2 {
     // parts: those run without X).
     static commandsOf(toks: readonly (readonly [number, Buffer])[]): Use[] {
         const out: Use[] = [];
-        const frames: { guard: number | null; inElse: boolean }[] = [];
-        let condition: { guard: number | null } | null = null;
+        const frames: { guard: number | null; type: number | null; inElse: boolean }[] = [];
+        let condition: { guard: number | null; type: number | null } | null = null;
         let expect = true; // a command may come next
         let depth = 0; // inside ( ), [ ], { }
         const guards = (): number[] =>
             frames.filter((f) => f.guard !== null && !f.inElse).map((f) => f.guard as number);
+        const types = (): number[] => frames.filter((f) => f.type !== null && !f.inElse).map((f) => f.type as number);
         for (let k = 0; k < toks.length; k++) {
             const [t, p] = toks[k]!;
             if (t === 0x01 || t === 0x02) {
                 if (condition !== null) {
-                    frames.push({ guard: condition.guard, inElse: false });
+                    frames.push({ guard: condition.guard, type: condition.type, inElse: false });
                     condition = null;
                 }
                 expect = depth === 0;
                 continue;
             }
             if (t === 0x47 || t === 0x25) {
-                condition = { guard: null };
+                condition = { guard: null, type: null };
                 expect = true;
                 continue;
+            }
+            if (
+                condition !== null &&
+                t === 0x0e &&
+                toks[k - 1]?.[0] !== 0x39 &&
+                toks[k + 1]?.[0] === 0x2d &&
+                toks[k + 2]?.[0] === 0x16 &&
+                u32(toks[k + 2]![1]) === OBJ_TYPE &&
+                toks[k + 3]?.[0] === 0x07 &&
+                toks[k + 4]?.[0] === 0x16 &&
+                toks[k + 5]?.[0] === 0x0f
+            ) {
+                // (round PUSHPED: `if (<ObjType> = <type>)` - the branch runs only on an object of that type)
+                condition.type = u32(toks[k + 4]![1]);
             }
             if (t === 0x48 || t === 0x26) {
                 const top = frames[frames.length - 1];
@@ -988,9 +1029,10 @@ export class Thug2 {
                 if (toks[k - 1]?.[0] !== 0x39) condition.guard = u32(toks[k + 1]![1]);
             }
             const g = guards();
-            out.push({ name, guards: g, passed, all });
+            const ty = types();
+            out.push({ name, guards: g, passed, all, types: ty });
             if (SAME_OBJECT_SCRIPTS.has(name) && firstUnnamed !== null)
-                out.push({ name: firstUnnamed, guards: g, passed: [], all: false });
+                out.push({ name: firstUnnamed, guards: g, passed: [], all: false, types: ty });
         }
         return out;
     }
@@ -999,13 +1041,20 @@ export class Thug2 {
         return this.members.get(name);
     }
 
-    scriptNeeds(name: number, passed: Iterable<number> | null = null, seenIn?: Set<string>): Set<string> {
+    scriptNeeds(
+        name: number,
+        passed: Iterable<number> | null = null,
+        seenIn?: Set<string>,
+        objectType: number | null = null,
+    ): Set<string> {
         // What a THUG2 script needs of the object running it: for each member function it runs (and those of the
         // THUG2 scripts it calls or goes to on the same object, all the way down), the components that run it ("a|b":
         // either). Only commands in command position count (not the parameter names and values a script uses), and
         // those in an `if GotParam X` branch only when X is passed (null: the caller isn't known - every branch counts).
+        // (round PUSHPED) objectType: the running object's type (CONTEXT_OBJECT_TYPES) - a branch for another type
+        // doesn't count; null: not known, every branch counts.
         const given = passed === null ? null : new Set(passed);
-        const key = `${name}:${given === null ? "*" : sortedNumbers(given).join(",")}`;
+        const key = `${name}:${given === null ? "*" : sortedNumbers(given).join(",")}:${objectType ?? "*"}`;
         const cached = this.needs.get(key);
         if (cached !== undefined) return cached;
         const seen = seenIn ?? new Set<string>();
@@ -1013,14 +1062,15 @@ export class Thug2 {
         const out = new Set<string>();
         for (const use of this.uses.get(name) ?? []) {
             if (given !== null && !use.guards.every((g) => given.has(g))) continue;
+            if (objectType !== null && use.types.some((t) => t !== objectType)) continue;
             const who = this.members.get(use.name);
             if (who !== undefined) {
                 out.add(who.length ? [...who].sort().join("|") : "(none)");
             } else if (this.scripts.has(use.name)) {
                 const inner = use.all ? (given === null ? null : [...given, ...use.passed]) : use.passed;
-                const innerKey = `${use.name}:${inner === null ? "*" : sortedNumbers(new Set(inner)).join(",")}`;
+                const innerKey = `${use.name}:${inner === null ? "*" : sortedNumbers(new Set(inner)).join(",")}:${objectType ?? "*"}`;
                 if (seen.has(innerKey)) continue;
-                for (const c of this.scriptNeeds(use.name, inner, seen)) out.add(c);
+                for (const c of this.scriptNeeds(use.name, inner, seen, objectType)) out.add(c);
             }
         }
         if (seenIn === undefined) this.needs.set(key, out);
@@ -1244,6 +1294,10 @@ export interface TranslatorOptions {
     // sector name prefixes (any case) that must stay drawn: Invisible / Kill with a prefix= overlapping one are left
     // out (THPS3 Warehouse's lit set, kept in place of the dark set its flicker script switched to - PC-THPS3-1).
     shownPrefixes?: Iterable<string>;
+    // (round PUSHPED, D-108) the scripts run while the source game's skater layer is installed (a ported career's): a
+    // MakeSkaterGoto state of the source game's skater files (SKATER_FILES) THUG2's skater lacks is the layer's, kept by
+    // name. Without it such a state is brought along (skaterStates).
+    skaterLayer?: boolean;
 }
 
 // THUG2's commands that take the running script's object as the skater without checking it: kept only where the skater
@@ -1296,6 +1350,10 @@ export class Translator {
     readonly railTriggers: boolean;
     readonly shownPrefixes: string[];
     readonly auditPart: string;
+    readonly skaterLayer: boolean;
+    // (round PUSHPED) the source game's skater states brought along from its skater files: the MakeSkaterGoto states
+    // THUG2's skater lacks and the scripts of those files they reach (canBring)
+    readonly skaterStates = new Set<number>();
     guard: Tok[] | null = null;
     // (the guard is a run-time object's id, not a node's: ObjectExists id= rather than IsAlive name=)
     guardById = false;
@@ -1371,6 +1429,7 @@ export class Translator {
         this.strictConditions = options.strictConditions ?? false;
         this.railTriggers = options.railTriggers ?? false;
         this.auditPart = options.auditPart ?? "scripts";
+        this.skaterLayer = options.skaterLayer ?? false;
         this.thug2 = thug2;
         this.scopeGame = options.scopeGlobals ?? null;
         this.inheritParams = options.inheritParams ?? false;
@@ -1644,7 +1703,21 @@ export class Translator {
     }
 
     canBring(name: number): boolean {
-        return this.isThps3Script(name) && this.translatable(this.where.get(name)!.label);
+        if (!this.isThps3Script(name)) return false;
+        const label = this.where.get(name)!.label;
+        if (this.translatable(label)) return true;
+        // (round PUSHPED) a skater state of the source game's skater files, or a script of them one reaches
+        if (!this.inSkaterFile(name)) return false;
+        if (this.skaterStates.has(name)) return true;
+        if (this.translating === null || !this.skaterStates.has(this.translating)) return false;
+        this.skaterStates.add(name);
+        return true;
+    }
+
+    // (round PUSHPED) Whether the source game defines `name` in one of its skater files (SKATER_FILES).
+    inSkaterFile(name: number): boolean {
+        const source = this.where.get(name);
+        return source !== undefined && SKATER_FILES.test(path.basename(source.label.replaceAll("\\", "/")));
     }
 
     // (round T3ANIMALS) The keys whose value is an animation: `Anim` (the games' animation commands' - Obj_PlayAnim,
@@ -1675,9 +1748,12 @@ export class Translator {
         if (this.provided.has(name)) return true;
         // (this.callArgs: the parameters the calling statement passes - `if GotParam X` branches without X don't count;
         // null: not known, every branch counts)
-        const needs = [...this.thug2.scriptNeeds(name, this.callArgs)];
-        const list = [...contexts];
-        return needs.every((n) => list.every((c) => n.split("|").some((w) => this.safe[c].has(w))));
+        // (round PUSHPED: and a branch for another object type than the context's doesn't count - CONTEXT_OBJECT_TYPES)
+        return [...contexts].every((c) =>
+            [...this.thug2.scriptNeeds(name, this.callArgs, undefined, CONTEXT_OBJECT_TYPES[c] ?? null)].every((n) =>
+                n.split("|").some((w) => this.safe[c].has(w)),
+            ),
+        );
     }
 
     require(name: number, context: Context): boolean {
@@ -1872,6 +1948,12 @@ export class Translator {
             if (text === "makeskatergoto" && this.thug2.scripts.has(value.name()!)) {
                 // (a state THUG2's skater has: its own, run as THUG2 runs it - skaterGotoRewrite)
                 continue;
+            }
+            if (text === "makeskatergoto" && this.isThps3Script(value.name()!) && this.inSkaterFile(value.name()!)) {
+                // (round PUSHPED, D-108: a state of the source game's skater files THUG2's skater lacks - the career's
+                // skater layer's, by name, or brought along as the skater's state: skaterGotoRewrite's comment)
+                if (this.skaterLayer) continue;
+                this.skaterStates.add(value.name()!);
             }
             if (this.thug2.scripts.has(value.name()!) && this.isLeftOut(this.text(value.name()!).toLowerCase())) {
                 // (a THUG2 script left out as a command is left out as a script to run too - THPS4's
@@ -2078,6 +2160,13 @@ export class Translator {
 
     isLeftOut(text: string): boolean {
         if (this.keptIn.has(text)) return false;
+        // (round PUSHPED, D-108: a source game's skater state brought along - skaterStates - is the skater's own script:
+        // what LEFT_OUT keeps level scripts from doing to the skater it does to itself, as the career's skater layer
+        // keeps every such command THUG2 has - thug2-content-pipeline career_tricks.ts)
+        if (this.translating !== null && this.skaterStates.has(this.translating)) {
+            const k = checksum(text);
+            if (this.thug2.cfuncs.has(k) || this.thug2.members.has(k) || this.thug2.scripts.has(k)) return false;
+        }
         if (this.translating !== null && this.ownKills.has(this.translating) && KILL_COMMANDS_KEPT.has(text))
             return false;
         return (

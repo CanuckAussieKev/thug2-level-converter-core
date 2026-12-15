@@ -556,6 +556,19 @@ export function withBareFlag(flag: string): (toks: Tok[]) => Tok[] {
 // (0x0050AAA3), walk onto / off {14,3} / {14,4} (the walk component 0x0052B55B), a projectile {14} (0x004F3A34).
 // (lip 7 and spin 12: no caller pushes them as constants - GetTriggerArray's numbers.)
 
+// (round T4GOALS) THPS4's rail events as THUG2's (TranslatorOptions.railTriggers): the decomp's rails add a third event
+// that says which way (its trigger_events.h - THUG2's own grind onto {13,3} / off {13,4} can't tell): landed onto the
+// rail 15, on to its next segment 16, off its end 17. THPS4.exe fires a rail node's TRIGGER_LAND_ON when the skater
+// lands on it (0x004C1D50 pushes 3 to 0x004B90B0), TRIGGER_SKATE_ONTO on the next segment (0x004C2670 pushes 5 - after
+// 4, TRIGGER_SKATE_OFF, which THUG2 fires nothing for), TRIGGER_SKATE_OFF_EDGE off its end (the ground gone, 1) and
+// TRIGGER_JUMP_OFF jumping off (2, THUG2's own {2,4} on rails too). Each is a further alternative to the type's
+// geometry events.
+export const RAIL_TRIGGER_ARRAYS: Readonly<Record<string, readonly number[]>> = {
+    TRIGGER_LAND_ON: [13, 15],
+    TRIGGER_SKATE_ONTO: [13, 16],
+    TRIGGER_SKATE_OFF_EDGE: [13, 17],
+};
+
 // THPS3's / THPS4's / THUG1's trigger types (their skutils.qb: TRIGGER_THROUGH 0 ... TRIGGER_LIP_JUMP 9, the same
 // names in all three) as THUG2 event lists - all must hold; [-1]: none, i.e. any.
 export const TRIGGER_ARRAYS: Readonly<Record<string, readonly number[]>> = {
@@ -615,6 +628,7 @@ export function triggerFlags(flags: readonly string[]): number[] | string {
 
 const TRIGGER_TYPE = checksum("TriggerType");
 const TRIGGER_BY_CHECKSUM = new Map(Object.entries(TRIGGER_ARRAYS).map(([k, v]) => [checksum(k), v]));
+const RAIL_BY_CHECKSUM = new Map(Object.entries(RAIL_TRIGGER_ARRAYS).map(([k, v]) => [checksum(k), v]));
 const FLAG_BY_CHECKSUM = new Map(
     [...TRIGGER_FLAGS.map(([f]) => f), ...TRIGGER_NONE].map((f) => [checksum(f), f] as const),
 );
@@ -623,7 +637,7 @@ const FLAG_BY_CHECKSUM = new Map(
 //   TriggerType TRIGGER_LIP_ON / [TRIGGER_A TRIGGER_B]  (THPS3, THPS4, THUG1) -> TriggerType [[7 3] ...]
 //   TriggerType land onto / {Lip On}  (THAW's flags; a structure's are plain arguments by then) -> TriggerType [8 3 -1]
 //   TriggerType <param>  (THAW's <trigger_array>: GetTriggerArray's, THUG2's script) -> kept
-export function triggerType(toks: readonly Tok[]): Tok[] | string {
+export function triggerType(toks: readonly Tok[], railTriggers = false): Tok[] | string {
     const args = toks.slice(1).filter((t) => !EOL.includes(t.t));
     if (args.length === 2 && args[0]!.t === 0x2d && args[1]!.t === 0x16) return [...toks];
     const names: number[] = [];
@@ -637,8 +651,11 @@ export function triggerType(toks: readonly Tok[]): Tok[] | string {
     const int = (v: number): Tok => new Tok(0x17, pack("<i", v), i);
     if (names.every((n) => TRIGGER_BY_CHECKSUM.has(n))) {
         const out = [toks[0]!, new Tok(0x05, empty, i)];
-        for (const n of names)
+        for (const n of names) {
             out.push(new Tok(0x05, empty, i), ...TRIGGER_BY_CHECKSUM.get(n)!.map(int), new Tok(0x06, empty, i));
+            const rail = railTriggers ? RAIL_BY_CHECKSUM.get(n) : undefined;
+            if (rail) out.push(new Tok(0x05, empty, i), ...rail.map(int), new Tok(0x06, empty, i));
+        }
         out.push(new Tok(0x06, empty, i));
         return out;
     }
@@ -1189,6 +1206,9 @@ export interface TranslatorOptions {
     ownKills?: Iterable<number>;
     // `not` conditions looked into, and a condition naming anything left out is false (THUG1's).
     strictConditions?: boolean;
+    // (round T4GOALS) TRIGGER_LAND_ON / _SKATE_ONTO / _SKATE_OFF_EDGE also match the rail events they stood for in the
+    // source game (RAIL_TRIGGER_ARRAYS - THPS4's)
+    railTriggers?: boolean;
     // (round NODROP) what this translation is, for the drop audit (drop_audit.ts): "free skate", "career", "model"...
     auditPart?: string;
     // sector name prefixes (any case) that must stay drawn: Invisible / Kill with a prefix= overlapping one are left
@@ -1243,6 +1263,7 @@ export class Translator {
     readonly ownKills: Set<number>;
     translating: number | null = null; // (the script translate() is on)
     readonly strictConditions: boolean;
+    readonly railTriggers: boolean;
     readonly shownPrefixes: string[];
     readonly auditPart: string;
     guard: Tok[] | null = null;
@@ -1317,6 +1338,7 @@ export class Translator {
         this.keptIn = new Set([...(options.keptIn ?? [])].map((n) => n.toLowerCase()));
         this.ownKills = new Set(options.ownKills ?? []);
         this.strictConditions = options.strictConditions ?? false;
+        this.railTriggers = options.railTriggers ?? false;
         this.auditPart = options.auditPart ?? "scripts";
         this.thug2 = thug2;
         this.scopeGame = options.scopeGlobals ?? null;
@@ -1674,7 +1696,7 @@ export class Translator {
         }
         if (toks[0]!.t === 0x16 && toks[0]!.name() === TRIGGER_TYPE) {
             // (every game's TriggerType made THUG2's array - THUG2's reads through a null without one)
-            const made = triggerType(toks);
+            const made = triggerType(toks, this.railTriggers);
             if (typeof made === "string") {
                 this.note(made);
                 return null;

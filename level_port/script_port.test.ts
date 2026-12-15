@@ -58,6 +58,45 @@ test("triggerType: the TRIGGER_* names, THAW's flags, a parameter", () => {
     ]);
     assert.ok(Array.isArray(list));
     assert.deepEqual(ints(list), ["[", "[", 2, 4, "]", "[", 5, "]", "]"]);
+    // (round T4GOALS) THPS4's rail events too: landed onto a rail / its next segment / off its end
+    const rails = sp.triggerType([name("TriggerType"), name("TRIGGER_LAND_ON")], true);
+    assert.ok(Array.isArray(rails));
+    assert.deepEqual(ints(rails), ["[", "[", 8, "]", "[", 13, 15, "]", "]"]);
+    const railList = sp.triggerType(
+        [
+            name("TriggerType"),
+            tok(0x05),
+            name("TRIGGER_SKATE_ONTO"),
+            name("TRIGGER_JUMP_OFF"),
+            name("TRIGGER_SKATE_OFF_EDGE"),
+            tok(0x06),
+        ],
+        true,
+    );
+    assert.ok(Array.isArray(railList));
+    assert.deepEqual(ints(railList), [
+        "[",
+        "[",
+        1,
+        3,
+        "]",
+        "[",
+        13,
+        16,
+        "]",
+        "[",
+        2,
+        4,
+        "]",
+        "[",
+        5,
+        "]",
+        "[",
+        13,
+        17,
+        "]",
+        "]",
+    ]);
     // THAW: GetTriggerArray's order and three numbers
     const flags = sp.triggerType([name("TriggerType"), name("land"), name("onto")]);
     assert.ok(Array.isArray(flags));

@@ -18,4 +18,11 @@ export const ADDED_MEMBERS: readonly (readonly [string, readonly string[]])[] = 
     // (round BATCH12) THPS3's Obj_SetGroundOffset - its vehicle scripts' (Los Angeles' cars): the model drawn that far
     // along the object's up axis (the decomp's src/engine/objects/model_component_members.cpp; THPS3.exe 0x0048E551).
     ["Obj_SetGroundOffset", ["model"]],
+    // (round T4GOALS3) THPS4's exception commands as its objects' members: the handler on the object, not on the
+    // script that runs the statement (the decomp's src/engine/objects/object_exceptions.h; THPS4.exe's member dispatch
+    // 0x004A4620, the object's exception table at +0x348). THUG2's Obj_SetException / Obj_ClearException(s) are scripts
+    // acting on the calling script's handlers.
+    ["Obj_SetObjectException", ["object"]],
+    ["Obj_ClearObjectException", ["object"]],
+    ["Obj_ClearObjectExceptions", ["object"]],
 ];

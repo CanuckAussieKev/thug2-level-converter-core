@@ -594,3 +594,44 @@ test("startupValues: a global takes the value the start-up script leaves on the 
     const plain = new sp.Translator([src], thug2Globals, () => true, [], [], new Map(), {});
     assert.equal(plain.globals.get(checksum("a")), 1);
 });
+
+test("animationKeys: a value under Anim, or a parameter passed on as Anim, is an animation, never a script (round T3ANIMALS)", () => {
+    // (THPS3's mainmenu.qb has a script StandIdle, and its peds' scripts cycle the clip StandIdle: `Obj_CycleAnim
+    // Anim=StandIdle` was left out as a script value not brought)
+    const source = Object.create(sp.Source.prototype) as sp.Source;
+    const body = [name("Obj_CycleAnim"), name("Anim"), tok(0x07), tok(0x2d), name("Idle")];
+    Object.assign(source, {
+        label: "menu",
+        names: new Map(),
+        scripts: new Map([
+            [checksum("StandIdle"), []],
+            [checksum("Ped_Idle"), body],
+        ]),
+        globals: new Map(),
+    });
+    const [members, tableMembers] = sp.Thug2.memberTable();
+    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    Object.assign(thug2, {
+        cfuncs: new Set(CFUNC_NAMES.map(checksum)),
+        members,
+        tableMembers,
+        scripts: new Set(),
+        globals: new Set(),
+        anims: new Set(),
+        uses: new Map(),
+        needs: new Map(),
+    });
+    const words = ["Obj_PlayAnim", "Anim", "Idle", "Other", "StandIdle", "Ped_Idle"];
+    const tr = new sp.Translator([source], thug2, () => false, [], [], new Map(words.map((w) => [checksum(w), w])));
+    assert.deepEqual(
+        [...tr.animationKeys()].sort((a, b) => a - b),
+        [checksum("Anim"), checksum("Idle")].sort((a, b) => a - b),
+    );
+    const play = (key: string): sp.Tok[] => [name("Obj_PlayAnim"), name(key), tok(0x07), name("StandIdle")];
+    tr.keptIn.add("obj_playanim"); // (the animation commands are kept by the converter's own gate: the ped sets)
+    assert.notEqual(tr.command(play("Anim"), new Set([sp.PED]), false), null);
+    assert.notEqual(tr.command(play("Idle"), new Set([sp.PED]), false), null);
+    // (another key naming the script still needs it)
+    assert.equal(tr.command(play("Other"), new Set([sp.PED]), false), null);
+    assert.equal(tr.leftOut.get("script value not available: StandIdle"), 1);
+});

@@ -305,6 +305,10 @@ export const LEFT_OUT: ReadonlySet<string> = new Set(
     ].map((name) => name.toLowerCase()),
 );
 
+// The key the games' animation commands take their clip by (Obj_PlayAnim / Obj_CycleAnim / PlayAnim Anim=...): a value
+// under it, or under a parameter passed on as it, is an animation (Translator.animationKeys).
+export const ANIMATION_KEY = "Anim";
+
 // Parameters whose value is a script (checked: there, brought along): the key -> who runs it ("same": the caller's
 // runner).
 export const SCRIPT_KEYS: ReadonlyMap<string, Context | "same"> = new Map<string, Context | "same">([
@@ -1278,6 +1282,7 @@ export class Translator {
     readonly scopeGame: string | null;
     private scopeMemo = new Map<number, number | null>();
     private changedMemo: Set<number> | null = null;
+    private animationKeysMemo: Set<number> | null = null;
     // (round CORE75) the source globals its start-up script changes on the retail path: name -> [declared, retail];
     // and those changed under a condition the path can't decide (kept as declared)
     readonly startupChanges = new Map<number, [qb.QbValue, qb.QbValue]>();
@@ -1590,6 +1595,25 @@ export class Translator {
         return this.isThps3Script(name) && this.translatable(this.where.get(name)!.label);
     }
 
+    // (round T3ANIMALS) The keys whose value is an animation: `Anim` (the games' animation commands' - Obj_PlayAnim,
+    // Obj_CycleAnim, PlayAnim) and every parameter a source script passes on as `Anim = <parameter>` (THPS3's / THPS4's
+    // bail definitions' Anim1 / AnimFall2 / DropInAnim, the peds' Idle / Walk / Rotate...) - read from the sources'
+    // scripts, so a game's own spelling of them is found.
+    animationKeys(): ReadonlySet<number> {
+        if (this.animationKeysMemo !== null) return this.animationKeysMemo;
+        const anim = checksum(ANIMATION_KEY);
+        const out = new Set<number>([anim]);
+        for (const source of new Set(this.where.values()))
+            for (const body of source.scripts.values())
+                for (let k = 0; k + 3 < body.length; k++) {
+                    const t = body[k]!;
+                    if (t.t !== 0x16 || u32(t.p) !== anim || body[k + 1]!.t !== 0x07) continue;
+                    if (body[k + 2]!.t === 0x2d && body[k + 3]!.t === 0x16) out.add(u32(body[k + 3]!.p));
+                }
+        this.animationKeysMemo = out;
+        return out;
+    }
+
     scriptAvailable(name: number): boolean {
         return this.thug2.scripts.has(name) || this.provided.has(name) || this.canBring(name);
     }
@@ -1770,7 +1794,16 @@ export class Translator {
             if (key === null && SCRIPT_COMMANDS.has(text) && value === firstUnnamed)
                 runner = SCRIPT_COMMANDS.get(text)!;
             if (runner === null) {
-                if (key !== null && this.where.has(value.name()!) && !this.scriptAvailable(value.name()!)) {
+                // (round T3ANIMALS) a value under an animation key is an animation, never a script: THPS3's
+                // `Obj_CycleAnim Anim=StandIdle` names the skater set's clip, which mainmenu.qb also has a script of -
+                // the statement was left out as a script value not brought (62 statements in THPS3's scripts: its pros'
+                // idles, the skate shop rasta's; THPS4's bail definitions' AnimFall2=HeadFirstSplat...)
+                if (
+                    key !== null &&
+                    !this.animationKeys().has(key) &&
+                    this.where.has(value.name()!) &&
+                    !this.scriptAvailable(value.name()!)
+                ) {
                     this.note(`script value not available: ${this.text(value.name()!)}`);
                     return null;
                 }

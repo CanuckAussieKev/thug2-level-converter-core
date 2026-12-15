@@ -21,7 +21,7 @@ export const ADDED_MEMBERS: readonly (readonly [string, readonly string[]])[] = 
     // (round T4GOALS3) THPS4's exception commands as its objects' members: the handler on the object, not on the
     // script that runs the statement (the decomp's src/engine/objects/object_exceptions.h; THPS4.exe's member dispatch
     // 0x004A4620, the object's exception table at +0x348). THUG2's Obj_SetException / Obj_ClearException(s) are scripts
-    // acting on the calling script's handlers.
+    // acting on the calling script's handlers. THPS3's too (round T4GOALS5): script_port OBJECT_EXCEPTION_RENAMES.
     ["Obj_SetObjectException", ["object"]],
     ["Obj_ClearObjectException", ["object"]],
     ["Obj_ClearObjectExceptions", ["object"]],

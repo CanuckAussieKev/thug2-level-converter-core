@@ -346,6 +346,22 @@ export const RENAMES: Readonly<Record<string, string>> = {
     SkaterOutOfAvoidRadius: "ObjectOutofAvoidRadius",
 };
 
+// (round T4GOALS5; THPS4's since round T4GOALS3) The exception commands of an engine that made them its objects'
+// members (TranslatorOptions.objectExceptions), as the decomp's engine's members that keep the handler on the object
+// (its src/engine/objects/object_exceptions.h; added_members.ts). THUG2's Obj_SetException / Obj_ClearException /
+// Obj_ClearExceptions are scripts setting / clearing the handlers of the CALLING script, so `<obj>:Obj_ClearExceptions`
+// cleared its caller's and left the object's, and one in a script spawned on an object set it on that script.
+// Which engines did so, read from their executables:
+// - THPS3: its object member dispatch 0x0048D9C0 - Obj_SetException 0x0048E1D2, Obj_ClearException 0x0048DABF,
+//   Obj_ClearExceptions 0x0048F430 (the object's table +0x17C / +0x180);
+// - THPS4: its member dispatch 0x004A4620 (the object's table +0x348, delivery 0x004A9EC0).
+// Not THUG1 or THAW: neither executable names the three (no checksum, no string) - scripts, as THUG2's.
+export const OBJECT_EXCEPTION_RENAMES: Readonly<Record<string, string>> = {
+    Obj_SetException: "Obj_SetObjectException",
+    Obj_ClearException: "Obj_ClearObjectException",
+    Obj_ClearExceptions: "Obj_ClearObjectExceptions",
+};
+
 // A condition that is always false (an `if` whose command is left out): GotParam of a name no script passes.
 export const NEVER = "thps3_port_never";
 // Markers a converter writes into the source game's scripts before translating them (THPS3's TP-41 edits -
@@ -1212,6 +1228,9 @@ export interface TranslatorOptions {
     // (round T4GOALS) TRIGGER_LAND_ON / _SKATE_ONTO / _SKATE_OFF_EDGE also match the rail events they stood for in the
     // source game (RAIL_TRIGGER_ARRAYS - THPS4's)
     railTriggers?: boolean;
+    // (round T4GOALS5) the source game's exception commands were its objects' members (OBJECT_EXCEPTION_RENAMES -
+    // THPS3's, THPS4's)
+    objectExceptions?: boolean;
     // (round NODROP) what this translation is, for the drop audit (drop_audit.ts): "free skate", "career", "model"...
     auditPart?: string;
     // sector name prefixes (any case) that must stay drawn: Invisible / Kill with a prefix= overlapping one are left
@@ -1364,7 +1383,11 @@ export class Translator {
         this.components = new Map(
             COMPONENT_NAMES.map((c) => [/^[0-9a-f]{8}$/.test(c) ? Number.parseInt(c, 16) : checksum(c), c]),
         );
-        const allRenames = { ...RENAMES, ...(options.renames ?? {}) };
+        const allRenames = {
+            ...RENAMES,
+            ...(options.objectExceptions === true ? OBJECT_EXCEPTION_RENAMES : {}),
+            ...(options.renames ?? {}),
+        };
         this.renames = new Map(Object.entries(allRenames).map(([a, b]) => [checksum(a), checksum(b)]));
         const setDefault = (text: string): void => {
             if (!this.names.has(checksum(text))) this.names.set(checksum(text), text);

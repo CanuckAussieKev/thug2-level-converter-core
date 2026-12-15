@@ -75,7 +75,7 @@ test("triggerType: the TRIGGER_* names, THAW's flags, a parameter", () => {
         true,
     );
     assert.ok(Array.isArray(railList));
-    // prettier-ignore
+    // biome-ignore format: one list per trigger type, as written
     assert.deepEqual(ints(railList), [
         "[", "[", 1, 3, "]", "[", 13, 16, "]", "[", 1, 4, "]", "[", 13, 17, "]", "[", 5, "]", "]",
     ]);
@@ -614,4 +614,18 @@ test("startupValues: a global takes the value the start-up script leaves on the 
     // (a game that isn't scoped keeps the declared values)
     const plain = new sp.Translator([src], thug2Globals, () => true, [], [], new Map(), {});
     assert.equal(plain.globals.get(checksum("a")), 1);
+});
+
+test("objectExceptions: an engine whose objects had the exception commands as members gets the decomp's members", () => {
+    const tr = (objectExceptions: boolean): sp.Translator =>
+        new sp.Translator([], Object.create(sp.Thug2.prototype) as sp.Thug2, () => true, [], [], new Map(), {
+            objectExceptions,
+        });
+    const on = tr(true);
+    const off = tr(false);
+    for (const [from, to] of Object.entries(sp.OBJECT_EXCEPTION_RENAMES)) {
+        assert.equal(on.renames.get(checksum(from)), checksum(to));
+        assert.equal(off.renames.has(checksum(from)), false);
+    }
+    assert.equal(on.renames.get(checksum("SkaterInRadius")), checksum("ObjectInRadius")); // (RENAMES still)
 });

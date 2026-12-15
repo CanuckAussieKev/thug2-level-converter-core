@@ -58,6 +58,27 @@ test("triggerType: the TRIGGER_* names, THAW's flags, a parameter", () => {
     ]);
     assert.ok(Array.isArray(list));
     assert.deepEqual(ints(list), ["[", "[", 2, 4, "]", "[", 5, "]", "]"]);
+    // (round T4GOALS) THPS4's rail events too: landed onto a rail / its next segment / off it without a jump - its
+    // TRIGGER_SKATE_OFF (round T4GOALS2: TRIGGER_SKATE_OFF_EDGE never fired on a rail)
+    const rails = sp.triggerType([name("TriggerType"), name("TRIGGER_LAND_ON")], true);
+    assert.ok(Array.isArray(rails));
+    assert.deepEqual(ints(rails), ["[", "[", 8, "]", "[", 13, 15, "]", "]"]);
+    const railList = sp.triggerType(
+        [
+            name("TriggerType"),
+            tok(0x05),
+            name("TRIGGER_SKATE_ONTO"),
+            name("TRIGGER_SKATE_OFF"),
+            name("TRIGGER_SKATE_OFF_EDGE"),
+            tok(0x06),
+        ],
+        true,
+    );
+    assert.ok(Array.isArray(railList));
+    // biome-ignore format: one list per trigger type, as written
+    assert.deepEqual(ints(railList), [
+        "[", "[", 1, 3, "]", "[", 13, 16, "]", "[", 1, 4, "]", "[", 13, 17, "]", "[", 5, "]", "]",
+    ]);
     // THAW: GetTriggerArray's order and three numbers
     const flags = sp.triggerType([name("TriggerType"), name("land"), name("onto")]);
     assert.ok(Array.isArray(flags));
@@ -634,4 +655,28 @@ test("animationKeys: a value under Anim, or a parameter passed on as Anim, is an
     // (another key naming the script still needs it)
     assert.equal(tr.command(play("Other"), new Set([sp.PED]), false), null);
     assert.equal(tr.leftOut.get("script value not available: StandIdle"), 1);
+});
+
+test("objectExceptions: an engine whose objects had the exception commands as members gets the decomp's members", () => {
+    const tr = (objectExceptions: boolean): sp.Translator =>
+        new sp.Translator([], Object.create(sp.Thug2.prototype) as sp.Thug2, () => true, [], [], new Map(), {
+            objectExceptions,
+        });
+    const on = tr(true);
+    const off = tr(false);
+    for (const [from, to] of Object.entries(sp.OBJECT_EXCEPTION_RENAMES)) {
+        assert.equal(on.renames.get(checksum(from)), checksum(to));
+        assert.equal(off.renames.has(checksum(from)), false);
+    }
+    assert.equal(on.renames.get(checksum("SkaterInRadius")), checksum("ObjectInRadius")); // (RENAMES still)
+});
+
+test("appendScripts: a renamed command's new name written though the caller's names haven't it", () => {
+    const code = Buffer.concat([
+        Buffer.from([0x01, 0x16]),
+        pack("<I", checksum("Obj_SetObjectException")),
+        Buffer.from([0x01]),
+    ]);
+    const out = sp.appendScripts(Buffer.from([0x00]), new Map([[checksum("x"), code]]), new Map());
+    assert.ok(out.includes(Buffer.from("Obj_SetObjectException\0", "latin1")));
 });

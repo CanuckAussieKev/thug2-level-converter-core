@@ -350,6 +350,26 @@ export const RENAMES: Readonly<Record<string, string>> = {
     SkaterOutOfAvoidRadius: "ObjectOutofAvoidRadius",
 };
 
+// (round T4GOALS5; THPS4's since round T4GOALS3) The exception commands of an engine that made them its objects'
+// members (TranslatorOptions.objectExceptions), as the decomp's engine's members that keep the handler on the object
+// (its src/engine/objects/object_exceptions.h; added_members.ts). THUG2's Obj_SetException / Obj_ClearException /
+// Obj_ClearExceptions are scripts setting / clearing the handlers of the CALLING script, so `<obj>:Obj_ClearExceptions`
+// cleared its caller's and left the object's, and one in a script spawned on an object set it on that script.
+// Which engines did so, read from their executables:
+// - THPS3: its object member dispatch 0x0048D9C0 - Obj_SetException 0x0048E1D2, Obj_ClearException 0x0048DABF,
+//   Obj_ClearExceptions 0x0048F430 (the object's table +0x17C / +0x180);
+// - THPS4: its member dispatch 0x004A4620 (the object's table +0x348, delivery 0x004A9EC0).
+// Not THUG1 or THAW: neither executable names the three (no checksum, no string) - scripts, as THUG2's.
+export const OBJECT_EXCEPTION_RENAMES: Readonly<Record<string, string>> = {
+    Obj_SetException: "Obj_SetObjectException",
+    Obj_ClearException: "Obj_ClearObjectException",
+    Obj_ClearExceptions: "Obj_ClearObjectExceptions",
+};
+// Those engines by the id the converters and careers name their game with (a fact of each executable, above): what a
+// translation of that game's scripts sets objectExceptions by when it serves more than one game (the pipeline's career
+// tricks and Create-a-Skater).
+export const OBJECT_EXCEPTION_GAMES: ReadonlySet<string> = new Set(["thps3", "thps4"]);
+
 // A condition that is always false (an `if` whose command is left out): GotParam of a name no script passes.
 export const NEVER = "thps3_port_never";
 // Markers a converter writes into the source game's scripts before translating them (THPS3's TP-41 edits -
@@ -560,6 +580,22 @@ export function withBareFlag(flag: string): (toks: Tok[]) => Tok[] {
 // (0x0050AAA3), walk onto / off {14,3} / {14,4} (the walk component 0x0052B55B), a projectile {14} (0x004F3A34).
 // (lip 7 and spin 12: no caller pushes them as constants - GetTriggerArray's numbers.)
 
+// (round T4GOALS) THPS4's rail events as THUG2's (TranslatorOptions.railTriggers): the decomp's rails add a third event
+// that says which way (its trigger_events.h - THUG2's own grind onto {13,3} / off {13,4} can't tell): landed onto the
+// rail 15, on to its next segment 16, off the rail without a jump 17. THPS4.exe's rail code fires a rail node's
+// TRIGGER_LAND_ON when the skater lands on it (0x004C6750 pushes 3 to 0x004C60A0), TRIGGER_SKATE_ONTO on the next
+// segment or a rail turned onto at a corner (0x004C4030 / 0x004C3910 push 5, on the new node), TRIGGER_SKATE_OFF off
+// the rail without a jump - its end (0x004C3910 pushes 4 on the node left) or something ahead (0x004C4030 pushes 4) -
+// and TRIGGER_JUMP_OFF jumping off (0x004C4030 pushes 2; THUG2's own {2,4} on rails too). (Round T4GOALS2: it never
+// fires TRIGGER_SKATE_OFF_EDGE (1) on a rail - only the ground's update 0x004C2670 does, with its SKATE_OFF / _ONTO
+// on the ground's own objects - so a rail script's TRIGGER_SKATE_OFF is what its end fires.) Each is a further
+// alternative to the type's geometry events.
+export const RAIL_TRIGGER_ARRAYS: Readonly<Record<string, readonly number[]>> = {
+    TRIGGER_LAND_ON: [13, 15],
+    TRIGGER_SKATE_ONTO: [13, 16],
+    TRIGGER_SKATE_OFF: [13, 17],
+};
+
 // THPS3's / THPS4's / THUG1's trigger types (their skutils.qb: TRIGGER_THROUGH 0 ... TRIGGER_LIP_JUMP 9, the same
 // names in all three) as THUG2 event lists - all must hold; [-1]: none, i.e. any.
 export const TRIGGER_ARRAYS: Readonly<Record<string, readonly number[]>> = {
@@ -619,6 +655,7 @@ export function triggerFlags(flags: readonly string[]): number[] | string {
 
 const TRIGGER_TYPE = checksum("TriggerType");
 const TRIGGER_BY_CHECKSUM = new Map(Object.entries(TRIGGER_ARRAYS).map(([k, v]) => [checksum(k), v]));
+const RAIL_BY_CHECKSUM = new Map(Object.entries(RAIL_TRIGGER_ARRAYS).map(([k, v]) => [checksum(k), v]));
 const FLAG_BY_CHECKSUM = new Map(
     [...TRIGGER_FLAGS.map(([f]) => f), ...TRIGGER_NONE].map((f) => [checksum(f), f] as const),
 );
@@ -627,7 +664,7 @@ const FLAG_BY_CHECKSUM = new Map(
 //   TriggerType TRIGGER_LIP_ON / [TRIGGER_A TRIGGER_B]  (THPS3, THPS4, THUG1) -> TriggerType [[7 3] ...]
 //   TriggerType land onto / {Lip On}  (THAW's flags; a structure's are plain arguments by then) -> TriggerType [8 3 -1]
 //   TriggerType <param>  (THAW's <trigger_array>: GetTriggerArray's, THUG2's script) -> kept
-export function triggerType(toks: readonly Tok[]): Tok[] | string {
+export function triggerType(toks: readonly Tok[], railTriggers = false): Tok[] | string {
     const args = toks.slice(1).filter((t) => !EOL.includes(t.t));
     if (args.length === 2 && args[0]!.t === 0x2d && args[1]!.t === 0x16) return [...toks];
     const names: number[] = [];
@@ -641,8 +678,11 @@ export function triggerType(toks: readonly Tok[]): Tok[] | string {
     const int = (v: number): Tok => new Tok(0x17, pack("<i", v), i);
     if (names.every((n) => TRIGGER_BY_CHECKSUM.has(n))) {
         const out = [toks[0]!, new Tok(0x05, empty, i)];
-        for (const n of names)
+        for (const n of names) {
             out.push(new Tok(0x05, empty, i), ...TRIGGER_BY_CHECKSUM.get(n)!.map(int), new Tok(0x06, empty, i));
+            const rail = railTriggers ? RAIL_BY_CHECKSUM.get(n) : undefined;
+            if (rail) out.push(new Tok(0x05, empty, i), ...rail.map(int), new Tok(0x06, empty, i));
+        }
         out.push(new Tok(0x06, empty, i));
         return out;
     }
@@ -1193,6 +1233,12 @@ export interface TranslatorOptions {
     ownKills?: Iterable<number>;
     // `not` conditions looked into, and a condition naming anything left out is false (THUG1's).
     strictConditions?: boolean;
+    // (round T4GOALS) TRIGGER_LAND_ON / _SKATE_ONTO / _SKATE_OFF_EDGE also match the rail events they stood for in the
+    // source game (RAIL_TRIGGER_ARRAYS - THPS4's)
+    railTriggers?: boolean;
+    // (round T4GOALS5) the source game's exception commands were its objects' members (OBJECT_EXCEPTION_RENAMES -
+    // THPS3's, THPS4's)
+    objectExceptions?: boolean;
     // (round NODROP) what this translation is, for the drop audit (drop_audit.ts): "free skate", "career", "model"...
     auditPart?: string;
     // sector name prefixes (any case) that must stay drawn: Invisible / Kill with a prefix= overlapping one are left
@@ -1247,6 +1293,7 @@ export class Translator {
     readonly ownKills: Set<number>;
     translating: number | null = null; // (the script translate() is on)
     readonly strictConditions: boolean;
+    readonly railTriggers: boolean;
     readonly shownPrefixes: string[];
     readonly auditPart: string;
     guard: Tok[] | null = null;
@@ -1322,6 +1369,7 @@ export class Translator {
         this.keptIn = new Set([...(options.keptIn ?? [])].map((n) => n.toLowerCase()));
         this.ownKills = new Set(options.ownKills ?? []);
         this.strictConditions = options.strictConditions ?? false;
+        this.railTriggers = options.railTriggers ?? false;
         this.auditPart = options.auditPart ?? "scripts";
         this.thug2 = thug2;
         this.scopeGame = options.scopeGlobals ?? null;
@@ -1344,7 +1392,11 @@ export class Translator {
         this.components = new Map(
             COMPONENT_NAMES.map((c) => [/^[0-9a-f]{8}$/.test(c) ? Number.parseInt(c, 16) : checksum(c), c]),
         );
-        const allRenames = { ...RENAMES, ...(options.renames ?? {}) };
+        const allRenames = {
+            ...RENAMES,
+            ...(options.objectExceptions === true ? OBJECT_EXCEPTION_RENAMES : {}),
+            ...(options.renames ?? {}),
+        };
         this.renames = new Map(Object.entries(allRenames).map(([a, b]) => [checksum(a), checksum(b)]));
         const setDefault = (text: string): void => {
             if (!this.names.has(checksum(text))) this.names.set(checksum(text), text);
@@ -1698,7 +1750,7 @@ export class Translator {
         }
         if (toks[0]!.t === 0x16 && toks[0]!.name() === TRIGGER_TYPE) {
             // (every game's TriggerType made THUG2's array - THUG2's reads through a null without one)
-            const made = triggerType(toks);
+            const made = triggerType(toks, this.railTriggers);
             if (typeof made === "string") {
                 this.note(made);
                 return null;
@@ -2617,6 +2669,22 @@ function hasLocal(value: qb.QbValue): boolean {
     return false;
 }
 
+// (round T4GOALS5) The names the translator itself writes into the source game's scripts - its renames' targets and the
+// decomp's added members - by checksum: appendScripts names them whatever names its caller read from the source game
+// (THPS3's .qb files have no name for Obj_SetObjectException: its statements came out unnamed, cmd._0xd44ab774, in
+// the game's script text).
+let portNamesMade: Map<number, string> | null = null;
+function portNames(): ReadonlyMap<number, string> {
+    portNamesMade ??= new Map(
+        [
+            ...Object.values(RENAMES),
+            ...Object.values(OBJECT_EXCEPTION_RENAMES),
+            ...ADDED_MEMBERS.map(([name]) => name),
+        ].map((n) => [checksum(n), n]),
+    );
+    return portNamesMade;
+}
+
 export function appendScripts(
     compiled: Buffer,
     scripts: ReadonlyMap<number, Uint8Array>,
@@ -2642,7 +2710,7 @@ export function appendScripts(
         for (const [t, p] of plainTokens(code)) if (t === 0x16) used.add(u32(p));
     }
     for (const value of sortedNumbers(used)) {
-        const text = names.get(value);
+        const text = names.get(value) ?? portNames().get(value);
         if (text && checksum(text) === value) {
             out.push(Buffer.from([0x2b]), pack("<I", value), encodeLatin1(text), Buffer.from([0]));
         }

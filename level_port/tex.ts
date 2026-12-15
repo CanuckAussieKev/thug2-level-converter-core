@@ -143,6 +143,36 @@ export function depalettise(tex: TexFile): number {
     return changed;
 }
 
+// (round CORE75, from T4FACE) A source game's texture dictionary's texels as THUG2's loader reads them. A source game
+// whose loader unswizzles uncompressed levels after reading them - THPS4.exe 0x00439F20 / 0x00439E20, THUG.exe
+// 0x004AA870 / 0x005C56F0 (x's and y's bits interleaved, x first: unswizzleOrder; an 8-bit one after its palette
+// lookup) - stores them swizzled; THUG2's loader (0x004CAE90) copies the levels into the surface as rows. So both kinds
+// are written as rows: the paletted ones by depalettise (which unswizzles them), the 32-bit ones here. DXT levels are
+// blocks in rows in both games: kept. Returns [depalettised, unswizzled]. Not for a game whose files are rows already.
+export function toThug2Textures(textures: TexFile): [number, number] {
+    let unswizzled = 0;
+    for (const t of textures.textures) {
+        if (t.dxt !== 0 || t.palette.length) continue;
+        if (t.texelDepth !== 32) {
+            throw new FormatError(`texture ${hex8(t.checksum)}: ${t.texelDepth}-bit, uncompressed`);
+        }
+        t.levels = t.levels.map((level, n) => {
+            const w = Math.max(1, Math.floor(t.width / 2 ** n));
+            const h = Math.max(1, Math.floor(t.height / 2 ** n));
+            if (level.length !== w * h * 4) {
+                throw new FormatError(`texture ${hex8(t.checksum)} level ${n}: ${level.length} bytes for ${w}x${h}`);
+            }
+            const out = Buffer.alloc(level.length);
+            unswizzleOrder(w, h).forEach((i, k) => {
+                level.copy(out, k * 4, i * 4, i * 4 + 4);
+            });
+            return out;
+        });
+        unswizzled += 1;
+    }
+    return [depalettise(textures), unswizzled];
+}
+
 export function checkLoadable(tex: TexFile, name: string): void {
     // What THUG2's loader takes plainly (0x004CAE90): DXT1/2/5, or uncompressed 32-bit; no palettes.
     for (const t of tex.textures) {

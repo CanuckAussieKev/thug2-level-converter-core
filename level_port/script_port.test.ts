@@ -537,3 +537,60 @@ test("scopeReferences: a name in an expression - an if's, parentheses', an assig
     assert.deepEqual([...tr.usedGlobals], [checksum("differs")]);
     assert.match(tr.globalsNs(), /^thps4_global_differs = 1\n$/);
 });
+
+// (round CORE75) The start-up script's `Change`s on the retail path: CD held, Bootstrap not, an unknown condition undecided.
+test("startupValues: a global takes the value the start-up script leaves on the retail path", () => {
+    const change = (n: string, v: number): sp.Tok[] => [
+        name("change"),
+        name(n),
+        tok(0x07),
+        tok(0x17, pack("<i", v)),
+        tok(EOL),
+    ];
+    const iff = (cond: string, negate = false): sp.Tok[] => [
+        tok(0x47, pack("<H", 0)),
+        ...(negate ? [tok(0x39)] : []),
+        name(cond),
+        tok(EOL),
+    ];
+    const body = [
+        ...iff("CD"),
+        ...change("a", 0),
+        tok(0x28),
+        tok(EOL),
+        ...iff("Bootstrap"),
+        ...change("b", 0),
+        tok(0x48, pack("<H", 0)),
+        tok(EOL),
+        ...change("c", 0),
+        tok(0x28),
+        tok(EOL),
+        ...iff("IsDemo", true),
+        ...change("e", 0),
+        tok(0x28),
+        tok(EOL),
+        ...iff("SomeOtherCondition"),
+        ...change("d", 0),
+        tok(0x28),
+        tok(EOL),
+    ];
+    const thug2Globals = Object.assign(Object.create(sp.Thug2.prototype) as sp.Thug2, {
+        globals: new Set<number>(),
+        scripts: new Set<number>(),
+        globalValue: (): string | undefined => undefined,
+    });
+    const src = Object.assign(Object.create(sp.Source.prototype) as sp.Source, {
+        label: "startup.qb",
+        names: new Map<number, string>(),
+        scripts: new Map<number, sp.Tok[]>([[checksum("default_system_startup"), body]]),
+        globals: new Map(["a", "b", "c", "d", "e", "f"].map((k) => [checksum(k), 1])),
+    });
+    const tr = new sp.Translator([src], thug2Globals, () => true, [], [], new Map(), { scopeGlobals: "thps4" });
+    const value = (n: string): unknown => tr.globals.get(checksum(n));
+    assert.deepEqual([value("a"), value("b"), value("c"), value("d"), value("e"), value("f")], [0, 1, 0, 1, 0, 1]);
+    assert.deepEqual([...tr.startupChanges.keys()].sort(), ["a", "c", "e"].map(checksum).sort());
+    assert.deepEqual([...tr.startupUndecided], [checksum("d")]);
+    // (a game that isn't scoped keeps the declared values)
+    const plain = new sp.Translator([src], thug2Globals, () => true, [], [], new Map(), {});
+    assert.equal(plain.globals.get(checksum("a")), 1);
+});

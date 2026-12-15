@@ -682,6 +682,30 @@ function valueText(value: qb.QbValue): string {
 
 // A source game's own copy of a global the game and THUG2 both have (under one name): `<game>_global_<name>`. The
 // source's scripts read and change this one, never THUG2's (as per the original: each game had only its own).
+// (round CORE75) The script the engine runs at start-up (THUG2's, THPS4's startup.qb; THPS3's data has none), and the
+// engine's conditions at the retail PC build: a CD (retail) build, not the Bootstrap demo, not the demo, not a
+// console. What a source game's start-up script leaves its globals at on this path: Translator.startupValues.
+const STARTUP_SCRIPT = "default_system_startup";
+const RETAIL_PATH = new Map<number, boolean>(
+    Object.entries({
+        CD: true,
+        NotCD: false,
+        Bootstrap: false,
+        IsDemo: false,
+        IsPS2: false,
+        isXbox: false,
+        IsNgc: false,
+        IsGameCube: false,
+    }).map(([name, holds]) => [checksum(name), holds]),
+);
+
+// A `change` statement's value token as a global's value (an integer or a float), or null.
+function startupValue(tok: Tok): qb.QbValue | null {
+    if (tok.t === 0x17) return tok.p.readInt32LE(0);
+    if (tok.t === 0x1a) return tok.p.readFloatLE(0);
+    return null;
+}
+
 export const scopedGlobalName = (game: string, name: string): string => `${game}_global_${name}`;
 
 export class Thug2 {
@@ -1254,6 +1278,10 @@ export class Translator {
     readonly scopeGame: string | null;
     private scopeMemo = new Map<number, number | null>();
     private changedMemo: Set<number> | null = null;
+    // (round CORE75) the source globals its start-up script changes on the retail path: name -> [declared, retail];
+    // and those changed under a condition the path can't decide (kept as declared)
+    readonly startupChanges = new Map<number, [qb.QbValue, qb.QbValue]>();
+    readonly startupUndecided = new Set<number>();
     readonly skaters: Set<number>;
     protected todo: number[] = [];
 
@@ -1304,6 +1332,7 @@ export class Translator {
             for (const name of s.scripts.keys()) this.where.set(name, s);
             for (const [k, v] of s.globals) this.globals.set(k, v);
         }
+        if (this.scopeGame !== null) this.startupValues();
         this.translatable = translatable;
         this.nodeNames = new Set(nodeNames);
         this.allNodeNames = new Set(allNodeNames);
@@ -1318,6 +1347,107 @@ export class Translator {
         for (const b of Object.values(allRenames)) setDefault(b);
         for (const text of [NEVER, "GotParam", "IsAlive", "Wait", "frame", "Name"]) setDefault(text);
         this.skaters = new Set(["Skater", "Skater2"].map(checksum));
+    }
+
+    // (round CORE75) A source game's globals as they stand once its start-up script has run on the retail PC path -
+    // not as they are declared. THPS4's startup.qb declares All_Levels_Unlocked = 1 (the debug builds' value) and
+    // default_system_startup `Change`s it to 0 for a CD (retail) build and again in the Bootstrap branch; the game's
+    // scripts read 0. The script is walked as the engine runs it: a statement runs when every `if` around it holds,
+    // the engine's conditions (CD, Bootstrap, IsDemo, the platforms) at the retail PC build's answers (RETAIL_PATH),
+    // `IsTrue <global>` the global's value so far, and a script of the source called by name (unlock_initial_boards)
+    // is walked where it is called. A condition it can't decide (anything else) holds neither branch: the globals
+    // changed under it are listed in startupUndecided and kept as declared. A game with no such script (THPS3's data
+    // has none) has no changes. Only for a game scoped by scopeGlobals (its globals are its own copy).
+    private startupValues(): void {
+        const start = checksum(STARTUP_SCRIPT);
+        if (!this.where.has(start)) return;
+        const values = new Map(this.globals);
+        const declared = new Map(this.globals);
+        const walked = new Set<number>();
+        const walk = (script: number): void => {
+            const body = this.where.get(script)?.scripts.get(script);
+            if (body === undefined || walked.has(script)) return;
+            walked.add(script);
+            const frames: { holds: boolean | null; inElse: boolean }[] = [];
+            // (whether the statements here run: every frame's branch holds; null: some condition is undecided)
+            const runs = (): boolean | null => {
+                const out: boolean | null = true;
+                for (const f of frames) {
+                    if (f.holds === null) return null;
+                    if (f.holds === f.inElse) return false;
+                }
+                return out;
+            };
+            let lineStart = true;
+            let k = 0;
+            while (k < body.length) {
+                const tok = body[k]!;
+                if (tok.t === 0x47 || tok.t === 0x25) {
+                    let end = k + 1;
+                    while (end < body.length && !EOL.includes(body[end]!.t)) end++;
+                    frames.push({ holds: this.retailCondition(body.slice(k + 1, end), values), inElse: false });
+                    k = end;
+                    lineStart = false;
+                    continue;
+                }
+                if (tok.t === 0x48 || tok.t === 0x26) {
+                    const top = frames[frames.length - 1];
+                    if (top) top.inElse = true;
+                } else if (tok.t === 0x28) {
+                    frames.pop();
+                } else if (EOL.includes(tok.t)) {
+                    lineStart = true;
+                    k++;
+                    continue;
+                } else if (lineStart && tok.t === 0x16) {
+                    const run = runs();
+                    const name = tok.name()!;
+                    const second = body[k + 1];
+                    const change = checksum("change");
+                    if (name === change && second?.t === 0x16 && body[k + 2]?.t === 0x07 && body[k + 3] !== undefined) {
+                        const target = second.name()!;
+                        const value = startupValue(body[k + 3]!);
+                        if (declared.has(target)) {
+                            if (run === null || value === null) this.startupUndecided.add(target);
+                            else if (run) values.set(target, value);
+                        }
+                        k += 4;
+                        lineStart = false;
+                        continue;
+                    }
+                    if (second?.t !== 0x07 && this.where.has(name) && run === true) walk(name);
+                }
+                lineStart = false;
+                k++;
+            }
+        };
+        walk(start);
+        for (const [name, value] of values) {
+            const before = declared.get(name)!;
+            if (valueText(value) === valueText(before) || this.startupUndecided.has(name)) continue;
+            this.startupChanges.set(name, [before, value]);
+            this.globals.set(name, value);
+        }
+    }
+
+    // A start-up script's `if` condition (the tokens up to the line end) at the retail PC build: true / false, or null
+    // when it isn't one of the engine's conditions this path knows - `[!] <condition>` or `[!] IsTrue <global>`.
+    private retailCondition(toks: readonly Tok[], values: ReadonlyMap<number, qb.QbValue>): boolean | null {
+        let rest = toks;
+        let negate = false;
+        if (rest[0]?.t === 0x39) {
+            negate = true;
+            rest = rest.slice(1);
+        }
+        const head = rest[0]?.name();
+        if (head === null || head === undefined) return null;
+        let holds: boolean | null = null;
+        if (rest.length === 1) holds = RETAIL_PATH.get(head) ?? null;
+        else if (rest.length === 2 && head === checksum("IsTrue") && rest[1]!.t === 0x16) {
+            const v = values.get(rest[1]!.name()!);
+            holds = typeof v === "number" ? v !== 0 : null;
+        }
+        return holds === null ? null : holds !== negate;
     }
 
     // (round CAREERGLOBALS) The globals the source's scripts change (`change <name> = ...`), by checksum.

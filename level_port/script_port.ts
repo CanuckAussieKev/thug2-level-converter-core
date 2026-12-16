@@ -220,6 +220,11 @@ export function addContext(context: string, components: ReadonlySet<string>, byN
 // Obj_ApplyScaling is kept too: THUG2's model component reads THPS3's / THPS4's x= y= z= (model_component_members.cpp,
 // gfx::scale_from_args).)
 // PrintStruct is kept too (round NODROP): THUG2's prints the structure to the log, as the source games' did.
+// SwitchOnAtomic / SwitchOffAtomic are kept too (round PHYS24): they show / hide the object's model part of that name,
+// as THUG2's model member does (conceal_mesh: the geoms a model built from parts names after its part lists - THPS4's
+// people keep THPS4's ped_m_head..., the skater its special_item). THPS3.exe's skater member 0x004AEAE0 and THPS4.exe's
+// model member (list 0x005ADB88) are THUG2's. They had been left out since the first port, with no reason given; seen
+// in London's Copper Hat goal (Lon_CopperHat_*: the cops' Ped_M_head) and THPS3's FreezeSkaterTemp (special_item).
 // Printf, LoadSound and PlayStream are not here (round TPPASS2): THUGPRO's ports keep them and THUG2 copes - Printf only
 // logs, LoadSound of a sound it hasn't logs the file name and loads nothing, PlayStream of a stream it hasn't starts
 // no channel.
@@ -268,8 +273,6 @@ export const LEFT_OUT: ReadonlySet<string> = new Set(
         "BashOff",
         "ChangeLevel",
         "LoadLevel",
-        "SwitchOnAtomic",
-        "SwitchOffAtomic",
         "Obj_PlayAnim",
         "Obj_WaitAnimFinished",
         "Obj_SetAnimCycleMode",

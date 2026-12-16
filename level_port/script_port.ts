@@ -221,6 +221,11 @@ export function addContext(context: string, components: ReadonlySet<string>, byN
 // Obj_ApplyScaling is kept too: THUG2's model component reads THPS3's / THPS4's x= y= z= (model_component_members.cpp,
 // gfx::scale_from_args).)
 // PrintStruct is kept too (round NODROP): THUG2's prints the structure to the log, as the source games' did.
+// SwitchOnAtomic / SwitchOffAtomic are kept too (round PHYS24): they show / hide the object's model part of that name,
+// as THUG2's model member does (conceal_mesh: the geoms a model built from parts names after its part lists - THPS4's
+// people keep THPS4's ped_m_head..., the skater its special_item). THPS3.exe's skater member 0x004AEAE0 and THPS4.exe's
+// model member (list 0x005ADB88) are THUG2's. They had been left out since the first port, with no reason given; seen
+// in London's Copper Hat goal (Lon_CopperHat_*: the cops' Ped_M_head) and THPS3's FreezeSkaterTemp (special_item).
 // Printf, LoadSound and PlayStream are not here (round TPPASS2): THUGPRO's ports keep them and THUG2 copes - Printf only
 // logs, LoadSound of a sound it hasn't logs the file name and loads nothing, PlayStream of a stream it hasn't starts
 // no channel.
@@ -269,8 +274,6 @@ export const LEFT_OUT: ReadonlySet<string> = new Set(
         "BashOff",
         "ChangeLevel",
         "LoadLevel",
-        "SwitchOnAtomic",
-        "SwitchOffAtomic",
         "Obj_PlayAnim",
         "Obj_WaitAnimFinished",
         "Obj_SetAnimCycleMode",
@@ -429,6 +432,15 @@ export const OBJECT_EXCEPTION_RENAMES: Readonly<Record<string, string>> = {
     Obj_SetException: "Obj_SetObjectException",
     Obj_ClearException: "Obj_ClearObjectException",
     Obj_ClearExceptions: "Obj_ClearObjectExceptions",
+    // (round PHYS23) the plain names too: both engines' member lists name them (THPS3.exe 0x005B8414..0x005B841C,
+    // THPS4.exe 0x005AD700..0x005AD708) and their member dispatch runs the same code as for the Obj_ names (THPS3
+    // 0x0048D9C0: SetException 0x0048E1D2, ClearException 0x0048DABF, ClearExceptions 0x0048E788 -> 0x0048F430;
+    // THPS4 0x004A4620: 0x004A6749, 0x004A4B28, 0x004A49CD). A script run on the skater by a trigger (THPS3's
+    // SK3_Killskater_Finish: ClearExceptions, then MakeSkaterGoto Killskater_Bail) cleared the skater's exceptions -
+    // the Landed its landing had just marked among them -, not its own.
+    SetException: "Obj_SetObjectException",
+    ClearException: "Obj_ClearObjectException",
+    ClearExceptions: "Obj_ClearObjectExceptions",
 };
 // Those engines by the id the converters and careers name their game with (a fact of each executable, above): what a
 // translation of that game's scripts sets objectExceptions by when it serves more than one game (the pipeline's career

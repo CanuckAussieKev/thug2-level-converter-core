@@ -304,30 +304,58 @@ export function named(t: Toggles, sector: number): boolean {
 // wherever v is shown.
 export function thereWhenever(t: Toggles, k: number, v: number): boolean {
     if (k === v || !named(t, k)) return true;
-    if (t.unknown.has(k)) return false;
+    // (k toggled: unknown whether it's there wherever v is - k named in any other use, or v, which may be shown in a
+    // way the runs don't record - round SHOPCAM4: THPS3's shop TVs, hidden by prefix and shown by the cassette menu)
+    if (t.unknown.has(k) || t.unknown.has(v)) return false;
     if (!t.hides.has(k)) return true; // (only ever shown: always there)
     return subset(t.hides.get(k), t.hides.get(v)) && subset(t.shows.get(v), t.shows.get(k));
+}
+
+// A script file of the source game outside the level's folder: its name and its compiled bytes.
+export interface ScriptFile {
+    file: string;
+    data: Uint8Array;
 }
 
 // Every qb file in a level's folder (<level>.qb and any other: THUG1's <level>_thugpro.qb) - in a game unpacked, every
 // script file's .ts (one with a qb-file manifest) and its .json. `text`: a translated text's English (default: the
 // game's Data\lang\en.json, two folders above the levels folder - <game>\thug2-decomp-<port>\levels).
+// `gameScripts`: the source game's own script files (its Data\Scripts) - a level's sectors are shown and hidden by them
+// too, not only by the level's .qb (round SHOPCAM4: THPS3's front end shows its skate shop's TV pictures by the cassette
+// menu's TVImageName / LockedTVImageName, mainmenu.qb; without them the shop's locked-level TV screens - one surface in
+// one material, shown one at a time - were taken as always there, and all but three cut away as copies).
 export function levelToggles(
     dir: string,
     scene: { sectors: { checksum: number }[] },
     text: (token: string) => string | undefined = englishText(path.join(dir, "..", "..", "..")),
+    gameScripts: readonly ScriptFile[] = [],
 ): Toggles {
     const out = emptyToggles();
     const sectors = new Set(scene.sectors.map((s) => s.checksum));
     const files = fs.readdirSync(dir).sort();
     const qb = files.filter((x) => x.toLowerCase().endsWith(".qb"));
+    const ts = qb.length
+        ? []
+        : files
+              .filter((x) => x.toLowerCase().endsWith(".ts"))
+              .map((f) => ({ f, text: fs.readFileSync(path.join(dir, f), "utf8") }))
+              .filter((x) => x.text.includes("\n// qb-file {"));
+    // (the game's files name the level's sectors by prefix too - `Invisible prefix="ss_go_TV_"`: matched against the
+    // level's own names of its sectors, which the game's files needn't hold)
+    if (gameScripts.length) {
+        const levelNames = new Map<number, string>();
+        for (const f of qb) {
+            const q = parse(fs.readFileSync(path.join(dir, f)), f);
+            for (const [k, v] of q?.names ?? []) if (sectors.has(k)) levelNames.set(k, v);
+        }
+        for (const x of ts) for (const [k, v] of tsManifestNames(x.text)) if (sectors.has(k)) levelNames.set(k, v);
+        for (const g of gameScripts) addToggles(out, g.data, g.file, sectors, levelNames);
+    }
     for (const f of qb) addToggles(out, fs.readFileSync(path.join(dir, f)), f, sectors);
     if (qb.length) return out;
-    for (const f of files.filter((x) => x.toLowerCase().endsWith(".ts"))) {
-        const ts = fs.readFileSync(path.join(dir, f), "utf8");
-        if (!ts.includes("\n// qb-file {")) continue;
+    for (const { f, text: source } of ts) {
         const json = files.find((x) => x.toLowerCase() === `${f.slice(0, -3)}.json`.toLowerCase());
-        addTogglesFromTs(out, ts, json ? fs.readFileSync(path.join(dir, json), "utf8") : null, sectors, text);
+        addTogglesFromTs(out, source, json ? fs.readFileSync(path.join(dir, json), "utf8") : null, sectors, text);
     }
     return out;
 }

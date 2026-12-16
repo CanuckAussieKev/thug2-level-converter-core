@@ -53,7 +53,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { exitWith, isMain, parseCli, print, runMain } from "../lib/cli.ts";
-import { emptyToggles, levelToggles, named, type Toggles, thereWhenever } from "./script_toggles.ts";
+import { emptyToggles, levelToggles, named, type ScriptFile, type Toggles, thereWhenever } from "./script_toggles.ts";
 import * as tex from "./tex.ts";
 import { texels } from "./texture_check.ts";
 import * as thug2Scene from "./thug2_scene.ts";
@@ -1340,13 +1340,14 @@ export interface LevelInputs {
     files: { scn: string; qb: string | null; col: string | null };
 }
 
-export function readLevelInputs(dir: string, name: string): LevelInputs {
+// `gameScripts`: the source game's own script files, which show and hide the level's sectors too (script_toggles.ts).
+export function readLevelInputs(dir: string, name: string, gameScripts: readonly ScriptFile[] = []): LevelInputs {
     const scn = findFile(dir, `${name}.scn.xbx`);
     if (!scn) throw new Error(`${name}: no ${name}.scn.xbx in ${dir}`);
     const scene = thug2Scene.readScene(fs.readFileSync(scn), scn);
     const qb = findFile(dir, `${name}.qb`);
     const hidden = qb ? hiddenSectors(fs.readFileSync(qb), qb).hidden : new Set<number>();
-    const toggles = levelToggles(dir, scene);
+    const toggles = levelToggles(dir, scene, undefined, gameScripts);
     const texFile = findFile(dir, `${name}.tex.xbx`);
     let textures: tex.TexFile | null = null;
     if (texFile) {
@@ -1366,9 +1367,14 @@ export function readLevelInputs(dir: string, name: string): LevelInputs {
 }
 
 // Resolves a written level in place (or into `outDir`: the scene there, the qb and collision copied). Returns the
-// report and the scene's bytes.
-export function resolveLevelFolder(dir: string, name: string, outDir: string | null = null): ResolveReport {
-    const inputs = readLevelInputs(dir, name);
+// report and the scene's bytes. `gameScripts`: the source game's own script files (readLevelInputs).
+export function resolveLevelFolder(
+    dir: string,
+    name: string,
+    outDir: string | null = null,
+    gameScripts: readonly ScriptFile[] = [],
+): ResolveReport {
+    const inputs = readLevelInputs(dir, name, gameScripts);
     const report = resolveScene(inputs.scene, inputs);
     const data = thug2Scene.writeScene(inputs.scene);
     thug2Scene.readScene(data, name);

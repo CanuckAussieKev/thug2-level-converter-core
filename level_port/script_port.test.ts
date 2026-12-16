@@ -982,3 +982,58 @@ test("FREEANIMS2: a state a brought skater state goes to that THUG2 has differen
         checksum("FlailHitWall"),
     ]);
 });
+
+test("FREEANIMS3: THUG2's skating move set stays THUG2's; the source's bails and flails are brought (D-119)", () => {
+    // (round FREEANIMS3, D-119) THUG2's skater: OnGroundExceptions declares the skater's state (a skating exception set);
+    // OnGroundAI / Land2 install it, Land and HandBrake hand over to them; FlailLeft installs FlailExceptions (declares
+    // nothing), FlailHitWall hands over to FlailLeft, Baildone ends a bail (NotInBail), YawBail's Bail_Spin runs
+    // GeneralBail (InBail). SkaterInit is the engine's reset state.
+    const EOL_TOK = tok(0x01);
+    const line = (...words: (string | sp.Tok)[]): sp.Tok[] => [
+        ...words.map((w) => (typeof w === "string" ? name(w) : w)),
+        EOL_TOK,
+    ];
+    const body = (...lines: sp.Tok[][]): sp.Tok[] => [EOL_TOK, ...lines.flat()];
+    const thug2Bodies: [string, sp.Tok[]][] = [
+        ["OnGroundExceptions", body(line("LaunchStateChangeEvent", "State", tok(0x07), "Skater_OnGround"))],
+        ["OnGroundAI", body(line("OnGroundExceptions"), line("goto", "HandBrake"))],
+        ["HandBrake", body(line("goto", "OnGroundAI"))],
+        ["Land", body(line("goto", "Land2"), line("goto", "YawBail"))],
+        ["Land2", body(line("OnGroundExceptions"), line("goto", "OnGroundAI"))],
+        ["FlailExceptions", body(line("SetException", "Ex", tok(0x07), "CarBail", "Scr", tok(0x07), "CarBail"))],
+        ["FlailLeft", body(line("FlailExceptions"), line("goto", "OnGroundAI"))],
+        ["FlailHitWall", body(line("Baildone"), line("goto", "FlailLeft"))],
+        ["Baildone", body(line("NotInBail"), line("OnGroundExceptions"), line("goto", "OnGroundAI"))],
+        ["YawBail", body(line("goto", "Bail_Spin"))],
+        ["Bail_Spin", body(line("GeneralBail"))],
+        ["GeneralBail", body(line("InBail"), line("LaunchStateChangeEvent", "State", tok(0x07), "Skater_InBail"))],
+        ["SkaterInit", body(line("ClearAllExceptionGroups"), line("goto", "Switch_OnGroundAi"))],
+    ];
+    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    Object.assign(thug2, {
+        scripts: new Set(thug2Bodies.map(([n]) => checksum(n))),
+        cfuncs: new Set(),
+        members: new Map(),
+        scriptNames: new Map(),
+        scriptBodies: new Map(thug2Bodies.map(([n, b]) => [checksum(n), b])),
+    });
+    const skating = thug2.skatingStates();
+    for (const n of ["OnGroundAI", "HandBrake", "Land", "Land2", "SkaterInit"]) assert.ok(skating.has(checksum(n)), n);
+    for (const n of ["FlailLeft", "FlailHitWall", "Baildone", "YawBail", "Bail_Spin", "GeneralBail"])
+        assert.ok(!skating.has(checksum(n)), n);
+    // the source's (THPS4's) Land and FlailHitWall differ from THUG2's: its FlailHitWall is brought, its Land isn't
+    const tricks = Object.create(sp.Source.prototype) as sp.Source;
+    Object.assign(tricks, {
+        label: "tricks.qb",
+        names: new Map(),
+        scripts: new Map([
+            [checksum("FlailHitWall"), body(line("goto", "FlailLeft"))],
+            [checksum("Land"), body(line("goto", "PitchBail"))],
+        ]),
+        globals: new Map(),
+    });
+    const words = new Map(["FlailHitWall", "Land"].map((w) => [checksum(w), w]));
+    const tr = new sp.Translator([tricks], thug2, () => true, [], [], words, { scopeGlobals: "thps4" });
+    assert.equal(tr.ownState(checksum("Land")), null);
+    assert.equal(tr.ownState(checksum("FlailHitWall")), checksum("thps4_FlailHitWall"));
+});

@@ -338,6 +338,65 @@ export const RANDOM_LISTS: ReadonlySet<string> = new Set(["gotorandomscript"]);
 // (SCRIPT_COMMANDS / SCRIPT_KEYS by checksum, for Translator.sourceStates)
 const STATE_COMMANDS: ReadonlyMap<number, string> = new Map([...SCRIPT_COMMANDS.keys()].map((c) => [checksum(c), c]));
 const STATE_KEYS: ReadonlySet<number> = new Set([...SCRIPT_KEYS.keys()].map(checksum));
+
+// (round FREEANIMS2) A statement's command as SCRIPT_COMMANDS spells it (by checksum: the caller's names may not spell
+// it), or null.
+function statementCommand(toks: readonly Tok[]): string | null {
+    const head = toks.find((t) => !EOL.includes(t.t));
+    return head !== undefined && head.t === 0x16 ? (STATE_COMMANDS.get(head.name()!) ?? null) : null;
+}
+
+// (round FREEANIMS2; a function since FREEANIMS3) The indices of the names in a statement that are the scripts it sends
+// its runner to: a script-running command's script (SCRIPT_COMMANDS: its first unnamed name), GotoRandomScript's list
+// (RANDOM_LISTS) and, with `keys`, a script parameter's (SCRIPT_KEYS: an exception's Scr=...).
+export function stateIndices(toks: readonly Tok[], keys: boolean): number[] {
+    const command = statementCommand(toks);
+    const head = toks.find((t) => !EOL.includes(t.t));
+    let unnamed = command !== null && SCRIPT_COMMANDS.has(command);
+    const listed = command !== null && RANDOM_LISTS.has(command);
+    const out: number[] = [];
+    let depth = 0;
+    toks.forEach((t, k) => {
+        if (t.t === 0x03 || t.t === 0x05) depth += 1;
+        else if (t.t === 0x04 || t.t === 0x06) depth -= 1;
+        if (t.t !== 0x16 || t === head) return;
+        const before = toks[k - 1];
+        let state = false;
+        if (depth > 0) {
+            state = listed && depth === 1 && before !== undefined && before.t !== 0x07 && toks[k + 1]?.t !== 0x07;
+        } else if (before !== undefined && before.t === 0x07) {
+            const key = toks[k - 2];
+            state = keys && key !== undefined && key.t === 0x16 && STATE_KEYS.has(key.name()!);
+        } else if (toks[k + 1]?.t !== 0x07 && unnamed) {
+            unnamed = false;
+            state = true;
+        }
+        if (state) out.push(k);
+    });
+    return out;
+}
+
+// (round FREEANIMS3, port decision D-119) THUG2's skating move set (Thug2.skatingStates) - the vocabulary of its rule,
+// THUG2's own commands:
+// - the commands that hand the running script over to another state (not the spawning ones);
+const TRANSITION_COMMANDS: ReadonlySet<string> = new Set([
+    "goto",
+    "gotopreserveparams",
+    "gotorandomscript",
+    "makeskatergoto",
+]);
+// - the command THUG2's skater declares its state with (LaunchStateChangeEvent State = Skater_OnGround, Skater_InAir,
+//   Skater_OnRail, Skater_InManual... - in a state, or in the skating exception sets it calls: OnGroundExceptions,
+//   InAirExceptions; GeneralBail's Skater_InBail comes with a bail mark);
+const DECLARE_STATE: ReadonlySet<number> = new Set([checksum("LaunchStateChangeEvent")]);
+// - the commands that set an exception (a script of them that is no state: an exception set - FlailExceptions) or clear
+//   them all (RestartSkaterExceptions, a bail's ClearExceptions);
+const SET_EXCEPTION: ReadonlySet<number> = new Set(["SetException", "SetEventHandler"].map(checksum));
+const CLEAR_EXCEPTIONS: ReadonlySet<number> = new Set(["ClearExceptions", "ClearAllExceptionGroups"].map(checksum));
+// - the skater's bail marks: the bail flag set or cleared;
+const BAIL_MARKS: ReadonlySet<number> = new Set(["InBail", "NotInBail"].map(checksum));
+// - and the state THUG2's engine starts and restarts its skater in (src/game/rider/rider.cpp binds SkaterInit).
+export const THUG2_RESET_STATE = "SkaterInit";
 // C functions that look a geometry node's scene sector up (Translator.withoutUndrawn).
 export const SECTOR_COMMANDS: ReadonlySet<string> = new Set(["visible", "invisible", "create", "kill", "shatter"]);
 // Parameters naming a node or object (the statement is left out when the converted level hasn't it).
@@ -833,6 +892,7 @@ export class Thug2 {
     private values: Map<number, string> | null = null;
     private scriptBodies: Map<number, Tok[]> | null = null;
     private scriptNames = new Map<number, string>();
+    private skatingMemo?: Set<number>;
 
     // (round FREEANIMS2) A THUG2 script's body (as Source reads it), or undefined: THUG2 has no such script. Read on
     // first use, with the names THUG2's files spell (scriptName).
@@ -853,6 +913,65 @@ export class Thug2 {
             this.scriptBodies = bodies;
         }
         return this.scriptBodies.get(name);
+    }
+
+    // (round FREEANIMS3, port decision D-119) THUG2's skating move set: the states of THUG2's skater that keep it skating
+    // under THUG2's control, read from THUG2's own scripts. A state is skating when it isn't part of a bail (none of its
+    // statements marks one: BAIL_MARKS) and
+    // - it declares the skater's state (DECLARE_STATE), itself (Grind, Manual, EndOfRun...) or through a skating
+    //   exception set it calls (OnGroundAI, Airborne, GroundGone, Land2, DropIn, StartSkating1, CarPlant...), or
+    // - it leaves the exceptions in force (doesn't clear them, nor call an exception set that declares no state -
+    //   FlailLeft's FlailExceptions) and hands over (TRANSITION_COMMANDS) to a skating state (Land -> Land2, HandBrake ->
+    //   OnGroundAI), or
+    // - it is the state THUG2's engine starts and restarts the skater in (THUG2_RESET_STATE).
+    // The rest - the bails, flails, smacks and getups, the run's end - are outside it: a source game's version of one
+    // of those is brought (Translator.ownState), a skating state stays THUG2's.
+    skatingStates(): ReadonlySet<number> {
+        if (this.skatingMemo !== undefined) return this.skatingMemo;
+        this.scriptBody(0);
+        const bodies = this.scriptBodies!;
+        // each script's calls (names run as commands: not a key, not a value) and the states it hands over to
+        const calls = new Map<number, Set<number>>();
+        const sends = new Map<number, Set<number>>();
+        for (const [name, body] of bodies) {
+            const called = new Set<number>();
+            const sent = new Set<number>();
+            for (const st of statements(body)) {
+                st.forEach((t, k) => {
+                    if (t.t === 0x16 && st[k - 1]?.t !== 0x07 && st[k + 1]?.t !== 0x07) called.add(t.name()!);
+                });
+                const command = statementCommand(st);
+                if (command !== null && TRANSITION_COMMANDS.has(command))
+                    for (const k of stateIndices(st, false)) sent.add(st[k]!.name()!);
+            }
+            calls.set(name, called);
+            sends.set(name, sent);
+        }
+        // (the states: scripts some script hands over to; the rest are subroutines)
+        const states = new Set([...sends.values()].flatMap((s) => [...s]));
+        const has = (name: number, of: ReadonlySet<number>) => [...(calls.get(name) ?? [])].some((c) => of.has(c));
+        const subroutines = [...calls.keys()].filter((n) => !states.has(n));
+        const candidates = [...bodies.keys()].filter((n) => !has(n, BAIL_MARKS));
+        // the skating exception sets: subroutines that declare the skater's state and mark no bail
+        const declarers = new Set(candidates.filter((n) => !states.has(n) && has(n, DECLARE_STATE)));
+        // the other exception sets (FlailExceptions) and the subroutines that clear them (RestartSkaterExceptions)
+        const setters = new Set(subroutines.filter((n) => !declarers.has(n) && has(n, SET_EXCEPTION)));
+        const clearers = new Set(subroutines.filter((n) => has(n, CLEAR_EXCEPTIONS)));
+        const skating = new Set<number>([checksum(THUG2_RESET_STATE)]);
+        for (const n of candidates) if (has(n, DECLARE_STATE) || has(n, declarers)) skating.add(n);
+        const keeps = candidates.filter(
+            (n) => !skating.has(n) && !has(n, CLEAR_EXCEPTIONS) && !has(n, setters) && !has(n, clearers),
+        );
+        for (let grew = true; grew; ) {
+            grew = false;
+            for (const n of keeps)
+                if (!skating.has(n) && [...sends.get(n)!].some((s) => skating.has(s))) {
+                    skating.add(n);
+                    grew = true;
+                }
+        }
+        this.skatingMemo = skating;
+        return skating;
     }
 
     // (round FREEANIMS2) The name of a checksum as THUG2's script files spell it, or undefined.
@@ -1846,13 +1965,21 @@ export class Translator {
     // (sourceStates): the source game's own version where its skater files define one whose body differs from THUG2's
     // (scriptShape) - brought along under a port name, `<game>_<state>` (the source's scopeGlobals id), as a skater
     // state of its own (its clips THUG2's skater's - skaterClips; the states it goes to by this rule in turn); null
-    // where THUG2's is the source's or the source's skater files have none (THUG2's runs, as before).
+    // where THUG2's is the source's or the source's skater files have none (THUG2's runs, as before). Never for a state
+    // of THUG2's skating move set (D-119: Thug2.skatingStates - the source's bails / flails come, its skating doesn't;
+    // a brought state's way back to skating is THUG2's).
     ownState(name: number): number | null {
         const known = this.ownStates.get(name);
         if (known !== undefined) return known;
         let port: number | null = null;
         const source = this.where.get(name);
-        if (this.thug2.scripts.has(name) && source !== undefined && this.inSkaterFile(name)) {
+        // (round FREEANIMS3, D-119: never a state of THUG2's skating move set - skatingStates)
+        if (
+            this.thug2.scripts.has(name) &&
+            source !== undefined &&
+            this.inSkaterFile(name) &&
+            !this.thug2.skatingStates().has(name)
+        ) {
             const mine = source.scripts.get(name)!;
             const theirs = this.thug2.scriptBody(name);
             if (theirs === undefined || scriptShape(mine) !== scriptShape(theirs)) {
@@ -1883,31 +2010,10 @@ export class Translator {
         if (this.skaterLayer) return [...toks];
         const label = this.translating !== null ? this.where.get(this.translating)?.label : undefined;
         if (label !== undefined && this.sharedLabels.has(label)) return [...toks];
-        const content = toks.filter((t) => !EOL.includes(t.t));
-        const head = content[0];
-        // (the command and keys by checksum: the caller's names may not spell them)
-        const command = head !== undefined && head.t === 0x16 ? (STATE_COMMANDS.get(head.name()!) ?? null) : null;
-        if (!brought && command !== "makeskatergoto") return [...toks];
-        let unnamed = command !== null && SCRIPT_COMMANDS.has(command);
-        // (GotoRandomScript's states: the names of its list - RANDOM_LISTS)
-        const listed = command !== null && RANDOM_LISTS.has(command);
-        let depth = 0;
+        if (!brought && statementCommand(toks) !== "makeskatergoto") return [...toks];
+        const states = new Set(stateIndices(toks, true));
         return toks.map((t, k) => {
-            if (t.t === 0x03 || t.t === 0x05) depth += 1;
-            else if (t.t === 0x04 || t.t === 0x06) depth -= 1;
-            if (t.t !== 0x16 || t === head) return t;
-            const before = toks[k - 1];
-            let state = false;
-            if (depth > 0) {
-                state = listed && depth === 1 && before !== undefined && before.t !== 0x07 && toks[k + 1]?.t !== 0x07;
-            } else if (before !== undefined && before.t === 0x07) {
-                const key = toks[k - 2];
-                state = key !== undefined && key.t === 0x16 && STATE_KEYS.has(key.name()!);
-            } else if (toks[k + 1]?.t !== 0x07 && unnamed) {
-                unnamed = false;
-                state = true;
-            }
-            if (!state) return t;
+            if (!states.has(k)) return t;
             const port = this.ownState(t.name()!);
             return port === null ? t : nameTok(port, t.i);
         });

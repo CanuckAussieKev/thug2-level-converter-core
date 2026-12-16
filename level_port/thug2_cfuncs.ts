@@ -1264,5 +1264,6 @@ export const CFUNC_NAMES: readonly string[] = [
 // source games' commands THUG2 lacks, implemented with their meaning so the converters keep the statements that call
 // them. PauseClock / UnPauseClock (round LEFTOUT34B): the run clock - the goals' timers - paused and resumed, as THPS3's
 // (0x0041E9F0 / 0x0041EA60) and THPS4's (0x0050D3B0 / 0x0050D3C0). (THPS3 spells the second UnpauseClock: checksums
-// don't see case.)
-export const ENGINE_CFUNC_NAMES: readonly string[] = ["PauseClock", "UnPauseClock"];
+// don't see case.) SetSkaterCamLerpReductionTimer (round PHYS23, port decision D-112): the skater camera's follow rates
+// rising again over `time` - THPS3's (0x0041CF40 -> 0x004BAD80) and THPS4's (0x00519E40 -> 0x004DC2B0).
+export const ENGINE_CFUNC_NAMES: readonly string[] = ["PauseClock", "UnPauseClock", "SetSkaterCamLerpReductionTimer"];

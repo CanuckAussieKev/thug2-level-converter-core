@@ -364,6 +364,15 @@ export const OBJECT_EXCEPTION_RENAMES: Readonly<Record<string, string>> = {
     Obj_SetException: "Obj_SetObjectException",
     Obj_ClearException: "Obj_ClearObjectException",
     Obj_ClearExceptions: "Obj_ClearObjectExceptions",
+    // (round PHYS23) the plain names too: both engines' member lists name them (THPS3.exe 0x005B8414..0x005B841C,
+    // THPS4.exe 0x005AD700..0x005AD708) and their member dispatch runs the same code as for the Obj_ names (THPS3
+    // 0x0048D9C0: SetException 0x0048E1D2, ClearException 0x0048DABF, ClearExceptions 0x0048E788 -> 0x0048F430;
+    // THPS4 0x004A4620: 0x004A6749, 0x004A4B28, 0x004A49CD). A script run on the skater by a trigger (THPS3's
+    // SK3_Killskater_Finish: ClearExceptions, then MakeSkaterGoto Killskater_Bail) cleared the skater's exceptions -
+    // the Landed its landing had just marked among them -, not its own.
+    SetException: "Obj_SetObjectException",
+    ClearException: "Obj_ClearObjectException",
+    ClearExceptions: "Obj_ClearObjectExceptions",
 };
 // Those engines by the id the converters and careers name their game with (a fact of each executable, above): what a
 // translation of that game's scripts sets objectExceptions by when it serves more than one game (the pipeline's career

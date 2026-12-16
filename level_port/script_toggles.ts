@@ -171,7 +171,7 @@ export function tsManifestNames(ts: string): Map<number, string> {
 
 // The top-level scripts of a script file's TypeScript in its statements: by name, each statement one line of text
 // (a statement over several lines joined), the definition's line first (its defaults, as a .qb's first line).
-function tsScripts(ts: string): Map<number, string[]> {
+export function tsScripts(ts: string): Map<number, string[]> {
     const scripts = new Map<number, string[]>();
     let current: string[] | null = null;
     let pending = "";

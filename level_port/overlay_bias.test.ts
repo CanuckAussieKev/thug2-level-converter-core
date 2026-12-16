@@ -165,3 +165,22 @@ test("lookAlikes (THP8): same-looking copies and surfaces covering each other al
     const off = scene([material(1), material(2)], [quad(1, 0, 0, 100, 100), quad(2, 40, 40, 160, 160)]);
     assert.equal(biasOverlays(off), 0);
 });
+
+test("a layer a gap off its surface, under a see-through shell its bias would reach: the shell biased over it (round ZFSHOP2)", () => {
+    // (THPS4 London's window: the facade, its reflection 0.9 inch off it, a see-through shell 2.2 inches ahead of that)
+    const s = scene(
+        [material(1), material(2, LAYER, 1001), material(3, LAYER, 1500)],
+        [quad(1, 0, 0, 400, 400), quad(2, 0, 0, 400, 400, 0.9), quad(3, 0, 0, 400, 400, 3.1)],
+    );
+    const notes: string[] = [];
+    biasOverlays(s, false, notes);
+    assert.deepEqual(zBiases(s), [0, 1, 2]);
+    assert.equal(notes.length, 1);
+    // (without the shell: the reflection alone over the facade)
+    const alone = scene(
+        [material(1), material(2, LAYER, 1001)],
+        [quad(1, 0, 0, 400, 400), quad(2, 0, 0, 400, 400, 0.9)],
+    );
+    biasOverlays(alone);
+    assert.deepEqual(zBiases(alone), [0, 1]);
+});

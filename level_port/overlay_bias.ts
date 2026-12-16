@@ -10,6 +10,7 @@
 // plane, inside it) - and the material drawn later (a higher draw order; at the same draw order the decal /
 // transparent one, else the one more of whose surface is covered) gets a z bias one more than the one under it.
 
+import { FrontIndex } from "./bias_lift.ts";
 import type * as thug2Scene from "./thug2_scene.ts";
 import { PASS_DECAL, PASS_TRANSPARENT } from "./thug2_scene.ts";
 
@@ -19,7 +20,7 @@ export const kMaxZBias = 6; // (THUG2's own levels go up to 11; a chain of layer
 
 type Vec = [number, number, number];
 
-interface Tri {
+export interface Tri {
     material: number;
     mesh: number;
     p: [Vec, Vec, Vec];
@@ -103,9 +104,13 @@ function contains(t: Tri, point: Vec): boolean {
 
 // The area of each material's triangles that lies on another material's: overlap.get(a)?.get(b) = how much of a's
 // surface lies on b's. total[a] = a's whole area.
+// on.get("a,b"): a's triangles lying on b's - [a's, b's] (round ZFSHOP2: the gap between them, bias_lift.ts); tris: every
+// triangle.
 export function overlaps(scene: thug2Scene.Scene): {
     overlap: Map<number, Map<number, number>>;
     total: number[];
+    on: Map<string, [Tri, Tri][]>;
+    tris: Tri[];
 } {
     const materialIndex = new Map(scene.materials.map((m, i) => [m.checksum, i]));
     const tris = triangles(scene, materialIndex);
@@ -122,6 +127,7 @@ export function overlaps(scene: thug2Scene.Scene): {
         else buckets.set(k, [t]);
     }
     const overlap = new Map<number, Map<number, number>>();
+    const on = new Map<string, [Tri, Tri][]>();
     for (const t of tris) {
         const centre: Vec = [0, 1, 2].map((k) => (t.p[0][k]! + t.p[1][k]! + t.p[2][k]!) / 3) as Vec;
         const plane = Math.round(t.d / cell);
@@ -136,10 +142,14 @@ export function overlaps(scene: thug2Scene.Scene): {
                 const row = overlap.get(t.material) ?? new Map<number, number>();
                 overlap.set(t.material, row);
                 row.set(o.material, (row.get(o.material) ?? 0) + t.area);
+                const k = `${t.material},${o.material}`;
+                const list = on.get(k);
+                if (list) list.push([t, o]);
+                else on.set(k, [[t, o]]);
             }
         }
     }
-    return { overlap, total };
+    return { overlap, total, on, tris };
 }
 
 // Whether a material is a layer by its look: a decal or transparent first pass.
@@ -182,8 +192,11 @@ function topOf(
 // `lookAlikes`: materials that look the same (same textures and flags), or that cover each other alike, are biased too
 // - the one more of whose surface is covered over the other (else the second). Two copies of one surface with other
 // lighting (THP8's, tessellated twice and shaded twice) flicker where they overlap and neither lies wholly on the other.
-export function biasOverlays(scene: thug2Scene.Scene, lookAlikes = false): number {
-    const { overlap, total } = overlaps(scene);
+// (round ZFSHOP2) Where a layer's bias would bring it level with a surface in front of it sooner than its gap from the
+// surface under it fights (bias_lift.ts), that surface is biased over it too - the stack kept in the source's order;
+// `notes`: those, as text.
+export function biasOverlays(scene: thug2Scene.Scene, lookAlikes = false, notes?: string[]): number {
+    const { overlap, total, on, tris } = overlaps(scene);
     const materials = scene.materials;
     const edges: { top: number; under: number; rank: number; area: number }[] = [];
     const decided = new Set<string>();
@@ -224,17 +237,47 @@ export function biasOverlays(scene: thug2Scene.Scene, lookAlikes = false): numbe
         }
         return false;
     };
-    for (const e of edges) if (!reaches(e.under, e.top)) over[e.top]!.push(e.under);
-    // Each layer one above the highest one under it (the graph has no loops: depth-first, memoised).
     const before = materials.map((m) => m.zBias);
-    const done = new Set<number>();
-    const settle = (i: number): number => {
-        if (done.has(i)) return materials[i]!.zBias;
-        done.add(i);
-        const m = materials[i]!;
-        for (const under of over[i]!) m.zBias = Math.max(m.zBias, Math.min(kMaxZBias, settle(under) + 1));
-        return m.zBias;
-    };
-    for (let i = 0; i < materials.length; i++) settle(i);
+    const front = new FrontIndex(tris, (t) => layered(materials[t.material]!));
+    const stuck = new Set<Tri>(); // (layers whose surface ahead can't be put over them: a loop)
+    for (;;) {
+        for (const list of over) list.length = 0;
+        for (const e of edges) if (!reaches(e.under, e.top)) over[e.top]!.push(e.under);
+        // Each layer one above the highest one under it (the graph has no loops: depth-first, memoised).
+        materials.forEach((m, i) => {
+            m.zBias = before[i]!;
+        });
+        const done = new Set<number>();
+        const settle = (i: number): number => {
+            if (done.has(i)) return materials[i]!.zBias;
+            done.add(i);
+            const m = materials[i]!;
+            for (const under of over[i]!) m.zBias = Math.max(m.zBias, Math.min(kMaxZBias, settle(under) + 1));
+            return m.zBias;
+        };
+        for (let i = 0; i < materials.length; i++) settle(i);
+        // (a layer the bias lifts level with a surface in front of it sooner than its gap fights: that surface put
+        // over it - the source's stacking kept)
+        let found: { layer: Tri; top: number; ahead: number } | null = null;
+        for (const e of edges) {
+            if (found || !over[e.top]!.includes(e.under)) continue;
+            for (const [layer, base] of on.get(`${e.top},${e.under}`) ?? []) {
+                if (stuck.has(layer)) continue;
+                const lift = front.lookFront(layer, base, materials[e.top]!.zBias, (k) => materials[k]!.zBias);
+                if (lift !== null) {
+                    found = { layer, top: e.top, ahead: lift.other.material };
+                    break;
+                }
+            }
+        }
+        if (found === null) break;
+        if (reaches(found.top, found.ahead) || materials[found.top]!.zBias >= kMaxZBias) {
+            stuck.add(found.layer);
+            notes?.push(`material ${found.top}: a surface ahead (${found.ahead}) its bias reaches, left (a loop)`);
+            continue;
+        }
+        edges.push({ top: found.ahead, under: found.top, rank: 4, area: 0 });
+        notes?.push(`material ${found.ahead} put over ${found.top}: ahead of it, within its bias's reach`);
+    }
     return materials.filter((m, i) => m.zBias !== before[i]).length;
 }

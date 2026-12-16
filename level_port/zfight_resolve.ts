@@ -53,6 +53,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { exitWith, isMain, parseCli, print, runMain } from "../lib/cli.ts";
+import { FrontIndex, type PlaneTri } from "./bias_lift.ts";
 import { emptyToggles, levelToggles, named, type ScriptFile, type Toggles, thereWhenever } from "./script_toggles.ts";
 import * as tex from "./tex.ts";
 import { texels } from "./texture_check.ts";
@@ -443,6 +444,7 @@ export interface ResolveReport {
     culled: number; // triangles moved into one-sided copies of their material
     oneSided: number; // materials made for them
     biased: number; // materials whose z bias was raised
+    lifted: number; // surfaces biased over a layer whose bias would reach them (bias_lift.ts)
     reordered: number; // materials whose draw order was raised
     snapped: number; // vertices moved onto the plane under them
     pending: Record<string, number>; // mesh pairs left for step 2, by why
@@ -459,6 +461,7 @@ function emptyReport(): ResolveReport {
         culled: 0,
         oneSided: 0,
         biased: 0,
+        lifted: 0,
         reordered: 0,
         snapped: 0,
         pending: {},
@@ -584,7 +587,8 @@ export function resolveScene(scene: thug2Scene.Scene, o: ResolveOptions = {}): R
     const locked = new Uint8Array(tris.length); // keepers: never cut
     const overlapCuts = new Set<string>(); // `${base}:${detail}`: cuts under a detail of another look
     const cullTris = new Set<number>(); // into a one-sided copy
-    const biasEdges: { over: number; under: number; pair: string; layer: number }[] = []; // material indices
+    // (material indices; top / base: the triangles of the pair - the layer and what it lies on)
+    const biasEdges: { over: number; under: number; pair: string; layer: number; top?: number; base?: number }[] = [];
     const orderEdges: { over: number; under: number; pair: string }[] = []; // material indices: drawn after
     // (which of two materials is on top: decided once, by the pair with the most overlap - each later pair of the two
     // goes the same way, or their biases would loop)
@@ -749,6 +753,8 @@ export function resolveScene(scene: thug2Scene.Scene, o: ResolveOptions = {}): R
                         under: materialIndex.get(meshes[under.m]!.material!)!,
                         pair: key,
                         layer: over.m,
+                        top: over.id,
+                        base: under.id,
                     });
                 } else pend(key, "duplicate: a crease in one material");
                 continue;
@@ -777,6 +783,8 @@ export function resolveScene(scene: thug2Scene.Scene, o: ResolveOptions = {}): R
                     under: materialIndex.get(Bm.material)!,
                     pair: key,
                     layer: detail.m,
+                    top: detail.id,
+                    base: base.id,
                 });
                 snapPair(detail, base);
             } else pend(key, "overlap: no material");
@@ -824,6 +832,8 @@ export function resolveScene(scene: thug2Scene.Scene, o: ResolveOptions = {}): R
             under: materialIndex.get(U.material)!,
             pair: key,
             layer: top.m,
+            top: top.id,
+            base: under.id,
         });
         snapPair(top, under);
     }
@@ -841,6 +851,8 @@ export function resolveScene(scene: thug2Scene.Scene, o: ResolveOptions = {}): R
             under: materialIndex.get(Bm)!,
             pair: meshPairKey(k.m, t.m),
             layer: k.m,
+            top: k.id,
+            base: t.id,
         });
         snapPair(k, t);
     };
@@ -958,46 +970,83 @@ export function resolveScene(scene: thug2Scene.Scene, o: ResolveOptions = {}): R
 
     // --- z biases: each material over the ones under it (the surest - most overlap - first; loops left out) ------
     {
-        const over: Set<number>[] = scene.materials.map(() => new Set<number>());
-        const reaches = (from: number, to: number): boolean => {
-            const seenM = new Set<number>([from]);
-            const stack = [from];
-            while (stack.length) {
-                const at = stack.pop()!;
-                if (at === to) return true;
-                for (const next of over[at]!) {
-                    if (!seenM.has(next)) {
-                        seenM.add(next);
-                        stack.push(next);
+        const before = scene.materials.map((m) => m.zBias);
+        // (round ZFSHOP2: where a layer's bias would bring it level with a surface in front of it sooner than its gap
+        // from its base fights - bias_lift.ts -, that surface is biased over it too: the stack kept in the source's order)
+        const planeTris: PlaneTri[] = tris.map((t) => ({
+            material: meshes[t.m]!.material ? materialIndex.get(meshes[t.m]!.material!)! : -1,
+            p: t.p,
+            n: t.n,
+            d: t.d,
+        }));
+        const front = new FrontIndex(planeTris, (_, i) => meshes[tris[i]!.m]!.seeThrough);
+        const stuck = new Set<(typeof biasEdges)[number]>(); // (the surface ahead can't go over it: a loop)
+        let lifts = 0;
+        let over: Set<number>[] = [];
+        let failed = new Set<string>();
+        let level = new Map<number, number>();
+        for (;;) {
+            over = scene.materials.map(() => new Set<number>());
+            failed = new Set<string>();
+            level = new Map<number, number>();
+            const reaches = (from: number, to: number): boolean => {
+                const seenM = new Set<number>([from]);
+                const stack = [from];
+                while (stack.length) {
+                    const at = stack.pop()!;
+                    if (at === to) return true;
+                    for (const next of over[at]!) {
+                        if (!seenM.has(next)) {
+                            seenM.add(next);
+                            stack.push(next);
+                        }
                     }
                 }
+                return false;
+            };
+            for (const e of biasEdges) {
+                if (e.over === e.under) {
+                    failed.add(`${e.pair}|same material`);
+                    continue;
+                }
+                if (over[e.over]!.has(e.under)) continue;
+                if (reaches(e.under, e.over)) {
+                    failed.add(`${e.pair}|loop`);
+                    continue;
+                }
+                over[e.over]!.add(e.under);
             }
-            return false;
-        };
-        const failed = new Set<string>();
-        for (const e of biasEdges) {
-            if (e.over === e.under) {
-                failed.add(`${e.pair}|same material`);
+            const settle = (i: number): number => {
+                const known = level.get(i);
+                if (known !== undefined) return known;
+                let z = Math.max(0, scene.materials[i]!.zBias);
+                for (const under of [...over[i]!].sort((a, b) => a - b)) z = Math.max(z, settle(under) + 1);
+                level.set(i, z);
+                return z;
+            };
+            for (let i = 0; i < scene.materials.length; i++) settle(i);
+            const levelOf = (k: number): number => (k < 0 ? 0 : (level.get(k) ?? 0));
+            let found: { e: (typeof biasEdges)[number]; ahead: number } | null = null;
+            for (const e of biasEdges) {
+                if (stuck.has(e) || e.top === undefined || e.base === undefined || !over[e.over]!.has(e.under))
+                    continue;
+                const lift = front.lookFront(planeTris[e.top]!, planeTris[e.base]!, levelOf(e.over), levelOf, true);
+                if (lift !== null && lift.other.material >= 0) {
+                    found = { e, ahead: lift.other.material };
+                    break;
+                }
+            }
+            if (found === null) break;
+            if (reaches(found.e.over, found.ahead) || levelOf(found.e.over) >= kMaxZBias) {
+                stuck.add(found.e);
+                say(found.e.pair, "a surface ahead its bias reaches, left (a loop)");
                 continue;
             }
-            if (over[e.over]!.has(e.under)) continue;
-            if (reaches(e.under, e.over)) {
-                failed.add(`${e.pair}|loop`);
-                continue;
-            }
-            over[e.over]!.add(e.under);
+            biasEdges.push({ over: found.ahead, under: found.e.over, pair: found.e.pair, layer: found.e.layer });
+            lifts++;
+            say(found.e.pair, "a surface ahead within its bias's reach biased over it too");
         }
-        const before = scene.materials.map((m) => m.zBias);
-        const level = new Map<number, number>();
-        const settle = (i: number): number => {
-            const known = level.get(i);
-            if (known !== undefined) return known;
-            let z = Math.max(0, scene.materials[i]!.zBias);
-            for (const under of [...over[i]!].sort((a, b) => a - b)) z = Math.max(z, settle(under) + 1);
-            level.set(i, z);
-            return z;
-        };
-        for (let i = 0; i < scene.materials.length; i++) settle(i);
+        report.lifted = lifts;
         for (let i = 0; i < scene.materials.length; i++) {
             const z = level.get(i)!;
             if (z > kMaxZBias) {
@@ -1417,7 +1466,8 @@ export function reportLine(name: string, r: ResolveReport): string {
     return (
         `${name}: z-fight pairs ${r.pairs} (mesh pairs: ${classes || "none"}); ${r.dropped} triangles dropped, ` +
         `${r.cut} cut into ${r.pieces}, ${r.culled} one-sided (${r.oneSided} materials), ${r.biased} materials ` +
-        `biased, ${r.reordered} drawn later, ${r.snapped} vertices snapped; left for step 2: ${pending || "none"}`
+        `biased (${r.lifted} over a layer ahead of them: bias_lift.ts), ${r.reordered} drawn later, ${r.snapped} vertices snapped; ` +
+        `left for step 2: ${pending || "none"}`
     );
 }
 

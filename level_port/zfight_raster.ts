@@ -75,7 +75,7 @@ import { exitWith, isMain, parseCli, print, runMain } from "../lib/cli.ts";
 import { expandIncludes } from "./nodes.ts";
 import { checksum, Name, QbFile, type QbValue, Struct } from "./qb.ts";
 import { dataGlobals } from "./qb_data_values.ts";
-import { levelToggles, type Toggles, thereWhenever, tsManifestNames } from "./script_toggles.ts";
+import { levelToggles, type Toggles, thereWhenever, tsManifestNames, tsScripts } from "./script_toggles.ts";
 import * as thug2Col from "./thug2_col.ts";
 import * as thug2Scene from "./thug2_scene.ts";
 
@@ -1030,7 +1030,13 @@ const CLASS_GEOMETRY = checksum("LevelGeometry");
 const CLASS_LOCAL = new Set([checksum("LevelObject"), checksum("GameObject")]);
 
 // The node array's sectors the game doesn't draw at start in world space.
-export function hiddenSectors(qbData: Uint8Array, name = "qb"): { hidden: Set<number>; names: Map<number, string> } {
+// `setup`: also what the level's setup script does at the start (startScriptState - the gate counts what free skate
+// draws; the resolver, which settles every state, leaves it out).
+export function hiddenSectors(
+    qbData: Uint8Array,
+    name = "qb",
+    setup: string | null = null,
+): { hidden: Set<number>; names: Map<number, string> } {
     const hidden = new Set<number>();
     let q: QbFile;
     try {
@@ -1044,21 +1050,186 @@ export function hiddenSectors(qbData: Uint8Array, name = "qb"): { hidden: Set<nu
             return { hidden, names: new Map() };
         }
     }
-    return { hidden: hiddenOf(q.globals), names: q.names };
+    const out = hiddenOf(q.globals);
+    if (setup !== null) startScriptState(out, qbStartOps(q), checksum(setup), q.names);
+    return { hidden: out, names: q.names };
 }
 
 // The same from a level's data file (<level>.json, a game unpacked - qb_data.ts); its names' text from the file's .ts
 // manifest when there is one (`names`: as a .qb's checksum table), else the data's own.
+// `ts` and `setup`: the file's TypeScript and its setup script's name, as hiddenSectors' `setup`.
 export function hiddenSectorsFromData(
     json: string,
     names?: Map<number, string>,
+    ts: string | null = null,
+    setup: string | null = null,
 ): { hidden: Set<number>; names: Map<number, string> } {
     try {
         const data = dataGlobals(json);
-        return { hidden: hiddenOf(data.globals), names: names ?? data.names };
+        const out = hiddenOf(data.globals);
+        const known = names ?? data.names;
+        if (ts !== null && setup !== null) startScriptState(out, tsStartOps(ts), checksum(setup), known);
+        return { hidden: out, names: known };
     } catch {
         return { hidden: new Set(), names: names ?? new Map() };
     }
+}
+
+// (round ZFSHOP2) What a level's setup script surely does to its sectors at the start: its statements and those of the
+// scripts it calls or spawns (of the same file), in order, outside any if / while / switch / random block -
+// Invisible / Kill name=X or prefix="..." hide, Visible / Create show. A ported level's start state lives there (THPS3's
+// game flow's - thps3_levels game_flow_start.ts: the skate shop's TV pictures hidden but one).
+interface StartOp {
+    op: "hide" | "show" | "call" | "open" | "close" | "random" | "other";
+    name?: number;
+    prefix?: string;
+}
+
+const START_HIDE = new Set(["Invisible", "Kill"].map(checksum));
+const START_SHOW = new Set(["Visible", "Create"].map(checksum));
+const SPAWN = checksum("SpawnScript");
+const KEY_NAME = checksum("name");
+const KEY_PREFIX = checksum("prefix");
+
+function startScriptState(
+    hidden: Set<number>,
+    scripts: Map<number, StartOp[]>,
+    root: number,
+    names: ReadonlyMap<number, string>,
+): void {
+    const seen = new Set<number>();
+    const byPrefix = (prefix: string): number[] => {
+        const low = prefix.toLowerCase();
+        return [...names].filter(([, t]) => t.toLowerCase().startsWith(low)).map(([k]) => k);
+    };
+    const run = (script: number): void => {
+        const ops = scripts.get(script);
+        if (ops === undefined || seen.has(script)) return;
+        seen.add(script);
+        let depth = 0;
+        for (const o of ops) {
+            if (o.op === "random") return; // (what follows a random choice isn't sure)
+            if (o.op === "open") depth++;
+            else if (o.op === "close") depth = Math.max(0, depth - 1);
+            if (depth > 0) continue;
+            const targets = o.name !== undefined ? [o.name] : o.prefix !== undefined ? byPrefix(o.prefix) : [];
+            if (o.op === "call" && o.name !== undefined) run(o.name);
+            else if (o.op === "hide") for (const t of targets) hidden.add(t);
+            else if (o.op === "show") for (const t of targets) hidden.delete(t);
+        }
+    };
+    run(root);
+}
+
+function qbStartOps(q: QbFile): Map<number, StartOp[]> {
+    const out = new Map<number, StartOp[]>();
+    const u32 = (b: Buffer): number => b.readUInt32LE(0);
+    for (const [script, lines] of q.scripts) {
+        const ops: StartOp[] = [];
+        for (const line of lines) {
+            const head = line[0]?.[0];
+            if (line.some(([t]) => t === 0x2f || t === 0x37 || t === 0x40 || t === 0x41)) {
+                ops.push({ op: "random" });
+                continue;
+            }
+            if (head === 0x47 || head === 0x25 || head === 0x20 || head === 0x3c) {
+                ops.push({ op: "open" });
+                continue;
+            }
+            if (head === 0x28 || head === 0x21 || head === 0x3d) {
+                ops.push({ op: "close" });
+                continue;
+            }
+            if (head !== 0x16 || line[0]![1].length !== 4) {
+                ops.push({ op: "other" });
+                continue;
+            }
+            const verb = u32(line[0]![1]);
+            if (verb === SPAWN && line[1]?.[0] === 0x16) {
+                ops.push({ op: "call", name: u32(line[1][1]) });
+                continue;
+            }
+            if (q.scripts.has(verb)) {
+                ops.push({ op: "call", name: verb });
+                continue;
+            }
+            const op = START_HIDE.has(verb) ? "hide" : START_SHOW.has(verb) ? "show" : "other";
+            let name: number | undefined;
+            let prefix: string | undefined;
+            for (let k = 3; k < line.length; k++) {
+                const key = line[k - 2]!;
+                if (line[k - 1]![0] !== 0x07 || key[0] !== 0x16 || key[1].length !== 4) continue;
+                const [t, payload] = line[k]!;
+                if (u32(key[1]) === KEY_NAME && t === 0x16) name = u32(payload);
+                else if (u32(key[1]) === KEY_PREFIX && (t === 0x1b || t === 0x1c)) {
+                    const end = payload.indexOf(0);
+                    prefix = payload.subarray(0, end < 0 ? payload.length : end).toString("latin1");
+                }
+            }
+            ops.push(
+                op === "other"
+                    ? { op }
+                    : { op, ...(name !== undefined ? { name } : {}), ...(prefix !== undefined ? { prefix } : {}) },
+            );
+        }
+        out.set(script, ops);
+    }
+    return out;
+}
+
+// The same from a script file's TypeScript (script_toggles.tsScripts' statements; emit_ts.ts writes a command
+// `yield* <command>({ name: N.X })`, a block's lines end in `{` and close with `}`, a Random's branches are blocks too).
+function tsStartOps(ts: string): Map<number, StartOp[]> {
+    const out = new Map<number, StartOp[]>();
+    const scripts = tsScripts(ts);
+    const nameOf = (text: string): number =>
+        /^_0x[0-9a-fA-F]{8}$/.test(text) ? Number.parseInt(text.slice(3), 16) >>> 0 : checksum(text);
+    for (const [script, statements] of scripts) {
+        const ops: StartOp[] = [];
+        for (const line of statements.slice(1)) {
+            const closes = line.startsWith("}");
+            const opens = line.endsWith("{");
+            if (closes && opens) continue; // (} else {: the same block)
+            if (closes) {
+                ops.push({ op: "close" });
+                continue;
+            }
+            if (opens) {
+                ops.push({ op: /\bpick\d+\b|random/i.test(line) ? "random" : "open" });
+                continue;
+            }
+            const m = /^yield\* (?:cmd\.)?([A-Za-z_$][\w$]*)\((.*)\);?$/.exec(line);
+            if (!m) {
+                ops.push({ op: "other" });
+                continue;
+            }
+            const verb = nameOf(m[1]!);
+            const args = m[2]!;
+            const first = /^N\.([A-Za-z_$][\w$]*)/.exec(args);
+            if (verb === SPAWN && first) {
+                ops.push({ op: "call", name: nameOf(first[1]!) });
+                continue;
+            }
+            if (scripts.has(verb)) {
+                ops.push({ op: "call", name: verb });
+                continue;
+            }
+            const op = START_HIDE.has(verb) ? "hide" : START_SHOW.has(verb) ? "show" : "other";
+            if (op === "other") {
+                ops.push({ op });
+                continue;
+            }
+            const name = /\bname:\s*N\.([A-Za-z_$][\w$]*)/.exec(args);
+            const prefix = /\bprefix:\s*"((?:[^"\\]|\\.)*)"/.exec(args);
+            ops.push({
+                op,
+                ...(name ? { name: nameOf(name[1]!) } : {}),
+                ...(prefix ? { prefix: JSON.parse(`"${prefix[1]}"`) as string } : {}),
+            });
+        }
+        out.set(script, ops);
+    }
+    return out;
 }
 
 function hiddenOf(globalList: readonly [Name, QbValue][]): Set<number> {
@@ -1106,15 +1277,28 @@ export function readLevel(folder: string, level: string): Level {
     const qbFile = findFile(dir, `${level}.qb`);
     const dataFile = qbFile ? null : findFile(dir, `${level}.json`);
     const tsFile = findFile(dir, `${level}.ts`);
-    const { hidden, names } = qbFile
-        ? hiddenSectors(fs.readFileSync(qbFile), qbFile)
-        : dataFile
-          ? hiddenSectorsFromData(
-                fs.readFileSync(dataFile, "utf8"),
-                tsFile ? tsManifestNames(fs.readFileSync(tsFile, "utf8")) : undefined,
-            )
-          : { hidden: new Set<number>(), names: new Map() };
-    return { name: level, scene, col, hidden, names, toggles: levelToggles(dir, scene) };
+    // (round ZFSHOP2: with what the level's setup script hides at the start - a ported level's <level>_setup, the
+    // level structure's setup_script - where none of the level's scripts shows it again: a sector free skate never
+    // draws. One a script shows later (an area's pieces, made visible as the skater comes) stays counted.)
+    const setup = `${level}_setup`;
+    const tsText = tsFile ? fs.readFileSync(tsFile, "utf8") : null;
+    const read = (withSetup: boolean) =>
+        qbFile
+            ? hiddenSectors(fs.readFileSync(qbFile), qbFile, withSetup ? setup : null)
+            : dataFile
+              ? hiddenSectorsFromData(
+                    fs.readFileSync(dataFile, "utf8"),
+                    tsText !== null ? tsManifestNames(tsText) : undefined,
+                    tsText,
+                    withSetup ? setup : null,
+                )
+              : { hidden: new Set<number>(), names: new Map<number, string>() };
+    const { hidden, names } = read(false);
+    const toggles = levelToggles(dir, scene);
+    const atStart = read(true).hidden;
+    for (const k of atStart) if (!hidden.has(k) && !toggles.shows.has(k)) hidden.add(k);
+    for (const k of [...hidden]) if (!atStart.has(k)) hidden.delete(k); // (made at the start by the setup)
+    return { name: level, scene, col, hidden, names, toggles };
 }
 
 // --- viewpoints -----------------------------------------------------------------------------------------------------

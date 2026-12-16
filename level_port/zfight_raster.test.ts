@@ -332,6 +332,53 @@ test("node arrays: LevelGeometry without CreatedAtStart and level / game objects
     assert.deepEqual([...hidden].sort(), ["Later", "Mover", "Thing"].map(checksum).sort());
 });
 
+test("the setup script's start: what it hides outside any block, the scripts it spawns too (round ZFSHOP2)", () => {
+    const n = (text: string): Name => new Name(checksum(text));
+    const global = (name: string, value: QbValue): Buffer =>
+        Buffer.concat([Buffer.from([0x01, 0x16]), pack("<I", checksum(name)), Buffer.from([0x07]), encodeValue(value)]);
+    const node = (name: string): Struct =>
+        new Struct([
+            [n("Name"), n(name)],
+            [n("Class"), n("LevelGeometry")],
+            [null, n("CreatedAtStart")],
+        ]);
+    const tok = (name: string): Buffer => Buffer.concat([Buffer.from([0x16]), pack("<I", checksum(name))]);
+    const named = (command: string, name: string): Buffer =>
+        Buffer.concat([tok(command), tok("name"), Buffer.from([0x07]), tok(name), Buffer.from([0x01])]);
+    const script = (name: string, ...lines: Buffer[]): Buffer =>
+        Buffer.concat([Buffer.from([0x01, 0x23]), tok(name), Buffer.from([0x01]), ...lines, Buffer.from([0x24])]);
+    const text = (name: string): Buffer =>
+        Buffer.concat([Buffer.from([0x2b]), pack("<I", checksum(name)), Buffer.from(`${name}\0`, "latin1")]);
+    const prefixed = Buffer.concat([
+        tok("Invisible"),
+        tok("prefix"),
+        Buffer.from([0x07, 0x1b]),
+        pack("<I", 6),
+        Buffer.from("TV_ab\0", "latin1"),
+        Buffer.from([0x01]),
+    ]);
+    const data = Buffer.concat([
+        global("lv_NodeArray", ["Hid", "Killed", "InIf", "TV_ab1", "TV_ab2", "TV_c", "Shown"].map(node)),
+        script(
+            "lv_setup",
+            named("Invisible", "Hid"),
+            Buffer.concat([tok("SpawnScript"), tok("lv_sub"), Buffer.from([0x01])]),
+            Buffer.concat([Buffer.from([0x25]), tok("InNetGame"), Buffer.from([0x01])]),
+            named("Kill", "InIf"),
+            Buffer.from([0x28, 0x01]),
+            prefixed,
+            named("Visible", "TV_ab2"),
+        ),
+        script("lv_sub", named("Kill", "Killed")),
+        script("other", named("Kill", "Shown")),
+        ...["TV_ab1", "TV_ab2", "TV_c"].map(text),
+        Buffer.from([0x01, 0x00]),
+    ]);
+    assert.equal(hiddenSectors(data).hidden.size, 0);
+    const { hidden } = hiddenSectors(data, "lv.qb", "lv_setup");
+    assert.deepEqual([...hidden].sort(), ["Hid", "Killed", "TV_ab1"].map(checksum).sort());
+});
+
 // The mesh seen at the middle of the picture, plain rendering.
 function middle(s: thug2Scene.Scene, view = NEAR_VIEW): number {
     const rs = buildRasterScene(s);

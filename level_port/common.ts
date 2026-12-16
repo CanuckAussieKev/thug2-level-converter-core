@@ -14,10 +14,13 @@ import { decodeCp1252, writeText } from "../lib/text.ts";
 import { FormatError } from "./binio.ts";
 import * as prx from "./prx.ts";
 import type { Struct } from "./qb.ts";
+import type { ScriptFile } from "./script_toggles.ts";
 import * as tex from "./tex.ts";
 import * as thug2Col from "./thug2_col.ts";
 import * as thug2Scene from "./thug2_scene.ts";
 import * as zfightResolve from "./zfight_resolve.ts";
+
+export type { ScriptFile };
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 // (REPO: where out/ is - the decomp's root, or this repository's on its own: lib/decomp.ts)
@@ -72,8 +75,15 @@ export function writeLevel(
 // opposite sides made one-sided, layers biased over their bases (level_port/zfight_resolve.ts). Only the scene
 // file is rewritten - collision, textures and scripts stay as written. Every converter calls it once the level's
 // scene and final qb are written.
-export function resolveZFight(levelDir: string, name: string, report: string[]): void {
-    const r = zfightResolve.resolveLevelFolder(levelDir, name);
+// `gameScripts`: the source game's own script files (its Data\Scripts *.qb) - they show and hide the level's sectors
+// too (script_toggles.ts levelToggles): a converter passes them all.
+export function resolveZFight(
+    levelDir: string,
+    name: string,
+    report: string[],
+    gameScripts: readonly ScriptFile[] = [],
+): void {
+    const r = zfightResolve.resolveLevelFolder(levelDir, name, null, gameScripts);
     zfightResolve.writeNote(levelDir, name, r);
     report.push(`  ${zfightResolve.reportLine("z-fighting", r)}`);
 }

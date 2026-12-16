@@ -793,3 +793,99 @@ test("scriptNeeds: an `if (<ObjType> = <type>)` branch counts only for an object
     assert.deepEqual(needs(ped), ["compositeobject", "lockobj", "vibration"]);
     assert.deepEqual(needs(null), ["compositeobject", "lockobj", "vibration"]);
 });
+
+test("a brought skater state's clips are THUG2's skater's by kind; a clip THUG2's skater loads stays (round FREEANIMS, D-111)", () => {
+    // (THPS4's tricks.qb SkaterPushPed: `if AnimEquals [CrouchIdle SkateIdle Land MongoPushCycle PushCycle]` and
+    // `if AnimEquals [runout runoutquick Smackwallupright] goto Bailsmack Params = {SmackAnim = Smackwallupright}`;
+    // bails.qb BailSmack plays `Anim = <SmackAnim>` - SmackAnim is an animation key)
+    const EOL_TOK = tok(0x01);
+    const tricks = Object.create(sp.Source.prototype) as sp.Source;
+    const bails = Object.create(sp.Source.prototype) as sp.Source;
+    Object.assign(bails, {
+        label: "bails.qb",
+        names: new Map(),
+        scripts: new Map([
+            [
+                checksum("BailSmack"),
+                [EOL_TOK, name("PlayAnim"), name("Anim"), tok(0x07), tok(0x2d), name("SmackAnim"), EOL_TOK],
+            ],
+        ]),
+        globals: new Map(),
+    });
+    Object.assign(tricks, { label: "tricks.qb", names: new Map(), scripts: new Map(), globals: new Map() });
+    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    Object.assign(thug2, {
+        scripts: new Set(["animload_THPS6_human", "animload_THPS6_human_0"].map(checksum)),
+        bodies: new Map([[checksum("animload_THPS6_human"), new Set([checksum("animload_THPS6_human_0")])]]),
+        animLoads: new Map([
+            [checksum("animload_THPS6_human_0"), new Set(["CrouchIdle", "RunOutQuick"].map(checksum))],
+        ]),
+        skaterAnimsMemo: null,
+    });
+    assert.deepEqual([...thug2.skaterAnims()].sort(), ["CrouchIdle", "RunOutQuick"].map(checksum).sort());
+    const words = ["AnimEquals", "CrouchIdle", "SkateIdle", "runout", "runoutquick", "Smackwallupright", "SmackAnim"];
+    const tr = new sp.Translator(
+        [tricks, bails],
+        thug2,
+        () => true,
+        [],
+        [],
+        new Map(words.map((w) => [checksum(w), w])),
+    );
+    assert.equal(tr.animationKeys().has(checksum("SmackAnim")), true);
+    const names = (toks: sp.Tok[]): (string | number)[] =>
+        toks.map((t) => (t.t === 0x16 ? (THUG2_NAMES.get(t.name()!) ?? t.name()!) : t.t));
+    const THUG2_NAMES = new Map(
+        [...words, "goto", "Bailsmack", "Params", ...Object.values(sp.THUG2_CLIPS).flat()].map((w) => [checksum(w), w]),
+    );
+    const test1 = [
+        name("AnimEquals"),
+        tok(0x05),
+        name("CrouchIdle"),
+        name("SkateIdle"),
+        name("runout"),
+        name("Smackwallupright"),
+        tok(0x06),
+    ];
+    assert.deepEqual(names(tr.skaterClips(test1, true)), [
+        "AnimEquals",
+        0x05,
+        "CrouchIdle",
+        "SkateIdle",
+        ...sp.THUG2_CLIPS.run_out,
+        ...sp.THUG2_CLIPS.wall_smack_upright,
+        0x06,
+    ]);
+    const play = [
+        name("goto"),
+        name("Bailsmack"),
+        name("Params"),
+        tok(0x07),
+        tok(0x03),
+        name("SmackAnim"),
+        tok(0x07),
+        name("Smackwallupright"),
+        tok(0x04),
+    ];
+    assert.deepEqual(names(tr.skaterClips(play, true)), [
+        "goto",
+        "Bailsmack",
+        "Params",
+        0x07,
+        0x03,
+        "SmackAnim",
+        0x07,
+        "Bail_Wall_FWD_Regular",
+        0x04,
+    ]);
+    // (a bare name after AnimEquals, and THUG2's own clip of a name)
+    assert.deepEqual(names(tr.skaterClips([name("AnimEquals"), name("runoutquick")], false)), [
+        "AnimEquals",
+        "runoutquick",
+    ]);
+    assert.equal(tr.skaterClipUses.get("SkateIdle: never played by the source game - kept"), 1);
+    assert.equal(tr.skaterClipUses.get("CrouchIdle: THUG2's clip of the name"), 1);
+    // every clip of the table is a kind THUG2 has, and every kind's clips are named
+    for (const kind of Object.values(sp.SOURCE_CLIP_KINDS))
+        if (kind !== null) assert.ok(sp.THUG2_CLIPS[kind].length > 0);
+});

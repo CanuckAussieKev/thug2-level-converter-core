@@ -41,6 +41,7 @@ import { recordDrops } from "./drop_audit.ts";
 import * as prx from "./prx.ts";
 import * as qb from "./qb.ts";
 import { checksum } from "./qb.ts";
+import { type ClipKind, SOURCE_CLIP_KINDS, THUG2_CLIPS } from "./skater_clips.ts";
 import { CFUNC_NAMES, ENGINE_CFUNC_NAMES } from "./thug2_cfuncs.ts";
 import { NAMED_MEMBERS, TABLE_MEMBERS, COMPONENTS as THUG2_COMPONENTS } from "./thug2_members.ts";
 
@@ -399,6 +400,13 @@ export const DEFAULT_SOURCES = [
 // (skaterGotoRewrite's comment).
 export const SKATER_FILES =
     /^(tricks|airtricks|groundtricks|manualtricks|liptricks|walltricks|looptricks|grindscripts|grindlist|alltricks|protricks|skater_misc|skater_procanim|bails|skater_m_bails|skater_particlesys)\.qb$/i;
+
+// (round FREEANIMS) THUG2's skater's animation sets: its skeleton THPS6_human's (allanims.qb animload_THPS6_human, and
+// animload_THPS6_human_unloadable - the rest of the skater's clips, loaded with it outside net games).
+export const SKATER_ANIM_SETS: readonly string[] = ["animload_THPS6_human", "animload_THPS6_human_unloadable"];
+
+// (round FREEANIMS, D-111) skater_clips.ts's tables, for the converters' and the pipeline's audits.
+export { SOURCE_CLIP_KINDS, THUG2_CLIPS };
 
 export function u32(b: Uint8Array, at = 0): number {
     return unpackNumbers("<I", b, at)[0]!;
@@ -794,6 +802,9 @@ export class Thug2 {
     readonly scripts = new Set<number>();
     readonly globals = new Set<number>();
     readonly anims = new Set<number>();
+    // (round FREEANIMS) the animations each animload script loads
+    readonly animLoads = new Map<number, Set<number>>();
+    private skaterAnimsMemo: Set<number> | null = null;
     // every name a script uses (not `object:` calls) - what THUG2's scripts refer to
     readonly bodies = new Map<number, Set<number>>();
     // every name a global's value uses (a struct's keys and values: Goal_SkateLetters_genericParams' S_obj_id =
@@ -815,6 +826,24 @@ export class Thug2 {
     }
 
     private values: Map<number, string> | null = null;
+
+    // (round FREEANIMS) The animations THUG2's skater loads: its skeleton's set, animload_THPS6_human and
+    // animload_THPS6_human_unloadable with the part scripts they run (allanims.qb).
+    skaterAnims(): ReadonlySet<number> {
+        if (this.skaterAnimsMemo !== null) return this.skaterAnimsMemo;
+        const out = new Set<number>();
+        const seen = new Set<number>();
+        const todo = SKATER_ANIM_SETS.map(checksum);
+        while (todo.length) {
+            const name = todo.pop()!;
+            if (seen.has(name)) continue;
+            seen.add(name);
+            for (const anim of this.animLoads.get(name) ?? []) out.add(anim);
+            for (const used of this.bodies.get(name) ?? []) if (this.scripts.has(used)) todo.push(used);
+        }
+        this.skaterAnimsMemo = out;
+        return out;
+    }
 
     // (round CAREERGLOBALS) A global's value as NeverScript text with no names (what two games' values are compared
     // by), or undefined: THUG2 has no such global, or its value has no NeverScript form. Read on first use.
@@ -927,6 +956,11 @@ export class Thug2 {
             if (t === 0x16 && u32(p) === Thug2.DESC && k + 2 < toks.length && toks[k + 2]![1] === 0x16) {
                 // (the animations THUG2 loads: LoadAnim ... descChecksum=<anim> in its animload scripts)
                 this.anims.add(u32(toks[k + 2]![2]));
+                if (current !== null) {
+                    const loads = this.animLoads.get(current) ?? new Set<number>();
+                    loads.add(u32(toks[k + 2]![2]));
+                    this.animLoads.set(current, loads);
+                }
             }
         });
         // the commands each script runs on its object
@@ -1354,6 +1388,8 @@ export class Translator {
     // (round PUSHPED) the source game's skater states brought along from its skater files: the MakeSkaterGoto states
     // THUG2's skater lacks and the scripts of those files they reach (canBring)
     readonly skaterStates = new Set<number>();
+    // (round FREEANIMS) each skater clip a brought skater state names, with what it became: {outcome: statements}
+    readonly skaterClipUses = new Map<string, number>();
     guard: Tok[] | null = null;
     // (the guard is a run-time object's id, not a node's: ObjectExists id= rather than IsAlive name=)
     guardById = false;
@@ -1736,6 +1772,73 @@ export class Translator {
                     if (body[k + 2]!.t === 0x2d && body[k + 3]!.t === 0x16) out.add(u32(body[k + 3]!.p));
                 }
         this.animationKeysMemo = out;
+        return out;
+    }
+
+    // (round FREEANIMS, port decision D-111) A statement of a source skater state brought along (skaterStates) with its
+    // skater clips made THUG2's skater's: a name THUG2's skater loads stays its own clip; one it doesn't is the clip
+    // kind SOURCE_CLIP_KINDS gives it - in an AnimEquals test every THUG2 clip of the kind, as a value under an
+    // animation key (animationKeys: Anim, SmackAnim, Anim1, AnimFall2...) the first. A name the table hasn't, or gives
+    // no kind (the source never played it), stays as it is. `count`: tally each name's outcome (skaterClipUses).
+    skaterClips(toks: readonly Tok[], count: boolean): Tok[] {
+        const has = this.thug2.skaterAnims();
+        const keys = this.animationKeys();
+        const animEquals = checksum("AnimEquals");
+        const out: Tok[] = [];
+        // (inside an AnimEquals' names: the brackets open in it, or -1 outside one)
+        let testing = -1;
+        const mapped = (t: Tok, test: boolean): Tok[] => {
+            const name = t.name()!;
+            const text = this.text(name);
+            const tally = (what: string): void => {
+                if (count) this.skaterClipUses.set(what, (this.skaterClipUses.get(what) ?? 0) + 1);
+            };
+            if (has.has(name)) {
+                tally(`${text}: THUG2's clip of the name`);
+                return [t];
+            }
+            const entry = Object.entries(SOURCE_CLIP_KINDS).find(([source]) => checksum(source) === name);
+            if (entry === undefined || entry[1] === null) {
+                tally(
+                    `${text}: ${entry === undefined ? "NOT IN THE TABLE" : "never played by the source game"} - kept`,
+                );
+                return [t];
+            }
+            const kind: ClipKind = entry[1];
+            const clips = THUG2_CLIPS[kind];
+            const chosen = test ? clips : clips.slice(0, 1);
+            tally(`${text} -> ${chosen.join(" ")} (${kind}, ${test ? "test" : "play"})`);
+            return chosen.map((clip) => nameTok(checksum(clip), t.i));
+        };
+        for (let k = 0; k < toks.length; k++) {
+            const t = toks[k]!;
+            if (testing >= 0) {
+                if (t.t === 0x05) testing += 1;
+                else if (t.t === 0x06) testing -= 1;
+                else if (t.t === 0x16) {
+                    out.push(...mapped(t, true));
+                    continue;
+                } else testing = -1;
+                out.push(t);
+                continue;
+            }
+            if (t.t === 0x16 && t.name() === animEquals) {
+                testing = 0;
+                out.push(t);
+                continue;
+            }
+            if (
+                t.t === 0x16 &&
+                k >= 2 &&
+                toks[k - 1]!.t === 0x07 &&
+                toks[k - 2]!.t === 0x16 &&
+                keys.has(toks[k - 2]!.name()!)
+            ) {
+                out.push(...mapped(t, false));
+                continue;
+            }
+            out.push(t);
+        }
         return out;
     }
 
@@ -2355,7 +2458,9 @@ export class Translator {
         const tokItems = (toks: readonly Tok[]): void => {
             items.push(...Translator.tokenItems(toks));
         };
-        stmts.forEach((st, n) => {
+        stmts.forEach((source, n) => {
+            // (round FREEANIMS, D-111: a brought skater state's clips made THUG2's skater's)
+            const st = this.skaterStates.has(name) ? this.skaterClips(source, !discover) : source;
             const content = st.filter((t) => !EOL.includes(t.t));
             const eol = st.filter((t) => EOL.includes(t.t)).slice(-1);
             const orig = st[0]!.i;
@@ -2759,7 +2864,7 @@ function hasLocal(value: qb.QbValue): boolean {
 }
 
 // (round T4GOALS5) The names the translator itself writes into the source game's scripts - its renames' targets and the
-// decomp's added members - by checksum: appendScripts names them whatever names its caller read from the source game
+// decomp's added members, the skater clips skaterClips writes - by checksum: appendScripts names them whatever names its caller read from the source game
 // (THPS3's .qb files have no name for Obj_SetObjectException: its statements came out unnamed, cmd._0xd44ab774, in
 // the game's script text).
 let portNamesMade: Map<number, string> | null = null;
@@ -2769,6 +2874,8 @@ function portNames(): ReadonlyMap<number, string> {
             ...Object.values(RENAMES),
             ...Object.values(OBJECT_EXCEPTION_RENAMES),
             ...ADDED_MEMBERS.map(([name]) => name),
+            // (round FREEANIMS: THUG2's skater clips a brought skater state's are mapped to - skaterClips)
+            ...Object.values(THUG2_CLIPS).flat(),
         ].map((n) => [checksum(n), n]),
     );
     return portNamesMade;

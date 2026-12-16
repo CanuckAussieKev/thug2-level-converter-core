@@ -333,6 +333,11 @@ export const SCRIPT_COMMANDS: ReadonlyMap<string, Context | "same"> = new Map<st
     // skaterGotoRewrite)
     ["makeskatergoto", SKATER],
 ]);
+// (round FREEANIMS2) The commands whose list of names are scripts, one of them run (GotoRandomScript [a b c]).
+export const RANDOM_LISTS: ReadonlySet<string> = new Set(["gotorandomscript"]);
+// (SCRIPT_COMMANDS / SCRIPT_KEYS by checksum, for Translator.sourceStates)
+const STATE_COMMANDS: ReadonlyMap<number, string> = new Map([...SCRIPT_COMMANDS.keys()].map((c) => [checksum(c), c]));
+const STATE_KEYS: ReadonlySet<number> = new Set([...SCRIPT_KEYS.keys()].map(checksum));
 // C functions that look a geometry node's scene sector up (Translator.withoutUndrawn).
 export const SECTOR_COMMANDS: ReadonlySet<string> = new Set(["visible", "invisible", "create", "kill", "shatter"]);
 // Parameters naming a node or object (the statement is left out when the converted level hasn't it).
@@ -826,6 +831,35 @@ export class Thug2 {
     }
 
     private values: Map<number, string> | null = null;
+    private scriptBodies: Map<number, Tok[]> | null = null;
+    private scriptNames = new Map<number, string>();
+
+    // (round FREEANIMS2) A THUG2 script's body (as Source reads it), or undefined: THUG2 has no such script. Read on
+    // first use, with the names THUG2's files spell (scriptName).
+    scriptBody(name: number): readonly Tok[] | undefined {
+        if (this.scriptBodies === null) {
+            const bodies = new Map<number, Tok[]>();
+            for (const [file, data] of prx.entries(path.join(this.root, "Data", "pre", "qb_scripts.prx"), (n) =>
+                n.toLowerCase().endsWith(".qb"),
+            )) {
+                try {
+                    const source = new Source(data, file, true);
+                    for (const [k, v] of source.scripts) bodies.set(k, v);
+                    for (const [k, v] of source.names) this.scriptNames.set(k, v);
+                } catch {
+                    // (a file whose scripts the reader can't take)
+                }
+            }
+            this.scriptBodies = bodies;
+        }
+        return this.scriptBodies.get(name);
+    }
+
+    // (round FREEANIMS2) The name of a checksum as THUG2's script files spell it, or undefined.
+    scriptName(name: number): string | undefined {
+        this.scriptBody(name);
+        return this.scriptNames.get(name);
+    }
 
     // (round FREEANIMS) The animations THUG2's skater loads: its skeleton's set, animload_THPS6_human and
     // animload_THPS6_human_unloadable with the part scripts they run (allanims.qb).
@@ -1195,6 +1229,30 @@ export function randomEnd(tok: Tok, body: readonly Tok[]): number {
     return tok.i;
 }
 
+// (round FREEANIMS2) What a script body does, as text two games' bodies are compared by: its tokens without line ends,
+// an if / else in either game's encoding (the source games' 0x25 / 0x26, THUG2's 0x47 / 0x48 with their jumps) as one,
+// a jump's target counted in tokens from the body's start.
+export function scriptShape(body: readonly Tok[]): string {
+    const kept = body.filter((t) => !EOL.includes(t.t));
+    const index = new Map(kept.map((t, k) => [t.i, k]));
+    const same = new Map([
+        [0x25, "if"],
+        [0x47, "if"],
+        [0x26, "else"],
+        [0x48, "else"],
+    ]);
+    return kept
+        .map((t) => {
+            const alike = same.get(t.t);
+            if (alike !== undefined) return alike;
+            const to = (t.targets ?? []).map((x) => index.get(x) ?? `~${x - body[0]!.i}`).join(",");
+            // (a random's weights left out: the source games' files are read without them)
+            if (t.targets !== null) return `${t.t}:${to}`;
+            return `${t.t}:${t.p.toString("hex")}`;
+        })
+        .join(" ");
+}
+
 export function statements(body: readonly Tok[]): Tok[][] {
     // The script body as statements (token lists, each with its line end): the default-parameters line first; a
     // statement-level random and each of its branches' closing jumps are statements of their own (their branches'
@@ -1332,6 +1390,10 @@ export interface TranslatorOptions {
     // MakeSkaterGoto state of the source game's skater files (SKATER_FILES) THUG2's skater lacks is the layer's, kept by
     // name. Without it such a state is brought along (skaterStates).
     skaterLayer?: boolean;
+    // (round FREEANIMS2, D-118) the labels of sources whose translated scripts both free skate and the career run (one
+    // file for both - THPS4's models' scripts, vehicle_models.ts MODEL_SCRIPTS): the states they send the skater to stay
+    // by name (sourceStates), as the career's skater layer has them
+    sharedLabels?: Iterable<string>;
 }
 
 // THUG2's commands that take the running script's object as the skater without checking it: kept only where the skater
@@ -1385,11 +1447,15 @@ export class Translator {
     readonly shownPrefixes: string[];
     readonly auditPart: string;
     readonly skaterLayer: boolean;
+    readonly sharedLabels: ReadonlySet<string>;
     // (round PUSHPED) the source game's skater states brought along from its skater files: the MakeSkaterGoto states
     // THUG2's skater lacks and the scripts of those files they reach (canBring)
     readonly skaterStates = new Set<number>();
     // (round FREEANIMS) each skater clip a brought skater state names, with what it became: {outcome: statements}
     readonly skaterClipUses = new Map<string, number>();
+    // (round FREEANIMS2, D-118) the states THUG2's skater also has that a brought skater state goes to: the source's
+    // own version's port name where it differs from THUG2's, else null (THUG2's runs) - ownState
+    readonly ownStates = new Map<number, number | null>();
     guard: Tok[] | null = null;
     // (the guard is a run-time object's id, not a node's: ObjectExists id= rather than IsAlive name=)
     guardById = false;
@@ -1466,6 +1532,7 @@ export class Translator {
         this.railTriggers = options.railTriggers ?? false;
         this.auditPart = options.auditPart ?? "scripts";
         this.skaterLayer = options.skaterLayer ?? false;
+        this.sharedLabels = new Set(options.sharedLabels ?? []);
         this.thug2 = thug2;
         this.scopeGame = options.scopeGlobals ?? null;
         this.inheritParams = options.inheritParams ?? false;
@@ -1775,6 +1842,77 @@ export class Translator {
         return out;
     }
 
+    // (round FREEANIMS2, port decision D-118) A state of the name THUG2's skater has that a brought skater state goes to
+    // (sourceStates): the source game's own version where its skater files define one whose body differs from THUG2's
+    // (scriptShape) - brought along under a port name, `<game>_<state>` (the source's scopeGlobals id), as a skater
+    // state of its own (its clips THUG2's skater's - skaterClips; the states it goes to by this rule in turn); null
+    // where THUG2's is the source's or the source's skater files have none (THUG2's runs, as before).
+    ownState(name: number): number | null {
+        const known = this.ownStates.get(name);
+        if (known !== undefined) return known;
+        let port: number | null = null;
+        const source = this.where.get(name);
+        if (this.thug2.scripts.has(name) && source !== undefined && this.inSkaterFile(name)) {
+            const mine = source.scripts.get(name)!;
+            const theirs = this.thug2.scriptBody(name);
+            if (theirs === undefined || scriptShape(mine) !== scriptShape(theirs)) {
+                // (the state's name as the source's file spells it, where the caller's names haven't it)
+                const own =
+                    this.names.get(name) ?? source.names.get(name) ?? this.thug2.scriptName(name) ?? this.text(name);
+                const text = `${this.scopeGame ?? "source"}_${own}`;
+                port = checksum(text);
+                this.names.set(port, text);
+                statePortNames.set(port, text);
+                // (the port name's script: the source's body, read from the same file)
+                const view = Object.create(source) as Source;
+                Object.defineProperty(view, "scripts", { value: new Map([[port, mine]]) });
+                this.where.set(port, view);
+            }
+        }
+        this.ownStates.set(name, port);
+        return port;
+    }
+
+    // (round FREEANIMS2, D-118) A statement with the states it sends the skater to made the source's own where ownState
+    // brings it: in a brought skater state (`brought`) a script-running command's script (SCRIPT_COMMANDS: Goto,
+    // MakeSkaterGoto, GotoRandomScript's list...) and a script parameter's (SCRIPT_KEYS: an exception's Scr=...); in any
+    // other script MakeSkaterGoto's (a level's restart sending the skater to FlailingFall, DropIn...). Not with the
+    // career's skater layer (it holds the source's states by their own names), nor in a script the career runs too
+    // (sharedLabels).
+    sourceStates(toks: readonly Tok[], brought: boolean): Tok[] {
+        if (this.skaterLayer) return [...toks];
+        const label = this.translating !== null ? this.where.get(this.translating)?.label : undefined;
+        if (label !== undefined && this.sharedLabels.has(label)) return [...toks];
+        const content = toks.filter((t) => !EOL.includes(t.t));
+        const head = content[0];
+        // (the command and keys by checksum: the caller's names may not spell them)
+        const command = head !== undefined && head.t === 0x16 ? (STATE_COMMANDS.get(head.name()!) ?? null) : null;
+        if (!brought && command !== "makeskatergoto") return [...toks];
+        let unnamed = command !== null && SCRIPT_COMMANDS.has(command);
+        // (GotoRandomScript's states: the names of its list - RANDOM_LISTS)
+        const listed = command !== null && RANDOM_LISTS.has(command);
+        let depth = 0;
+        return toks.map((t, k) => {
+            if (t.t === 0x03 || t.t === 0x05) depth += 1;
+            else if (t.t === 0x04 || t.t === 0x06) depth -= 1;
+            if (t.t !== 0x16 || t === head) return t;
+            const before = toks[k - 1];
+            let state = false;
+            if (depth > 0) {
+                state = listed && depth === 1 && before !== undefined && before.t !== 0x07 && toks[k + 1]?.t !== 0x07;
+            } else if (before !== undefined && before.t === 0x07) {
+                const key = toks[k - 2];
+                state = key !== undefined && key.t === 0x16 && STATE_KEYS.has(key.name()!);
+            } else if (toks[k + 1]?.t !== 0x07 && unnamed) {
+                unnamed = false;
+                state = true;
+            }
+            if (!state) return t;
+            const port = this.ownState(t.name()!);
+            return port === null ? t : nameTok(port, t.i);
+        });
+    }
+
     // (round FREEANIMS, port decision D-111) A statement of a source skater state brought along (skaterStates) with its
     // skater clips made THUG2's skater's: a name THUG2's skater loads stays its own clip; one it doesn't is the clip
     // kind SOURCE_CLIP_KINDS gives it - in an AnimEquals test every THUG2 clip of the kind, as a value under an
@@ -1927,6 +2065,8 @@ export class Translator {
             }
             toks = rewritten;
         }
+        // (round FREEANIMS2, D-118: the states the statement sends the skater to, the source's own where they differ)
+        toks = this.sourceStates(toks, this.translating !== null && this.skaterStates.has(this.translating));
         if (toks[0]!.t === 0x16 && toks[0]!.name() === TRIGGER_TYPE) {
             // (every game's TriggerType made THUG2's array - THUG2's reads through a null without one)
             const made = triggerType(toks, this.railTriggers);
@@ -2024,6 +2164,12 @@ export class Translator {
             let runner = keyText ? (SCRIPT_KEYS.get(keyText) ?? null) : null;
             if (key === null && SCRIPT_COMMANDS.has(text) && value === firstUnnamed)
                 runner = SCRIPT_COMMANDS.get(text)!;
+            // (round FREEANIMS2: GotoRandomScript's list - every name of it a script it may go to, run as the caller's;
+            // before, only its first unnamed value counted, the list's opening bracket, and the scripts of the list
+            // were neither checked nor brought: THPS4's DoingTrickBail chose among bails the port hadn't)
+            const listing = STATE_COMMANDS.get(name);
+            if (key === null && listing !== undefined && RANDOM_LISTS.has(listing))
+                runner = SCRIPT_COMMANDS.get(listing)!;
             if (runner === null) {
                 // (round T3ANIMALS) a value under an animation key is an animation, never a script: THPS3's
                 // `Obj_CycleAnim Anim=StandIdle` names the skater set's clip, which mainmenu.qb also has a script of -
@@ -2868,6 +3014,9 @@ function hasLocal(value: qb.QbValue): boolean {
 // (THPS3's .qb files have no name for Obj_SetObjectException: its statements came out unnamed, cmd._0xd44ab774, in
 // the game's script text).
 let portNamesMade: Map<number, string> | null = null;
+// (round FREEANIMS2) the port names of the source's own states Translator.ownState made (`<game>_<state>`): the caller's
+// names map may not be the one it hands appendScripts
+const statePortNames = new Map<number, string>();
 function portNames(): ReadonlyMap<number, string> {
     portNamesMade ??= new Map(
         [
@@ -2906,7 +3055,7 @@ export function appendScripts(
         for (const [t, p] of plainTokens(code)) if (t === 0x16) used.add(u32(p));
     }
     for (const value of sortedNumbers(used)) {
-        const text = names.get(value) ?? portNames().get(value);
+        const text = names.get(value) ?? portNames().get(value) ?? statePortNames.get(value);
         if (text && checksum(text) === value) {
             out.push(Buffer.from([0x2b]), pack("<I", value), encodeLatin1(text), Buffer.from([0]));
         }

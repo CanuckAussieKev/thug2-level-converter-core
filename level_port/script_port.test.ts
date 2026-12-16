@@ -889,3 +889,96 @@ test("a brought skater state's clips are THUG2's skater's by kind; a clip THUG2'
     for (const kind of Object.values(sp.SOURCE_CLIP_KINDS))
         if (kind !== null) assert.ok(sp.THUG2_CLIPS[kind].length > 0);
 });
+
+test("FREEANIMS2: a state a brought skater state goes to that THUG2 has differently is the source's, under a port name", () => {
+    // (round FREEANIMS2, D-118) THPS4's SkaterPushPed `goto FlailHitWall` - THPS4's FlailHitWall `goto FlailLeft`, THUG2's
+    // `Baildone` + `goto FlailLeft`: the source's brought as thps4_FlailHitWall; Baildone (the same in both) stays THUG2's
+    const EOL_TOK = tok(0x01);
+    const tricks = Object.create(sp.Source.prototype) as sp.Source;
+    const flail = [EOL_TOK, name("goto"), name("FlailLeft"), EOL_TOK];
+    const same = [EOL_TOK, name("ClearExceptions"), EOL_TOK];
+    Object.assign(tricks, {
+        label: "tricks.qb",
+        names: new Map([[checksum("FlailHitWall"), "FlailHitWall"]]),
+        scripts: new Map([
+            [checksum("FlailHitWall"), flail],
+            [checksum("Baildone"), same],
+        ]),
+        globals: new Map(),
+    });
+    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    Object.assign(thug2, {
+        scripts: new Set(["FlailHitWall", "Baildone"].map(checksum)),
+        cfuncs: new Set(),
+        members: new Map(),
+        scriptNames: new Map(),
+        scriptBodies: new Map([
+            [checksum("FlailHitWall"), [EOL_TOK, name("Baildone"), EOL_TOK, name("goto"), name("FlailLeft"), EOL_TOK]],
+            [checksum("Baildone"), [EOL_TOK, name("ClearExceptions"), tok(0x02, Buffer.alloc(4)), EOL_TOK]],
+        ]),
+    });
+    const words = [
+        "goto",
+        "GotoRandomScript",
+        "SetException",
+        "Ex",
+        "Scr",
+        "MakeSkaterGoto",
+        "FlailHitWall",
+        "Baildone",
+    ];
+    const tr = new sp.Translator([tricks], thug2, () => true, [], [], new Map(words.map((w) => [checksum(w), w])), {
+        scopeGlobals: "thps4",
+    });
+    const port = checksum("thps4_FlailHitWall");
+    const ids = (toks: sp.Tok[]): number[] => toks.flatMap((t) => (t.t === 0x16 ? [t.name()!] : []));
+    // a Goto, an exception's script, a GotoRandomScript's list - in a brought state
+    assert.deepEqual(ids(tr.sourceStates([name("goto"), name("FlailHitWall")], true)), [checksum("goto"), port]);
+    assert.deepEqual(
+        ids(
+            tr.sourceStates(
+                [
+                    name("SetException"),
+                    name("Ex"),
+                    tok(0x07),
+                    name("FlailHitWall"),
+                    name("Scr"),
+                    tok(0x07),
+                    name("FlailHitWall"),
+                ],
+                true,
+            ),
+        ),
+        [checksum("SetException"), checksum("Ex"), checksum("FlailHitWall"), checksum("Scr"), port],
+    );
+    assert.deepEqual(
+        ids(
+            tr.sourceStates(
+                [name("GotoRandomScript"), tok(0x05), name("FlailHitWall"), name("Baildone"), tok(0x06)],
+                true,
+            ),
+        ),
+        [checksum("GotoRandomScript"), port, checksum("Baildone")],
+    );
+    // elsewhere only MakeSkaterGoto's
+    assert.deepEqual(ids(tr.sourceStates([name("goto"), name("FlailHitWall")], false)), [
+        checksum("goto"),
+        checksum("FlailHitWall"),
+    ]);
+    assert.deepEqual(ids(tr.sourceStates([name("MakeSkaterGoto"), name("FlailHitWall")], false)), [
+        checksum("MakeSkaterGoto"),
+        port,
+    ]);
+    // the port name's script is the source's body, from a skater file, named
+    assert.equal(tr.where.get(port)!.scripts.get(port), flail);
+    assert.equal(tr.inSkaterFile(port), true);
+    assert.equal(tr.isThps3Script(port), true);
+    assert.equal(tr.names.get(port), "thps4_FlailHitWall");
+    assert.equal(tr.ownStates.get(checksum("Baildone")), null);
+    // the career's skater layer holds the source's states by name: nothing renamed
+    const career = new sp.Translator([tricks], thug2, () => true, [], [], new Map(), { skaterLayer: true });
+    assert.deepEqual(ids(career.sourceStates([name("goto"), name("FlailHitWall")], true)), [
+        checksum("goto"),
+        checksum("FlailHitWall"),
+    ]);
+});

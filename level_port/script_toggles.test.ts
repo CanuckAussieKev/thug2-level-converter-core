@@ -8,8 +8,10 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { checksum } from "./qb.ts";
 import {
+    addToggles,
     addTogglesFromTs,
     emptyToggles,
+    levelGameScripts,
     levelToggles,
     named,
     thereWhenever,
@@ -122,4 +124,76 @@ test("hidden by a prefix, the other named elsewhere: neither there whenever the 
     t.unknown.add(A!);
     assert.ok(!thereWhenever(t, B!, A!), "B (hidden with A) isn't there whenever A is: A is also shown elsewhere");
     assert.ok(!thereWhenever(t, A!, B!));
+});
+
+// (round ZFSHOP) A game script file's statements are a level's only where its scripts run: THPS3's tutorials.qb
+// `Kill prefix="C"` is the tutorial's (its chapters' scripts reach it) - in Los Angeles it named the car wash, and its
+// rails were kept over the wrecked car wash as alternate states. A script no level reaches (a menu's, the game flow's)
+// runs in the levels its file serves, or in every level when no level reaches the file.
+test("the game's scripts apply to the levels they run in", () => {
+    const tok = (t: number, value?: number): Buffer => {
+        if (value === undefined) return Buffer.from([t]);
+        const b = Buffer.alloc(5);
+        b[0] = t;
+        b.writeUInt32LE(value >>> 0, 1);
+        return b;
+    };
+    const name = (n: string): Buffer => tok(0x16, checksum(n));
+    const str = (text: string): Buffer => {
+        const b = Buffer.alloc(5);
+        b[0] = 0x1b;
+        b.writeUInt32LE(text.length + 1, 1);
+        return Buffer.concat([b, Buffer.from(`${text}\0`, "latin1")]);
+    };
+    const script = (n: string, ...lines: Buffer[][]): Buffer =>
+        Buffer.concat([
+            tok(0x23),
+            name(n),
+            tok(0x01),
+            ...lines.flatMap((l) => [...l, tok(0x01)]),
+            tok(0x24),
+            tok(0x01),
+        ]);
+    const file = (...scripts: Buffer[]): Buffer => Buffer.concat([...scripts, tok(0x00)]);
+    // tutorials: chapter (reached by the tutorial level) -> setup (Kill prefix="Sec_"); endTutorial (a menu's - no
+    // level reaches it); flow: start (no level reaches the file) Invisible prefix="Sec_"
+    const tutorials = file(
+        script("chapter", [name("setup")]),
+        script("setup", [name("Kill"), name("prefix"), tok(0x07), str("Sec_")]),
+        script("endTutorial", [name("Kill"), name("prefix"), tok(0x07), str("Sec_")]),
+    );
+    const flow = file(script("start", [name("Invisible"), name("prefix"), tok(0x07), str("Sec_A")]));
+    const tutLevel = file(script("tutTrigger", [name("SpawnSkaterScript"), name("chapter")]));
+    const runsIn = levelGameScripts(
+        [
+            { file: "tutorials.qb", data: tutorials },
+            { file: "flow.qb", data: flow },
+        ],
+        new Map([
+            ["tut", [{ file: "tut.qb", data: tutLevel }]],
+            ["la", []],
+        ]),
+    );
+    const scriptsOf = (level: string) =>
+        Object.fromEntries((runsIn.get(level) ?? []).map((f) => [f.file, [...(f.scripts ?? [])].sort()]));
+    const ck = (...n: string[]) => n.map(checksum).sort();
+    assert.deepEqual(scriptsOf("tut"), {
+        "tutorials.qb": ck("chapter", "setup", "endTutorial"),
+        "flow.qb": ck("start"),
+    });
+    assert.deepEqual(scriptsOf("la"), { "flow.qb": ck("start") });
+    // the toggles: in "la" Sec_B (the tutorial's prefix only) is untouched, Sec_A hidden by the flow's
+    const sectorNames = new Map([
+        [A!, "Sec_A"],
+        [B!, "Sec_B"],
+    ]);
+    const togglesIn = (level: string) => {
+        const t = emptyToggles();
+        for (const f of runsIn.get(level)!) addToggles(t, f.data, f.file, new Set([A!, B!]), sectorNames, f.scripts);
+        return t;
+    };
+    const la = togglesIn("la");
+    assert.ok(la.hides.has(A!) && !named(la, B!));
+    const tut = togglesIn("tut");
+    assert.ok(tut.hides.has(A!) && tut.hides.has(B!));
 });

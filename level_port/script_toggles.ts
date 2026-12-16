@@ -20,7 +20,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { checksum, Name, QbFile, type QbValue, Struct } from "./qb.ts";
+import { checksum, Name, QbFile, type QbValue, type Statement, Struct, StructScript } from "./qb.ts";
 import { dataGlobals } from "./qb_data_values.ts";
 
 const HIDE = new Set(["Invisible", "Kill", "Shatter", "ShatterAndDie", "Die"].map(checksum));
@@ -59,6 +59,7 @@ export function addToggles(
     file: string,
     sectors: ReadonlySet<number>,
     sectorNames: ReadonlyMap<number, string> = new Map(),
+    only?: ReadonlySet<number>,
 ): void {
     const q = parse(data, file);
     if (!q) return;
@@ -75,7 +76,8 @@ export function addToggles(
         if (set) set.add(script);
         else map.set(sector, new Set([script]));
     };
-    for (const [, statements] of [...q.scripts.entries()].sort((a, b) => a[0] - b[0])) {
+    for (const [defined, statements] of [...q.scripts.entries()].sort((a, b) => a[0] - b[0])) {
+        if (only && !only.has(defined)) continue;
         let last = 0;
         for (const line of statements) {
             const verb = line[0]?.[0] === 0x16 && line[0][1].length === 4 ? line[0][1].readUInt32LE(0) : -1;
@@ -311,10 +313,123 @@ export function thereWhenever(t: Toggles, k: number, v: number): boolean {
     return subset(t.hides.get(k), t.hides.get(v)) && subset(t.shows.get(v), t.shows.get(k));
 }
 
-// A script file of the source game outside the level's folder: its name and its compiled bytes.
+// A script file of the source game outside the level's folder: its name and its compiled bytes. `scripts`: the
+// scripts of it that run in the level (levelGameScripts) - absent: all of them.
 export interface ScriptFile {
     file: string;
     data: Uint8Array;
+    scripts?: ReadonlySet<number>;
+}
+
+// Every name statements refer to (into `out`): checksums, and strings that are a script's name (a menu item's
+// `target="..."`).
+function statementReferences(lines: readonly Statement[], out: Set<number>): void {
+    for (const line of lines)
+        for (const [t, payload] of line) {
+            if (t === 0x16 && payload.length === 4) out.add(payload.readUInt32LE(0));
+            else if (t === 0x1b || t === 0x1c) {
+                const end = payload.indexOf(0);
+                textReference(payload.subarray(0, end < 0 ? payload.length : end).toString("latin1"), out);
+            }
+        }
+}
+
+// (a checksum is of ASCII text; other strings name no script)
+function textReference(text: string, out: Set<number>): void {
+    if (/^[\x20-\x7e]*$/.test(text)) out.add(checksum(text));
+}
+
+// Every name a script file refers to: in its scripts, the scripts its structures hold and its globals (a node array's
+// TriggerScript among them).
+function references(q: QbFile): Set<number> {
+    const out = new Set<number>();
+    const value = (v: QbValue | undefined): void => {
+        if (v instanceof Name) out.add(v.value);
+        else if (typeof v === "string") textReference(v, out);
+        else if (Array.isArray(v)) for (const x of v) value(x);
+        else if (v instanceof Struct) for (const [, x] of v.entries) value(x);
+        else if (v instanceof StructScript) statementReferences(v.statements, out);
+    };
+    for (const lines of q.scripts.values()) statementReferences(lines, out);
+    for (const [, v] of q.globals) value(v);
+    return out;
+}
+
+// Which of the source game's own script files' scripts run in each of its levels (round ZFSHOP). A game script file
+// holds every level's scripts: a level designer's (THPS3's alf_scripts.qb: Rio, Skater Island, Tokyo, Suburbia), the
+// tutorial's (tutorials.qb `Kill prefix="C"` - every name starting with C, in the tutorial: in Los Angeles it would
+// name the car wash), the front end's, the game's flow. Its show / hide statements are a level's only where its
+// script runs:
+// - a script some level's own scripts reach (calling it, spawning it, naming it - transitively, through the game's
+//   scripts) runs in the levels that reach it;
+// - a script no level reaches runs from the game's own flow (the engine, a menu: mainmenu.qb InitTVScreensVisibility)
+//   in the levels its file serves - those that reach any of the file's scripts (tutorials.qb's EndCurrentTutorial,
+//   a menu item's: the tutorial's) -, or, a file no level reaches (gameflow.qb), in every level.
+// A file's globals are a level's where the file serves it (or every level's). `levels`: every level of the game (key: any name the
+// caller uses) with its own script files; the result: per level, the game files that apply, each with its `scripts`.
+export function levelGameScripts(
+    gameScripts: readonly ScriptFile[],
+    levels: ReadonlyMap<string, readonly ScriptFile[]>,
+): Map<string, ScriptFile[]> {
+    const files = gameScripts.map((g) => ({ g, q: parse(g.data, g.file) }));
+    const calls = new Map<number, Set<number>>(); // a game script -> the names it refers to
+    const fileOf = new Map<number, number>(); // a game script -> its file (the last that defines it, as loading would)
+    for (const [i, { q }] of files.entries()) {
+        if (!q) continue;
+        for (const [script, lines] of q.scripts) {
+            const refs = new Set<number>();
+            statementReferences(lines, refs);
+            calls.set(script, refs);
+            fileOf.set(script, i);
+        }
+    }
+    const reachedBy = new Map<number, Set<string>>(); // a game script -> the levels that reach it
+    for (const [level, own] of levels) {
+        const stack: number[] = [];
+        const seen = new Set<number>();
+        for (const f of own) {
+            const q = parse(f.data, f.file);
+            if (!q) continue;
+            for (const r of references(q)) {
+                if (calls.has(r) && !seen.has(r)) {
+                    seen.add(r);
+                    stack.push(r);
+                }
+            }
+        }
+        while (stack.length) {
+            for (const r of calls.get(stack.pop()!)!) {
+                if (calls.has(r) && !seen.has(r)) {
+                    seen.add(r);
+                    stack.push(r);
+                }
+            }
+        }
+        for (const s of seen) {
+            const set = reachedBy.get(s);
+            if (set) set.add(level);
+            else reachedBy.set(s, new Set([level]));
+        }
+    }
+    const serves = files.map(() => new Set<string>()); // a file -> the levels that reach any of its scripts
+    for (const [s, lv] of reachedBy) for (const l of lv) serves[fileOf.get(s)!]!.add(l);
+    const out = new Map<string, ScriptFile[]>();
+    for (const level of levels.keys()) {
+        const list: ScriptFile[] = [];
+        for (const [i, { g, q }] of files.entries()) {
+            if (!q) continue;
+            const fileWide = serves[i]!.size === 0 || serves[i]!.has(level);
+            const scripts = new Set<number>();
+            for (const s of q.scripts.keys()) {
+                if (fileOf.get(s) !== i) continue;
+                const lv = reachedBy.get(s);
+                if (lv ? lv.has(level) : fileWide) scripts.add(s);
+            }
+            if (scripts.size || (fileWide && q.globals.length)) list.push({ file: g.file, data: g.data, scripts });
+        }
+        out.set(level, list);
+    }
+    return out;
 }
 
 // Every qb file in a level's folder (<level>.qb and any other: THUG1's <level>_thugpro.qb) - in a game unpacked, every
@@ -349,7 +464,7 @@ export function levelToggles(
             for (const [k, v] of q?.names ?? []) if (sectors.has(k)) levelNames.set(k, v);
         }
         for (const x of ts) for (const [k, v] of tsManifestNames(x.text)) if (sectors.has(k)) levelNames.set(k, v);
-        for (const g of gameScripts) addToggles(out, g.data, g.file, sectors, levelNames);
+        for (const g of gameScripts) addToggles(out, g.data, g.file, sectors, levelNames, g.scripts);
     }
     for (const f of qb) addToggles(out, fs.readFileSync(path.join(dir, f)), f, sectors);
     if (qb.length) return out;

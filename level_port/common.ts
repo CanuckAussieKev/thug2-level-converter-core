@@ -20,6 +20,8 @@ import * as thug2Col from "./thug2_col.ts";
 import * as thug2Scene from "./thug2_scene.ts";
 import * as zfightResolve from "./zfight_resolve.ts";
 
+// (round ZFSHOP: which of the game's script files' scripts run in each level - script_toggles.ts)
+export { levelGameScripts } from "./script_toggles.ts";
 export type { ScriptFile };
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -71,12 +73,31 @@ export function writeLevel(
     fs.writeFileSync(path.join(outDir, `${outName}.col.xbx`), data);
 }
 
+// Every level's own script files in a game's levels folder (each subfolder's *.qb), by the subfolder's name in lower
+// case - what the levels' scripts reach of the game's (levelGameScripts).
+export function levelFolderScripts(levelsDir: string): Map<string, ScriptFile[]> {
+    const out = new Map<string, ScriptFile[]>();
+    for (const entry of fs.readdirSync(levelsDir).sort()) {
+        const dir = path.join(levelsDir, entry);
+        if (!fs.statSync(dir).isDirectory()) continue;
+        out.set(
+            entry.toLowerCase(),
+            fs
+                .readdirSync(dir)
+                .sort()
+                .filter((f) => f.toLowerCase().endsWith(".qb"))
+                .map((f) => ({ file: f, data: fs.readFileSync(path.join(dir, f)) })),
+        );
+    }
+    return out;
+}
+
 // NOT ORIGINAL - z-fighting resolved in a written level (its scene and qb in `levelDir`): coplanar copies cut away,
 // opposite sides made one-sided, layers biased over their bases (level_port/zfight_resolve.ts). Only the scene
 // file is rewritten - collision, textures and scripts stay as written. Every converter calls it once the level's
 // scene and final qb are written.
 // `gameScripts`: the source game's own script files (its Data\Scripts *.qb) - they show and hide the level's sectors
-// too (script_toggles.ts levelToggles): a converter passes them all.
+// too (script_toggles.ts levelToggles): a converter passes those that run in the level (levelGameScripts).
 export function resolveZFight(
     levelDir: string,
     name: string,

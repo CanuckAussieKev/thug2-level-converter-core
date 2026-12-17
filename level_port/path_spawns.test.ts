@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dropSpawns, pathContexts, planSpawns, spawnEntries, walkerContext } from "./path_spawns.ts";
+import { dropSpawns, pathContexts, pathScript, planSpawns, spawnEntries, walkerContext } from "./path_spawns.ts";
 import { checksum, Name, type QbValue, Struct } from "./qb.ts";
 import { OBJECT, PED, VEHICLE } from "./script_port.ts";
 
@@ -81,4 +81,54 @@ test("spawnEntries: the script and its params, only when there is a script", () 
     );
     assert.deepEqual(spawnEntries(array[5] as Struct), []);
     assert.deepEqual(spawnEntries(node("Waypoint", "P", [], [["params", new Struct([])]])), []);
+});
+
+test("a SwitchObjScript is a path script like a SpawnObjScript: brought, kept with its params, dropped", () => {
+    const params = new Struct([[nm("speed"), 10]]);
+    const path: QbValue[] = [
+        node("Pedestrian", "Ped2", [1]),
+        node(
+            "Waypoint",
+            "S1",
+            [2],
+            [
+                ["SwitchObjScript", nm("Slow_Down")],
+                ["params", params],
+            ],
+        ),
+        node(
+            "Waypoint",
+            "S2",
+            [],
+            [
+                ["SwitchObjScript", nm("Nothing_Here")],
+                ["params", params],
+            ],
+        ),
+    ];
+    const s1 = path[1] as Struct;
+    assert.deepEqual(
+        spawnEntries(s1).map(([k]) => names.get(k.value)),
+        ["SwitchObjScript", "params"],
+    );
+    const plan = planSpawns(path, names, (script) => script === checksum("Slow_Down"));
+    assert.deepEqual(plan.roots, [[checksum("Slow_Down"), PED]]);
+    assert.equal(dropSpawns(plan), 1);
+    assert.ok(s1.get("SwitchObjScript") instanceof Name);
+    assert.equal((path[2] as Struct).get("SwitchObjScript"), undefined);
+    assert.equal((path[2] as Struct).get("params"), undefined);
+});
+
+test("pathScript: SpawnObjScript before SwitchObjScript, as the engines read them", () => {
+    const both = node(
+        "Waypoint",
+        "B",
+        [],
+        [
+            ["SwitchObjScript", nm("Second")],
+            ["SpawnObjScript", nm("First")],
+        ],
+    );
+    assert.equal(pathScript(both)?.value, checksum("First"));
+    assert.equal(pathScript(array[5] as Struct), null);
 });

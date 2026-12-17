@@ -12,7 +12,10 @@
 //   pathContexts   which kinds of object (script_port contexts) follow each waypoint: the objects whose Links reach it
 //                  (an object a script starts along a path has no Links to it: OBJECT, the made objects' common
 //                  context)
-//   planSpawns     per waypoint with a SpawnObjScript: the (script, context) pairs the translator must bring along and
+//   pathScript     the script a waypoint runs on what arrives at it, whichever of the two keys names it (round SEALEND:
+//                  THPS3's, THPS4's and THUG2's engines read them alike - SpawnObjScript, else SwitchObjScript, each with
+//                  the node's params; every reader of a waypoint's script asks here, so no key is forgotten again)
+//   planSpawns     per waypoint with a path script: the (script, context) pairs the translator must bring along and
 //                  the waypoints whose keys go (nothing is changed - a converter that runs the translator twice plans
 //                  each pass)
 //   dropSpawns     the keys taken off the waypoints of the plan
@@ -22,7 +25,23 @@ import { checksum, Name, type QbValue, Struct } from "./qb.ts";
 import { BOUNCY, type Context, OBJECT, PED, VEHICLE } from "./script_port.ts";
 
 export const SPAWN_SCRIPT = "SpawnObjScript";
+export const SWITCH_SCRIPT = "SwitchObjScript";
 export const SPAWN_PARAMS = "params";
+// (in the order the engines read them: the first one a node has is its path script)
+export const PATH_SCRIPT_KEYS: readonly string[] = [SPAWN_SCRIPT, SWITCH_SCRIPT];
+const PATH_ENTRY_KEYS: ReadonlySet<number> = new Set([...PATH_SCRIPT_KEYS, SPAWN_PARAMS].map(checksum));
+
+/** The script a waypoint runs on an object arriving at it (spawned on it, or replacing its own), else null. */
+export function pathScript(node: Struct): Name | null {
+    for (const key of PATH_SCRIPT_KEYS) {
+        const script = node.get(key);
+        if (script instanceof Name) return script;
+    }
+    return null;
+}
+
+/** Whether a node's entry is part of its path script: one of the keys naming it, or its params. */
+export const isPathScriptKey = (key: Name | null): boolean => key !== null && PATH_ENTRY_KEYS.has(key.value);
 
 const isInt = (v: QbValue): v is number => typeof v === "number" && Number.isInteger(v);
 
@@ -83,7 +102,7 @@ export function pathContexts(array: readonly QbValue[], names: ReadonlyMap<numbe
 
 export interface SpawnPlan {
     roots: [number, Context][]; // the scripts to bring along, with who runs them
-    drop: Set<Struct>; // the waypoints whose SpawnObjScript / params go
+    drop: Set<Struct>; // the waypoints whose path script / params go
     kept: number;
 }
 
@@ -101,8 +120,8 @@ export function planSpawns(
     const plan: SpawnPlan = { roots: [], drop: new Set(), kept: 0 };
     for (const node of array) {
         if (!(node instanceof Struct) || nodes.classOf(node, names) !== "waypoint") continue;
-        const script = node.get(SPAWN_SCRIPT);
-        if (!(script instanceof Name)) continue;
+        const script = pathScript(node);
+        if (script === null) continue;
         const name = node.get("Name");
         const who = name instanceof Name ? contexts.get(name.value) : undefined;
         // (no walker with a Link to it: a script starts an object along the path - an object of the made kind)
@@ -120,20 +139,17 @@ export function planSpawns(
 /** The keys taken off the planned waypoints; the count. */
 export function dropSpawns(plan: SpawnPlan): number {
     for (const node of plan.drop) {
-        node.remove(SPAWN_SCRIPT);
-        node.remove(SPAWN_PARAMS);
+        for (const key of [...PATH_SCRIPT_KEYS, SPAWN_PARAMS]) node.remove(key);
     }
     return plan.drop.size;
 }
 
-/** The waypoint's spawn entries as the source has them (SpawnObjScript, params): for the converters that build a new node. */
+/** The waypoint's path script entries as the source has them (SpawnObjScript / SwitchObjScript, params): for the converters that build a new node. */
 export function spawnEntries(node: Struct): [Name, QbValue][] {
     const out: [Name, QbValue][] = [];
-    const wanted = new Set([SPAWN_SCRIPT, SPAWN_PARAMS].map(checksum));
-    const script = node.get(SPAWN_SCRIPT);
-    if (!(script instanceof Name)) return out;
+    if (pathScript(node) === null) return out;
     for (const [key, value] of node.entries) {
-        if (key !== null && wanted.has(key.value)) out.push([key, value]);
+        if (key !== null && isPathScriptKey(key)) out.push([key, value]);
     }
     return out;
 }

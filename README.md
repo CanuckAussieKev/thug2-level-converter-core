@@ -80,6 +80,10 @@ in a clone; `node tools/pipeline/run.ts level_port/zfight.ts ...` in the decomp)
 
 ## The drop audit
 
+`level_port/source_rewrites.ts` writes a source game's command that THUG2 has under another name or signature as THUG2's,
+in the sources before they are translated (`rewriteSources`); `bouncy_object.ts` does it for the games' bouncy objects
+(`rewriteBouncyObjects`: BouncyObj_Go, BouncyObj_PlayerCollisionOff / On).
+
 `level_port/anim_audit.ts` finds the animations a port lost, from the finished files alone: every clip each script of the
 source game plays against what the converted script plays, scripts that didn't come across, clips nothing loads, clips
 without a file. Run it after a converter: `node level_port/anim_audit.ts --source <the game's data folder> --out <the

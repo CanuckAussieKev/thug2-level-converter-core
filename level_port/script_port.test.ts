@@ -1048,3 +1048,24 @@ test("anyRunner: a command of a script several kinds of object share stays when 
     assert.equal(kept(sp.OBJECT), false);
     assert.equal(kept(sp.OBJECT, sp.PED), false);
 });
+
+test("closeCase: a case the source left empty shares the next one's statements; one whose statements were left out does nothing (round GOALSWEEP)", () => {
+    const body = (sw: { body: number; empty: boolean }): string[] => {
+        const items: Parameters<typeof sp.Translator.closeCase>[1] = [];
+        sp.Translator.closeCase({ id: 1, k: 1, open: "case", ...sw }, items, 0);
+        return items.map((i) => i.kind);
+    };
+    assert.deepEqual(body({ body: 0, empty: true }), ["swjump", "label"]);
+    assert.deepEqual(body({ body: 0, empty: false }), ["tok", "tok", "tok", "swjump", "label"]);
+    assert.deepEqual(body({ body: 2, empty: false }), ["swjump", "label"]);
+});
+
+test("condition: one asked of an object stays a question to that object (round GOALSWEEP)", () => {
+    const tr = memberTranslator();
+    const asked = [name("TRG_Ped01"), tok(0x42), name("Obj_FlagNotSet"), name("SOME_FLAG")];
+    const out = tr.condition(asked, new Set([sp.OBJECT]), false);
+    assert.deepEqual(
+        out.map((t) => t.name()),
+        asked.map((t) => t.name()),
+    );
+});

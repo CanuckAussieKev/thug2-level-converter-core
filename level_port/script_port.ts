@@ -237,6 +237,9 @@ export function addContext(context: string, components: ReadonlySet<string>, byN
 // people keep THPS4's ped_m_head..., the skater its special_item). THPS3.exe's skater member 0x004AEAE0 and THPS4.exe's
 // model member (list 0x005ADB88) are THUG2's. They had been left out since the first port, with no reason given; seen
 // in London's Copper Hat goal (Lon_CopperHat_*: the cops' Ped_M_head) and THPS3's FreezeSkaterTemp (special_item).
+// ClearPanel_Landed / ClearPanel_Bailed are kept (round GOALSWEEP): the skater's combo ended, banked or lost, as THUG2's
+// trick component does it and as its own kill and goal scripts ask - THPS3's, THPS4's and THUG1's engines did the same.
+// Left out, a kill's combo went on (THPS4's SK3_Killskater_Finish) and Kona's gap goal never banked one (Kon_Gaps3_Reset).
 // Printf, LoadSound and PlayStream are not here (round TPPASS2): THUGPRO's ports keep them and THUG2 copes - Printf only
 // logs, LoadSound of a sound it hasn't logs the file name and loads nothing, PlayStream of a stream it hasn't starts
 // no channel.
@@ -277,8 +280,6 @@ export const LEFT_OUT: ReadonlySet<string> = new Set(
         "Jump",
         "BloodOn",
         "BloodOff",
-        "ClearPanel_Landed",
-        "ClearPanel_Bailed",
         "NotifyBailDone",
         "SetRollingFriction",
         "BashOn",
@@ -1492,7 +1493,8 @@ interface Switch {
     id: number;
     k: number;
     open: "case" | "default" | null;
-    body: number;
+    body: number; // statements kept in the open case
+    empty: boolean; // whether the source's case has no statement of its own (it shares the next case's)
 }
 
 export type ObjectContext = Context | [Context, boolean];
@@ -1999,6 +2001,19 @@ export class Translator {
         return true;
     }
 
+    // (round GOALSWEEP) Whether a statement calls a script of the source game's skater files that THUG2 hasn't, on the
+    // skater (a level's trigger script runs on whoever skates over it).
+    isSkaterCall(name: number, contexts: ReadonlySet<Context>): boolean {
+        return (
+            this.isThps3Script(name) &&
+            !this.translatable(this.where.get(name)!.label) &&
+            this.inSkaterFile(name) &&
+            (this.skaterLayer || !this.isLeftOut(this.text(name).toLowerCase())) &&
+            contexts.size > 0 &&
+            [...contexts].every((c) => c === SKATER)
+        );
+    }
+
     // (round PUSHPED) Whether the source game defines `name` in one of its skater files (SKATER_FILES).
     inSkaterFile(name: number): boolean {
         const source = this.where.get(name);
@@ -2320,7 +2335,11 @@ export class Translator {
                     found = global.entries.filter(([, v]) => v instanceof qb.Name).map(([, v]) => (v as qb.Name).value);
                 }
                 const missing = found.filter((n) => this.allNodeNames.has(n) && !this.nodeNames.has(n));
-                if (missing.length) {
+                // (round GOALSWEEP: only a command of the engine's is left out for it. A script is called as the source
+                // calls it: it may never use the name - Hollywood's Hof_Collect_Got flag=got_1 spew=TRG_Spew_01 counts a
+                // hydrant and reads only the flag, and the goal's five calls were left out with it, so it could never be
+                // done -, and what it does with the name is checked in its own statements)
+                if (missing.length && !this.where.has(name) && !this.thug2.scripts.has(name)) {
                     this.note(`node not converted (passed on): ${this.text(missing[0]!)}`);
                     return null;
                 }
@@ -2393,7 +2412,14 @@ export class Translator {
             }
         }
         // the command itself
-        if (this.isThps3Script(name)) {
+        if (this.isSkaterCall(name, contexts)) {
+            // (a script of the source game's skater files its level's scripts run on the skater - the Zoo's loop,
+            // TwoWayLoopCheck: the career's skater layer has it, by name; elsewhere it is brought as the states are)
+            if (!this.skaterLayer) {
+                this.skaterStates.add(name);
+                if (discover) for (const context of contexts) this.require(name, context);
+            }
+        } else if (this.isThps3Script(name)) {
             if (!this.canBring(name)) {
                 this.note(`THPS3 script not brought: ${this.text(name)} (${this.where.get(name)!.label})`);
                 return null;
@@ -2480,6 +2506,7 @@ export class Translator {
             // object (THPS4's statement executor 0x00411CE0: the `name:` lookup 0x00425BF0 found nothing - the
             // script's object, +0x3DC, instead; none: false) - so does THUG2 for the statement without its `name:`.
             // (THUG2 itself would run it on object 0, the skater: execute_command, cscript_exec.cpp.)
+            this.objectNotMade();
             return this.command(toks.slice(2), contexts, discover);
         }
         // (round PROGOALS: the object it runs on, for the rewrites - onTarget)
@@ -2493,6 +2520,11 @@ export class Translator {
         }
         return rest === null ? null : [...toks.slice(0, 2), ...rest];
     }
+
+    // (round GOALSWEEP) A statement of the script being translated lost its `name:`, nothing here making the object: true
+    // of this translation's world only. A converter that translates scripts again for a world with more objects in it (a
+    // career) records the script.
+    protected objectNotMade(): void {}
 
     // (round PROGOALS) Whether a kept `Create prefix=` makes the node (its name starts with one of the prefixes - any case,
     // as the game's prefix lookup): as much created as one a kept `Create name=` makes. THPS4's Kona pro challenge's
@@ -2733,12 +2765,11 @@ export class Translator {
         }
         this.guard = null;
         this.guardById = false;
-        let kept = content.length ? this.command(content, contexts, discover) : null;
-        if (kept !== null && this.guard !== null) {
-            // (a member of one of the level's objects as a condition: false - the object may not be there)
-            this.note("condition on an object");
-            kept = null;
-        }
+        // (a member of one of the level's objects as a condition - `if <BusCreate>:Obj_FlagNotSet ...` - is asked of the
+        // object as it stands: while the object isn't there the answer is false, the game's own (its interpreter tells a
+        // statement on a missing object false - cscript_exec.cpp, cscript_ts.cpp). Round GOALSWEEP: they had all been made
+        // false, object there or not: London's bus wallrides never counted)
+        const kept = content.length ? this.command(content, contexts, discover) : null;
         this.guard = null;
         this.guardById = false;
         if (kept === null) return this.never(toks.length ? toks[0]!.i : 0);
@@ -2791,6 +2822,7 @@ export class Translator {
                 return;
             }
             const head = content[0]!;
+            if (switches.length && ![0x3d, 0x3e, 0x3f].includes(head.t)) switches[switches.length - 1]!.empty = false;
             if (head.t === 0x25) {
                 const cond = this.condition(content.slice(1), contexts, discover);
                 counter += 1;
@@ -2822,7 +2854,7 @@ export class Translator {
                 // the endswitch: made here, as the ifs'; THAW's cases carry theirs - above)
                 if (switches.length) switches[switches.length - 1]!.body += 1;
                 counter += 1;
-                switches.push({ id: counter, k: 0, open: null, body: 0 });
+                switches.push({ id: counter, k: 0, open: null, body: 0, empty: true });
                 tokItems(content);
                 for (const t of eol) items.push({ kind: "tok", tok: t, orig: t.i });
                 return;
@@ -2836,6 +2868,7 @@ export class Translator {
                     tokItems(content.slice(1));
                     sw.open = "case";
                     sw.body = 0;
+                    sw.empty = true;
                 } else if (head.t === 0x3f) {
                     items.push({ kind: "default", n: sw.id, orig });
                     sw.open = "default";
@@ -3042,11 +3075,15 @@ export class Translator {
     }
 
     static closeCase(sw: Switch, items: Item[], orig: number): void {
-        // The end of a case's body: a statement that does nothing when it has none (THUG2 takes case labels right
-        // after a matched one as fall-through labels), the jump past the endswitch, and where the case's jump to the
-        // next case lands.
+        // The end of a case's body: a statement that does nothing when every statement of it was left out (THUG2 takes
+        // case labels right after a matched one as fall-through labels), the jump past the endswitch, and where the
+        // case's jump to the next case lands.
+        // (round GOALSWEEP: a case the source left empty stays empty - its value shares the next case's statements, in
+        // THPS4's and THUG1's engines (the case labels after a matched one skipped) as in THUG2's. Given the statement that
+        // does nothing, all values but the last of such a group did nothing: 38 cases of THPS4's, the ranks of the
+        // Carnival's shooting gallery among them - 100, 95, 90, 85 and 80 are one rank, and only 80 gave it)
         if (sw.open !== "case") return;
-        if (sw.body === 0) {
+        if (sw.body === 0 && !sw.empty) {
             items.push({ kind: "tok", tok: nameTok(checksum("GotParam"), orig), orig });
             items.push({ kind: "tok", tok: nameTok(checksum(NEVER), orig), orig });
             items.push({ kind: "tok", tok: new Tok(0x01, Buffer.alloc(0), orig), orig });

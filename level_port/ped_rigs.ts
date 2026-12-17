@@ -53,7 +53,10 @@ export const THPS4_FEMALE: Rig = {
     anims: "animload_THPS4_Ped_F",
     reference: "THPS4_Ped_F",
 };
-export const OWN_RIGS: readonly Rig[] = [THUG1_MALE, THUG1_FEMALE, THPS4_MALE, THPS4_FEMALE];
+// (round ANIMAUDIT: a woman's body THPS4's node gives its men's set - the model is its parts', the animations its
+// AnimName's: Zoo's woman with the stroller, whose stroller clips are under the men's reference)
+export const THPS4_FEMALE_BODY: Rig = { ...THPS4_MALE, type: THPS4_FEMALE.type };
+export const OWN_RIGS: readonly Rig[] = [THUG1_MALE, THUG1_FEMALE, THPS4_MALE, THPS4_FEMALE, THPS4_FEMALE_BODY];
 
 // The CAS part lists of THUG2's women (scripts\cas_ped_f.qb): a profile made of them is rigged to Ped_Female.
 const FEMALE_PARTS = ["ped_f_head", "ped_f_torso", "ped_f_legs", "ped_f_accessories"].map(checksum);

@@ -80,6 +80,12 @@ in a clone; `node tools/pipeline/run.ts level_port/zfight.ts ...` in the decomp)
 
 ## The drop audit
 
+`level_port/anim_audit.ts` finds the animations a port lost, from the finished files alone: every clip each script of the
+source game plays against what the converted script plays, scripts that didn't come across, clips nothing loads, clips
+without a file. Run it after a converter: `node level_port/anim_audit.ts --source <the game's data folder> --out <the
+converter's output> --thug2 <THUG2's game folder>` (THPS4: `--prefix thps4_ --expected thps4_levels/anim_expected.json`);
+exit code 1 when an animation is lost.
+
 `level_port/drop_audit.ts` counts everything a converter leaves out of a level - each statement a translation drops (by
 its reason: `left out: <command>`, `not in THUG2: <command>`...), the nodes and model nodes not converted - when the
 environment names a file: `THUG2_DROP_AUDIT=<file.jsonl>` (one line per game / level, part and reason). Convert every

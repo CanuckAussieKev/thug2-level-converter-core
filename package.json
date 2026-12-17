@@ -40,6 +40,10 @@
       "types": "./level_port/common.ts",
       "default": "./level_port/common.js"
     },
+    "./level_port/anim_audit.ts": {
+      "types": "./level_port/anim_audit.ts",
+      "default": "./level_port/anim_audit.js"
+    },
     "./level_port/drop_audit.ts": {
       "types": "./level_port/drop_audit.ts",
       "default": "./level_port/drop_audit.js"
@@ -282,6 +286,7 @@
     "level_port/col_check.ts",
     "level_port/compare_nodes.ts",
     "level_port/components.ts",
+    "level_port/anim_audit.ts",
     "level_port/drop_audit.ts",
     "level_port/layer_check.ts",
     "level_port/ped_rig_check.ts",

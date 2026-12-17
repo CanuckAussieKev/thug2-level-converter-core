@@ -126,9 +126,9 @@ export const SKATER_COMPONENTS: readonly string[] = [
     "skaterstancepanel",
     "skatersound",
 ];
-// A component with a table of members (TABLE_MEMBERS) must be there: the script runs the entry on it, a null when the
-// object hasn't it (a crash). One whose members are all by name (NAMED_MEMBERS: model, shadow, lockobj, skitch...)
-// does nothing when it isn't there - such a component is listed where the objects usually have it.
+// What each kind of object has. A command whose component the object hasn't does nothing: one of a table (TABLE_MEMBERS)
+// the game logs and answers false (the original game crashed on it), one by name (NAMED_MEMBERS: model, shadow,
+// lockobj, skitch...) it passes over - such a component is listed where the objects usually have it.
 export const SAFE_COMPONENTS: Readonly<Record<Context, ReadonlySet<string>>> = {
     // A LevelObject / ghost GameObject (CreateGameObject 0x00468CB0): gameobj_composite_structure (suspend, motion,
     // objectproximity, sound), lockobj, the base component; gameobj_add_components' model (a LevelObject's, a ghost's
@@ -178,6 +178,17 @@ export const SAFE_COMPONENTS: Readonly<Record<Context, ReadonlySet<string>>> = {
     [BOUNCY]: new Set(["compositeobject", "object", "suspend", "rigidbody", "sound", "model"]),
     [ANY_OBJECT]: new Set(["object"]),
 };
+// Whether a command or script a script shared by several kinds of object uses stays in it: when one of the kinds can run
+// it (round ANIMAUDIT). A kind that can't passes over it - the game logs the command and answers false, as the source
+// games' objects did for a member they hadn't. Before, every kind had to have it - the game crashed on a missing
+// component - and one more kind of runner took a command from all the others: a script of people that a waypoint also
+// runs on an object of unknown kind lost all its animations.
+export const anyRunner = (contexts: Iterable<Context>, can: (context: Context) => boolean): boolean => {
+    const all = [...contexts];
+    return all.length === 0 || all.some(can);
+};
+// An object a script is handed (`<param>:command`): any kind a level has.
+const HANDED_OBJECTS: ReadonlySet<Context> = new Set([OBJECT, PED, VEHICLE, BOUNCY]);
 // THUG2's component names (by their type checksums).
 export const COMPONENT_NAMES: readonly string[] = [
     "object",
@@ -1539,6 +1550,9 @@ const SKATER_ANIM_COMMANDS: ReadonlySet<string> = new Set([
     "obj_cycleanim",
     "obj_waitanimfinished",
     "obj_setanimcyclemode",
+    // (round ANIMAUDIT: the skater's own name for Obj_PlayAnim - Zoo's Hippo Plant and London's Fountain Plant, level
+    // scripts that play THUG2's own Beanplant, had no animation in free skate)
+    "playanim",
 ]);
 
 // The skater start scripts a restart node's TriggerScript sends the skater to when it is put there (THPS3's and THUG1's
@@ -2103,12 +2117,13 @@ export class Translator {
     }
 
     thug2ScriptOk(name: number, contexts: Iterable<Context>): boolean {
-        // A THUG2 script run by these contexts' objects: every component it needs (Thug2.scriptNeeds) they have.
+        // A THUG2 script run by these contexts' objects: every component it needs (Thug2.scriptNeeds) one of them has
+        // (anyRunner).
         if (this.provided.has(name)) return true;
         // (this.callArgs: the parameters the calling statement passes - `if GotParam X` branches without X don't count;
         // null: not known, every branch counts)
         // (round PUSHPED: and a branch for another object type than the context's doesn't count - CONTEXT_OBJECT_TYPES)
-        return [...contexts].every((c) =>
+        return anyRunner(contexts, (c) =>
             [...this.thug2.scriptNeeds(name, this.callArgs, undefined, CONTEXT_OBJECT_TYPES[c] ?? null)].every((n) =>
                 n.split("|").some((w) => this.safe[c].has(w)),
             ),
@@ -2141,7 +2156,7 @@ export class Translator {
         toks = withoutFileExtensions(toks, (what) => this.note(what));
         const first = toks[0]!;
         if (first.t === 0x2d && this.objects.size && toks.length > 3 && toks[1]!.t === 0x16 && toks[2]!.t === 0x42) {
-            // (<param>:command - an object the script was handed: checked as a game object's, run while it's alive)
+            // (<param>:command - an object the script was handed: of any kind (HANDED_OBJECTS), run while it's alive)
             if (toks[3]!.t !== 0x16) {
                 this.note("object call form");
                 return null;
@@ -2154,7 +2169,7 @@ export class Translator {
                 const kept = this.command(toks.slice(3), new Set([SKATER]), discover);
                 return kept === null ? null : [...toks.slice(0, 3), ...kept];
             }
-            const kept = this.command(toks.slice(3), new Set([OBJECT]), discover);
+            const kept = this.command(toks.slice(3), HANDED_OBJECTS, discover);
             if (kept === null) return null;
             this.guard = toks.slice(0, 2);
             this.guardById = true;
@@ -2328,16 +2343,16 @@ export class Translator {
                 this.note(`left out: ${this.text(value.name()!)}`);
                 return null;
             }
-            for (const context of contexts) {
+            const v = value.name()!;
+            const ok = [...contexts].map((context) => {
                 const runs = runner === "same" ? context : runner;
-                const v = value.name()!;
-                const ok = discover
+                return discover
                     ? this.require(v, runs)
                     : this.scriptAvailable(v) && (!this.thug2.scripts.has(v) || this.thug2ScriptOk(v, [runs]));
-                if (!ok) {
-                    this.note(`script not available: ${this.text(v)}`);
-                    return null;
-                }
+            });
+            if (ok.length && !ok.includes(true)) {
+                this.note(`script not available: ${this.text(v)}`);
+                return null;
             }
         }
         // the command itself
@@ -2363,11 +2378,11 @@ export class Translator {
         } else if (this.thug2.members.has(name)) {
             // (a table member: its component; one by name: any of the components that take it)
             const who = this.thug2.members.get(name)!;
-            if (![...contexts].every((c) => who.some((w) => this.safe[c].has(w)) || this.byName[c].has(text))) {
+            if (!anyRunner(contexts, (c) => who.some((w) => this.safe[c].has(w)) || this.byName[c].has(text))) {
                 this.note(`member of ${who.length ? who.join("/") : "no converted object"}: ${this.text(name)}`);
                 return null;
             }
-        } else if ([...contexts].every((c) => this.byName[c].has(text))) {
+        } else if (anyRunner(contexts, (c) => this.byName[c].has(text))) {
             // (run by the object itself by name)
         } else {
             this.note(`not in THUG2: ${this.text(name)}`);
@@ -2508,6 +2523,10 @@ export class Translator {
     skaterAnimation(text: string, toks: readonly Tok[], contexts: ReadonlySet<Context>): boolean {
         if (!SKATER_ANIM_COMMANDS.has(text) || contexts.size === 0 || ![...contexts].every((c) => c === SKATER))
             return false;
+        // (round ANIMAUDIT: a career's skater has every clip of its own game, by the game's names - the skater layer's
+        // animation set. They were checked against THUG2's: the skaters of THPS3's competitions lost all they play while
+        // waiting, being judged and on the podium - SitIdle, StandRaiseBoard, BoardClap)
+        if (this.skaterLayer) return true;
         for (let k = 1; k < toks.length; k++) {
             const t = toks[k]!;
             if (t.t === 0x2d) return false; // (a local)

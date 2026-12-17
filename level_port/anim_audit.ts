@@ -19,6 +19,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { helpFromHeader, isMain, print, runMain } from "../lib/cli.ts";
+import { pathRunners } from "./path_spawns.ts";
 import { checksum, Name, type QbValue, Struct } from "./qb.ts";
 import * as sp from "./script_port.ts";
 import { SOURCE_CLIP_KINDS, THUG2_CLIPS } from "./skater_clips.ts";
@@ -306,6 +307,147 @@ export function notLoaded(ported: readonly sp.Source[], loaded: ReadonlySet<numb
     return out;
 }
 
+// The clips a person's or animal's scripts play - its TriggerScript, its path's, what they call, THUG2's own scripts too
+// - that its own animation sets (AnimName, Extra_Anims) don't load, though another object's do: it holds its pose.
+// Not a loss: one the source game hadn't loaded for it either (`source`: the level's own files and the shared ones) - men
+// and women share scripts, each branch naming its own sex's clips.
+export function notInSet(
+    ported: readonly sp.Source[],
+    thug2: Pick<sp.Thug2, "scriptBody" | "scriptName" | "animLoads">,
+    source: readonly sp.Source[] = [],
+): Finding[] {
+    const sourceHad = sourceClips(source);
+    const desc = checksum("descChecksum");
+    const names = new Map<number, string>();
+    const bodies = new Map<number, readonly sp.Tok[]>();
+    const nodes = new Map<number, Struct>();
+    let array: QbValue[] = [];
+    const common = new Map<number, Struct>();
+    for (const s of [...ported].reverse()) {
+        for (const [k, v] of s.names) names.set(k, v);
+        for (const [k, v] of s.scripts) bodies.set(k, v);
+        for (const [k, v] of s.globals) if (v instanceof Struct) common.set(k, v);
+    }
+    const get = (n: Struct, key: string): QbValue | undefined => {
+        const v = n.get(key);
+        if (v !== undefined) return v;
+        for (const [k, part] of n.entries)
+            if (k === null && part instanceof Name) {
+                const shared = common.get(part.value)?.get(key);
+                if (shared !== undefined) return shared;
+            }
+        return undefined;
+    };
+    for (const s of [...ported].reverse())
+        for (const [, v] of s.globals)
+            if (Array.isArray(v) && v[0] instanceof Struct && v[0].get("Name") instanceof Name) {
+                array = v;
+                for (const n of v)
+                    if (n instanceof Struct && n.get("Name") instanceof Name)
+                        nodes.set((n.get("Name") as Name).value, n);
+            }
+    const text = (n: number): string => names.get(n) ?? thug2.scriptName(n) ?? `#${n.toString(16).padStart(8, "0")}`;
+    const whole = array.map((n) =>
+        n instanceof Struct && get(n, "Class") !== undefined
+            ? new Struct([...n.entries, [new Name(checksum("Class")), get(n, "Class")!]])
+            : n,
+    );
+    const onPath = new Map<number, number[]>();
+    for (const [object, script] of pathRunners(whole, names))
+        onPath.set(object, [...(onPath.get(object) ?? []), script]);
+    const out: Finding[] = [];
+    for (const [name, node] of nodes) {
+        const sets = ["AnimName", "Extra_Anims"].map((k) => get(node, k)).filter((v) => v instanceof Name);
+        const trigger = get(node, "TriggerScript");
+        if (!sets.length || !(trigger instanceof Name)) continue;
+        const loaded = new Set<number>();
+        for (const set of sets) {
+            for (const clip of thug2.animLoads.get(set.value) ?? []) loaded.add(clip);
+            bodies.get(set.value)?.forEach((t, k, body) => {
+                const clip = t.name() === desc ? body[k + 2]?.name() : null;
+                if (clip !== null && clip !== undefined) loaded.add(clip);
+            });
+        }
+        if (!loaded.size) continue; // (a set none of these files holds: script_check.ts)
+        const seen = new Set<number>();
+        const todo = [trigger.value, ...(onPath.get(name) ?? [])];
+        while (todo.length) {
+            const script = todo.pop()!;
+            const body = seen.has(script) ? undefined : (bodies.get(script) ?? thug2.scriptBody(script));
+            seen.add(script);
+            if (body === undefined) continue;
+            for (const clip of clipsOf(ownStatements(body), text).keys()) {
+                if (clip.startsWith("<")) continue;
+                const n = clip.startsWith("#") ? parseInt(clip.slice(1), 16) : checksum(clip);
+                if (!loaded.has(n) && sourceHad(name, n) !== false)
+                    out.push({ kind: "not loaded", script: text(script), clip, detail: text(name) });
+            }
+            body.forEach((t, k) => {
+                const n = t.name();
+                const before = body[k - 1];
+                if (
+                    n !== null &&
+                    (before === undefined ||
+                        sp.EOL.includes(before.t) ||
+                        before.t === 0x2e ||
+                        sp.RANDOMS.includes(before.t) ||
+                        RUNS_ON_ITSELF.has(before.name() ?? 0))
+                )
+                    todo.push(n);
+            });
+        }
+    }
+    return out;
+}
+// A script's statements on its own object: not `<object>:<command>`.
+function ownStatements(body: readonly sp.Tok[]): sp.Tok[] {
+    const out: sp.Tok[] = [];
+    let line: sp.Tok[] = [];
+    const end = (): void => {
+        if (!line.slice(0, 3).some((t) => t.t === 0x42)) out.push(...line);
+        line = [];
+    };
+    for (const t of body) {
+        line.push(t);
+        if (sp.EOL.includes(t.t)) end();
+    }
+    end();
+    return out;
+}
+
+// Whether the source game had a clip loaded for one of its objects (node name, clip): every set it loads under the
+// reference the object's AnimName / Extra_Anims sets have. undefined: not known (no such sets in its files).
+function sourceClips(source: readonly sp.Source[]): (node: number, clip: number) => boolean | undefined {
+    const desc = checksum("descChecksum");
+    const loads = new Map<number, { ref: number; clips: Set<number> }>();
+    const nodes = new Map<number, Struct>();
+    for (const s of source) {
+        for (const [script, body] of s.scripts) {
+            let ref = script;
+            const clips = new Set<number>();
+            body.forEach((t, k) => {
+                const n = body[k + 1]?.name();
+                if (t.name() === checksum("SetReferenceChecksum") && n) ref = n;
+                const clip = t.name() === desc ? body[k + 2]?.name() : null;
+                if (clip) clips.add(clip);
+            });
+            if (clips.size) loads.set(script, { ref, clips });
+        }
+        for (const [, v] of s.globals)
+            for (const n of Array.isArray(v) ? v : [])
+                if (n instanceof Struct && n.get("Name") instanceof Name) nodes.set((n.get("Name") as Name).value, n);
+    }
+    return (node, clip) => {
+        const sets = ["AnimName", "Extra_Anims"]
+            .map((k) => nodes.get(node)?.get(k))
+            .flatMap((v) => (v instanceof Name ? (loads.get(v.value) ?? []) : []));
+        if (!sets.length) return undefined;
+        const refs = new Set(sets.map((set) => set.ref));
+        return [...loads.values()].some((set) => refs.has(set.ref) && set.clips.has(clip));
+    };
+}
+const RUNS_ON_ITSELF = new Set(["goto", "GotoPreserveParams", "Obj_SpawnScript", "Obj_SwitchScript"].map(checksum));
+
 // The clips of a source game's skater, by its animation files (anims\skater...\<clip>ska.dat, skater_m_<clip>.ska).
 export function skaterClips(anims: string): Set<number> {
     const out = new Set<number>();
@@ -381,7 +523,8 @@ function main(argv: string[]): number {
             ),
     );
     const thug2 = options.get("--thug2")?.[0];
-    const game = thug2 === undefined ? null : new sp.Thug2(thug2).anims;
+    const engine = thug2 === undefined ? null : new sp.Thug2(thug2);
+    const game = engine?.anims ?? null;
     const careerClips = game === null ? null : new Set([...game, ...skaterClips(sourceFolder("anims"))]);
     const careers = path.join(out, "careers");
     for (const f of fs.existsSync(careers) ? fs.readdirSync(careers) : [])
@@ -394,9 +537,14 @@ function main(argv: string[]): number {
     for (const name of fs.readdirSync(path.join(out, "levels")).sort()) {
         const folder = path.join(out, "levels", name);
         const free = path.join(folder, `${name}.qb`);
-        const from = sourceLevels.get(name.toLowerCase());
+        // (a level whose name THUG2 has too is converted as <game>_<name>)
+        const from =
+            sourceLevels.get(name.toLowerCase()) ?? sourceLevels.get(name.toLowerCase().replace(/^[^_]+_/, ""));
         if (!fs.existsSync(free) || (levels.length > 0 && !levels.includes(name.toLowerCase()))) continue;
-        if (from === undefined) continue; // (a level of ours)
+        if (from === undefined) {
+            print(`${name}: not looked at - no level of the source game's`);
+            continue;
+        }
         const own = readAll(qbFiles(from), false);
         const level = readAll([free], true);
         const career = readAll([path.join(folder, `${name}_career.qb`)].filter(fs.existsSync), true);
@@ -407,6 +555,7 @@ function main(argv: string[]): number {
             const found = [
                 ...lostClips(own, shared, ported, pre, mode === name ? undefined : new Set(level)),
                 ...(game === null || careerClips === null ? [] : notLoaded(ported, mode === name ? game : careerClips)),
+                ...(engine === null ? [] : notInSet(ported, engine, [...shared, ...own])),
                 ...(mode === name ? missingFiles(ported, (f) => files.has(f.replaceAll("\\", "/").toLowerCase())) : []),
             ];
             for (const f of found) {

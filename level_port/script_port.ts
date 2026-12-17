@@ -873,6 +873,11 @@ function startupValue(tok: Tok): qb.QbValue | null {
 
 export const scopedGlobalName = (game: string, name: string): string => `${game}_global_${name}`;
 
+// (commands whose first argument is a script they run on the object)
+const HANDS_TO_SCRIPT: ReadonlySet<number> = new Set(
+    ["goto", "GotoPreserveParams", "Obj_SpawnScript", "Obj_SwitchScript"].map(checksum),
+);
+
 export class Thug2 {
     static readonly CFUNC_TABLE = 0x67f3a0;
     static readonly CFUNC_COUNT = 0x4e6;
@@ -936,6 +941,38 @@ export class Thug2 {
             this.scriptBodies = bodies;
         }
         return this.scriptBodies.get(name);
+    }
+
+    // (round ANIMAUDIT) THUG2's own scripts that `bodies` run, and those run in turn: a level's scripts call some of
+    // the source game's shared scripts THUG2 kept (Ped_Idle01, Ped_WalkToNextNode01...) by name, and what those play
+    // must be loaded as well. `own`: the scripts the port defines (not THUG2's then).
+    calledScripts(
+        bodies: Iterable<readonly AnimToken[]>,
+        own: (name: number) => boolean = () => false,
+    ): Map<number, readonly Tok[]> {
+        const out = new Map<number, readonly Tok[]>();
+        const todo = [...bodies];
+        while (todo.length) {
+            const body = todo.pop()!;
+            body.forEach((t, k) => {
+                if (t.t !== 0x16) return;
+                const name = u32(t.p);
+                if (own(name) || out.has(name)) return;
+                const before = body[k - 1];
+                const command =
+                    before === undefined ||
+                    EOL.includes(before.t) ||
+                    before.t === 0x42 ||
+                    before.t === 0x2e ||
+                    RANDOMS.includes(before.t) ||
+                    (before.t === 0x16 && HANDS_TO_SCRIPT.has(u32(before.p)));
+                const called = command ? this.scriptBody(name) : undefined;
+                if (called === undefined) return;
+                out.set(name, called);
+                todo.push(called);
+            });
+        }
+        return out;
     }
 
     // (round FREEANIMS3, port decision D-119) THUG2's skating move set: the states of THUG2's skater that keep it skating

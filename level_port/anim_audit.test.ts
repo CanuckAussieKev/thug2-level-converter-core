@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clipsOf, lostClips, notLoaded, startable } from "./anim_audit.ts";
+import { clipsOf, lostClips, notInSet, notLoaded, startable } from "./anim_audit.ts";
 import { checksum, Name, type QbValue, Struct } from "./qb.ts";
 import { Source, Tok } from "./script_port.ts";
 
@@ -84,4 +84,24 @@ test("notLoaded: a clip no animation set loads", () => {
         ["lie"],
     );
     assert.equal(notLoaded([port], new Set([id("Lie")])).length, 0);
+});
+
+test("notInSet: a clip another set loads, in a script THUG2 kept, for the object that calls it", () => {
+    const ped = node("Pedestrian", "Ped1", "A", "CreatedAtStart");
+    ped.entries.push([nm("AnimName"), nm("men")]);
+    const port = file(
+        "a.qb",
+        { A: "Shared_Idle", men: "LoadAnim descChecksum = Walk", women: "LoadAnim descChecksum = Lie" },
+        [ped],
+    );
+    const shared = body("Obj_PlayAnim Anim = Walk \n Obj_PlayAnim Anim = Lie");
+    const thug2 = {
+        scriptBody: (n: number) => (n === id("Shared_Idle") ? shared : undefined),
+        scriptName: (n: number) => names.get(n),
+        animLoads: new Map<number, Set<number>>(),
+    };
+    assert.deepEqual(
+        notInSet([port], thug2).map((f) => [f.script, f.clip, f.detail]),
+        [["Shared_Idle", "lie", "Ped1"]],
+    );
 });

@@ -1037,3 +1037,14 @@ test("FREEANIMS3: THUG2's skating move set stays THUG2's; the source's bails and
     assert.equal(tr.ownState(checksum("Land")), null);
     assert.equal(tr.ownState(checksum("FlailHitWall")), checksum("thps4_FlailHitWall"));
 });
+
+test("anyRunner: a command of a script several kinds of object share stays when one of them has it", () => {
+    const tr = memberTranslator();
+    const kept = (...contexts: sp.Context[]): boolean =>
+        tr.command([name("OnGround")], new Set(contexts), false) !== null;
+    // (OnGround: the skater's alone)
+    assert.equal(kept(sp.SKATER), true);
+    assert.equal(kept(sp.SKATER, sp.OBJECT), true);
+    assert.equal(kept(sp.OBJECT), false);
+    assert.equal(kept(sp.OBJECT, sp.PED), false);
+});

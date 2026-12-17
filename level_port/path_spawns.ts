@@ -15,6 +15,7 @@
 //   pathScript     the script a waypoint runs on what arrives at it, whichever of the two keys names it (round SEALEND:
 //                  THPS3's, THPS4's and THUG2's engines read them alike - SpawnObjScript, else SwitchObjScript, each with
 //                  the node's params; every reader of a waypoint's script asks here, so no key is forgotten again)
+//   pathRunners    [object, script] for each object whose path leads through a waypoint with a path script
 //   planSpawns     per waypoint with a path script: the (script, context) pairs the translator must bring along and
 //                  the waypoints whose keys go (nothing is changed - a converter that runs the translator twice plans
 //                  each pass)
@@ -106,6 +107,37 @@ export interface SpawnPlan {
     kept: number;
 }
 
+// [object, script]: each waypoint's path script (SpawnObjScript, SwitchObjScript) with the objects (not waypoints)
+// whose Links lead along a path through it.
+export function pathRunners(array: readonly QbValue[], names: ReadonlyMap<number, string>): [number, number][] {
+    const out: [number, number][] = [];
+    const linksOf = (n: Struct): number[] => {
+        const links = n.get("Links");
+        return Array.isArray(links) ? links.filter((v): v is number => typeof v === "number") : [];
+    };
+    const isWaypoint = (i: number): boolean => {
+        const n = array[i];
+        return n instanceof Struct && nodes.classOf(n, names) === "waypoint";
+    };
+    for (const n of array) {
+        if (!(n instanceof Struct) || nodes.classOf(n, names) === "waypoint") continue;
+        const object = n.get("Name");
+        if (!(object instanceof Name)) continue;
+        const seen = new Set<number>();
+        const todo = linksOf(n).filter(isWaypoint);
+        while (todo.length) {
+            const i = todo.pop()!;
+            if (seen.has(i)) continue;
+            seen.add(i);
+            const waypoint = array[i] as Struct;
+            const script = pathScript(waypoint);
+            if (script !== null) out.push([object.value, script.value]);
+            todo.push(...linksOf(waypoint).filter(isWaypoint));
+        }
+    }
+    return out;
+}
+
 /**
  * The plan for `array` (a node array whose Links are indices into it). `usable(script, context)`: the script can run
  * on such an object (script_port: THUG2's with the components its commands need, or one the port brings along).
@@ -118,16 +150,32 @@ export function planSpawns(
     contexts: ReadonlyMap<number, ReadonlySet<Context>> = pathContexts(array, names),
 ): SpawnPlan {
     const plan: SpawnPlan = { roots: [], drop: new Set(), kept: 0 };
+    const walkers = (node: Struct): ReadonlySet<Context> | undefined => {
+        const name = node.get("Name");
+        const who = name instanceof Name ? contexts.get(name.value) : undefined;
+        return who?.size ? who : undefined;
+    };
+    // (round ANIMAUDIT) who runs each path script at the waypoints whose walkers are known
+    const runners = new Map<number, Set<Context>>();
     for (const node of array) {
         if (!(node instanceof Struct) || nodes.classOf(node, names) !== "waypoint") continue;
         const script = pathScript(node);
         if (script === null) continue;
-        const name = node.get("Name");
-        const who = name instanceof Name ? contexts.get(name.value) : undefined;
-        // (no walker with a Link to it: a script starts an object along the path - an object of the made kind)
-        const list: Context[] = who?.size ? [...who] : [OBJECT];
-        if (list.every((c) => usable(script.value, c))) {
-            for (const c of list) plan.roots.push([script.value, c]);
+        for (const c of walkers(node) ?? [])
+            runners.set(script.value, (runners.get(script.value) ?? new Set<Context>()).add(c));
+    }
+    for (const node of array) {
+        if (!(node instanceof Struct) || nodes.classOf(node, names) !== "waypoint") continue;
+        const script = pathScript(node);
+        if (script === null) continue;
+        // (no walker with a Link to it: a script sends an object there - the kinds that run the waypoint's script
+        // elsewhere, else an object of the made kind. Taken for the made kind always, Cruise Ship's unlinked loungers
+        // made every script its people share one an object without animations runs too)
+        const list: Context[] = [...(walkers(node) ?? runners.get(script.value) ?? [OBJECT])];
+        // (round ANIMAUDIT: kept when one of them can run it, for those - script_port's anyRunner)
+        const able = list.filter((c) => usable(script.value, c));
+        if (able.length) {
+            for (const c of able) plan.roots.push([script.value, c]);
             plan.kept += 1;
         } else {
             plan.drop.add(node);

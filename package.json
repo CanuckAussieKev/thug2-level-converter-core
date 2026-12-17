@@ -88,6 +88,14 @@
       "types": "./level_port/ped_rigs.ts",
       "default": "./level_port/ped_rigs.js"
     },
+    "./level_port/bouncy_object.ts": {
+      "types": "./level_port/bouncy_object.ts",
+      "default": "./level_port/bouncy_object.js"
+    },
+    "./level_port/source_rewrites.ts": {
+      "types": "./level_port/source_rewrites.ts",
+      "default": "./level_port/source_rewrites.js"
+    },
     "./level_port/path_spawns.ts": {
       "types": "./level_port/path_spawns.ts",
       "default": "./level_port/path_spawns.js"

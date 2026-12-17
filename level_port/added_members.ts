@@ -15,6 +15,13 @@ export const ADDED_MEMBERS: readonly (readonly [string, readonly string[]])[] = 
     ["Obj_VarGT", ["object"]],
     ["Obj_VarLT", ["object"]],
     ["Obj_VarPrint", ["object"]],
+    // (round GOALSWEEP: the rest of THPS4's - Obj_VarGE is the Zoo's egg game's)
+    ["Obj_VarGE", ["object"]],
+    ["Obj_VarLE", ["object"]],
+    ["Obj_VarNE", ["object"]],
+    ["Obj_VarSub", ["object"]],
+    ["Obj_VarAND", ["object"]],
+    ["Obj_VarPrintf", ["object"]],
     // (round BATCH12) THPS3's Obj_SetGroundOffset - its vehicle scripts' (Los Angeles' cars): the model drawn that far
     // along the object's up axis (the decomp's src/engine/objects/model_component_members.cpp; THPS3.exe 0x0048E551).
     ["Obj_SetGroundOffset", ["model"]],

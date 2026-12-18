@@ -44,6 +44,18 @@
       "types": "./level_port/anim_audit.ts",
       "default": "./level_port/anim_audit.js"
     },
+    "./level_port/death_sound_audit.ts": {
+      "types": "./level_port/death_sound_audit.ts",
+      "default": "./level_port/death_sound_audit.js"
+    },
+    "./level_port/perm_sounds.ts": {
+      "types": "./level_port/perm_sounds.ts",
+      "default": "./level_port/perm_sounds.js"
+    },
+    "./level_port/sound_clash.ts": {
+      "types": "./level_port/sound_clash.ts",
+      "default": "./level_port/sound_clash.js"
+    },
     "./level_port/drop_audit.ts": {
       "types": "./level_port/drop_audit.ts",
       "default": "./level_port/drop_audit.js"
@@ -299,6 +311,7 @@
     "level_port/compare_nodes.ts",
     "level_port/components.ts",
     "level_port/anim_audit.ts",
+    "level_port/death_sound_audit.ts",
     "level_port/drop_audit.ts",
     "level_port/layer_check.ts",
     "level_port/ped_rig_check.ts",

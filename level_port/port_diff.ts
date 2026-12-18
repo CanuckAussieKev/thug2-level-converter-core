@@ -149,7 +149,11 @@ export interface Hunk {
 // A change's patterns: a statement left out ("- <command>") or added ("+ <command>"); in statements written another way,
 // each run of words lost and gained ("~ <command>: <lost> => <gained>"), a literal - a number, a string - by its kind (the
 // place's value, not the change's).
-export function patterns(before: readonly string[][], after: readonly string[][]): string[] {
+export function patterns(
+    before: readonly string[][],
+    after: readonly string[][],
+    objects: ReadonlySet<string> = new Set(),
+): string[] {
     if (after.length === 0) return before.map((s) => `- ${command(s)}`);
     if (before.length === 0) return after.map((s) => `+ ${command(s)}`);
     const kind = (w: string): string => (NUMBER.test(w) ? "<number>" : w.startsWith('"') ? "<text>" : w);
@@ -163,21 +167,69 @@ export function patterns(before: readonly string[][], after: readonly string[][]
             )
             // (a list's items are the place's: the list, by its kind)
             .replace(/\[ [^[\]]* \]/g, "[...]");
+    // (a name the change only renames for its place - THPS3's panel_message_xtocontinue as the port's
+    // style_panel_message_xtocontinue - is the place's, not the change's: a lost name some word of the port's statements
+    // holds, and a gained one holding a word of the source's, are left out of the pattern; a statement's command never)
+    const commands = new Set([...before, ...after].map(command));
+    const name = (w: string): boolean => /^[a-z_][a-z0-9_]{3,}$/.test(w) && !commands.has(w);
+    const beforeNames = [...new Set(before.flat().filter(name))];
+    const afterNames = [...new Set(after.flat().filter(name))];
+    const own = ([lost, gained]: [string[], string[]]): [string[], string[]] => [
+        lost.filter((w) => !(name(w) && afterNames.some((n) => n.includes(w)))),
+        gained.filter((w) => !(name(w) && beforeNames.some((n) => w.includes(n)))),
+    ];
     const out: string[] = [];
+    const push = (head: readonly string[], gap: [string[], string[]]): void => {
+        // (one of the level's objects, given: by its kind - which one is the place's)
+        const [lost, gained] = own(gap).map((run) => run.map((w) => (objects.has(w) ? "<node>" : w))) as [
+            string[],
+            string[],
+        ];
+        if (lost.some((w) => w !== "/") || gained.some((w) => w !== "/"))
+            out.push(`~ ${command(head)}: ${words(lost)} => ${words(gained)}`);
+    };
+    // (a statement's shape: its words, a name given as a value the place's - `<name>` - where the other side has it
+    // too, as itself or in a longer name or a string (THPS3's "Particle_PourFire" as particle_pourfire, prefix="lowarea_" as
+    // lowarea_26): a value the change gives another name stays, as SkaterInRadius => ObjectInRadius. Numbers kept where
+    // `numbers`)
+    const bare = (w: string): string => (w.startsWith('"') ? w.slice(1, -1).toLowerCase() : w);
+    const shape = (st: readonly string[], other: readonly string[], numbers: boolean): string => {
+        const there = other.map(bare).filter((y) => y.length >= 4);
+        const w = st.map((x, k) =>
+            k > 0 && st[k - 1] === "=" && name(x)
+                ? there.some((y) => y.includes(x) || x.includes(y))
+                    ? "<name>"
+                    : objects.has(x)
+                      ? "<node>"
+                      : x
+                : x,
+        );
+        return numbers ? w.map((x) => (x.startsWith('"') ? "<text>" : x)).join(" ") : words(w);
+    };
     if (before.length === after.length) {
-        for (let k = 0; k < before.length; k++)
-            for (const [lost, gained] of gaps(before[k]!, after[k]!))
-                out.push(`~ ${command(before[k]!)}: ${words(lost)} => ${words(gained)}`);
-        return out;
+        for (let k = 0; k < before.length; k++) {
+            // (a statement written with another command: the two whole, by their shapes - what each value became is
+            // in it, `visible = 0` as Invisible)
+            if (command(before[k]!) !== command(after[k]!))
+                out.push(`~ ${shape(before[k]!, after[k]!, true)} => ${shape(after[k]!, before[k]!, true)}`);
+            else for (const gap of gaps(before[k]!, after[k]!)) push(before[k]!, gap);
+        }
+        return [...new Set(out)];
     }
-    const a = before.flatMap((s) => [...s, "/"]);
-    const b = after.flatMap((s) => [...s, "/"]);
-    for (const [lost, gained] of gaps(a, b)) out.push(`~ ${command(before[0]!)}: ${words(lost)} => ${words(gained)}`);
+    // (statements added or taken away in a run - THPS3's `Create prefix=` as a Create of each object it names, a `Kill`
+    // as the no-hide helpers -: each side by its statements' shapes, the values the place's, a shape once)
+    const shapes = (side: readonly string[][], other: readonly string[][]): string =>
+        [...new Set(side.map((st) => shape(st, other.flat(), false)))].join(" / ");
+    out.push(`~ ${shapes(before, after)} => ${shapes(after, before)}`);
     return out;
 }
 
 // The changes from the source's script to the port's, each with its patterns.
-export function diff(source: readonly string[][], port: readonly string[][]): Hunk[] {
+export function diff(
+    source: readonly string[][],
+    port: readonly string[][],
+    objects: ReadonlySet<string> = new Set(),
+): Hunk[] {
     const line = (s: readonly string[]): string => s.join(" ");
     const a = source.map(line);
     const b = port.map(line);
@@ -189,7 +241,7 @@ export function diff(source: readonly string[][], port: readonly string[][]): Hu
             out.push({
                 before: a.slice(i, ki),
                 after: b.slice(j, kj),
-                patterns: patterns(source.slice(i, ki), port.slice(j, kj)),
+                patterns: patterns(source.slice(i, ki), port.slice(j, kj), objects),
             });
         i = ki + 1;
         j = kj + 1;
@@ -280,6 +332,8 @@ export interface Found {
 export type Expected = Record<string, string>;
 
 const EXAMPLES = 4;
+// (the reviewed file's keys that are rules, kept by --write whatever was found)
+const FACT = /^(?:re|rename|added|removed):/;
 
 // The changes from `source` to `port` (one script, at `where`) added to `found`.
 export function record(
@@ -288,8 +342,9 @@ export function record(
     source: Body,
     port: Body,
     word: (name: number) => string,
+    objects: ReadonlySet<string> = new Set(),
 ): void {
-    for (const hunk of diff(statements(source, word), statements(port, word)))
+    for (const hunk of diff(statements(source, word), statements(port, word), objects))
         for (const p of new Set(hunk.patterns)) {
             const f = found.get(p) ?? { count: 0, scripts: new Set(), examples: [] };
             f.count += 1;
@@ -300,12 +355,52 @@ export function record(
         }
 }
 
-// The reason `expected` gives a pattern: its own, else the first `re:` key's that matches it.
+// The reason `expected` gives a pattern: its own, else the first `re:` key's that matches it, else - for a change of
+// words - the reviewed facts it is made of: `rename:<source's word>=<port's word>` (a command or value the port writes
+// another way), `added:<expression>` (a statement the port adds, by a rule) and `removed:<expression>` (one it leaves
+// out): a change that is only those, the source's statements with the renames being the port's once the added and
+// removed ones are put aside, is reviewed by their reasons.
 export function reason(expected: Expected, p: string): string | undefined {
     if (expected[p] !== undefined) return expected[p];
     for (const [key, why] of Object.entries(expected))
         if (key.startsWith("re:") && new RegExp(key.slice(3)).test(p)) return why;
-    return undefined;
+    const m = /^~ (?:\S+: )?(.*) => (.*)$/.exec(p);
+    if (m === null) return undefined;
+    const used = new Set<string>();
+    const renames = new Map<string, string>();
+    const rules = (kind: string): [RegExp, string][] =>
+        Object.entries(expected)
+            .filter(([key]) => key.startsWith(`${kind}:`))
+            .map(([key, why]) => [new RegExp(`^(?:${key.slice(kind.length + 1)})$`), why]);
+    for (const [key, why] of Object.entries(expected)) {
+        const r = /^rename:([^=]+)=(.*)$/.exec(key);
+        if (r !== null) renames.set(r[1]!, `${r[2]!}\u0000${why}`);
+    }
+    const keep = (side: string, drop: [RegExp, string][]): string[] =>
+        side
+            .split(" / ")
+            .map((st) => st.trim())
+            .filter((st) => {
+                if (st === "") return false;
+                const hit = drop.find(([re]) => re.test(st));
+                if (hit !== undefined) used.add(hit[1]);
+                return hit === undefined;
+            });
+    const before = keep(m[1]!, rules("removed")).map((st) =>
+        st
+            .split(" ")
+            .map((w) => {
+                const to = renames.get(w);
+                if (to === undefined) return w;
+                const [word, why] = to.split("\u0000") as [string, string];
+                used.add(why);
+                return word;
+            })
+            .join(" ")
+            .trim(),
+    );
+    const after = keep(m[2]!, rules("added"));
+    return before.join(" / ") === after.join(" / ") && used.size > 0 ? [...used].join(" ") : undefined;
 }
 
 // Every pattern with its count, reason and places, as Markdown.
@@ -349,7 +444,7 @@ export function review(
     const rows = [...found].sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1));
     if (options.write !== undefined) {
         const made: Expected = {};
-        for (const [key, why] of Object.entries(expected)) if (key.startsWith("re:")) made[key] = why;
+        for (const [key, why] of Object.entries(expected)) if (FACT.test(key)) made[key] = why;
         for (const [p] of [...rows].sort((a, b) => (a[0] < b[0] ? -1 : 1)))
             if (expected[p] !== undefined || reason(expected, p) === undefined) made[p] = expected[p] ?? "";
         fs.writeFileSync(options.write, `${JSON.stringify(made, null, 4)}\n`);

@@ -73,10 +73,7 @@ test("diff: a statement left out, one added, one written another way - each by i
             [["obj_setexception", "ex", "=", "skaterinradius"]],
             [["obj_setobjectexception", "ex", "=", "objectinradius"]],
         )[0]!.patterns,
-        [
-            "~ obj_setexception: obj_setexception => obj_setobjectexception",
-            "~ obj_setexception: skaterinradius => objectinradius",
-        ],
+        ["~ obj_setexception ex = skaterinradius => obj_setobjectexception ex = objectinradius"],
     );
 });
 

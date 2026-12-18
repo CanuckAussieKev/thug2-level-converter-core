@@ -22,6 +22,8 @@
 // endif`: the original's Create made them again after the other side's Kill; held, they are alive already, and a
 // second Create of a ped or a vehicle would make a second one.
 // Every other statement of the script - the mood - is left as it is, on both sides.
+// What counts as drawn is proxim_cull.ts isDrawnNode: a ghost game object that runs a script (a sound emitter, a counter,
+// a car generator - THPS4 gives them a marker model) is a host, its Kill / Create the switch of what it does: mood, left.
 //
 // A node whose script only shows and hides (proxim_cull.ts verdict: a cull) also holds what its hiding side takes away
 // that no side shows again (THPS3 Tokyo's secret area's light frames): its showing side is the one that stands.

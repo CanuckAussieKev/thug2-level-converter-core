@@ -152,6 +152,37 @@ test("isDrawnNode: a ghost game object is not drawn, a ped and level geometry ar
     assert.equal(isDrawnNode(node([k("Class"), k("LevelGeometry")]), names), true);
 });
 
+test("isDrawnNode: a ghost that runs a script is a host (round NOHIDESND), a ghost that is only a model is drawn", () => {
+    const names = new Map<number, string>(
+        ["Class", "Type", "GameObject", "Ghost", "TriggerScript", "model", "Soundscript"].map((t) => [
+            qb.checksum(t),
+            t,
+        ]),
+    );
+    const node = (...entries: qb.Entry[]) => new qb.Struct(entries);
+    const k = (t: string) => new qb.Name(qb.checksum(t));
+    const marker = "thps4\\stat_point\\thps4_stat_point.mdl";
+    const host = node(
+        [k("Class"), k("GameObject")],
+        [k("Type"), k("Ghost")],
+        [k("model"), marker],
+        [k("TriggerScript"), k("Soundscript")],
+    );
+    assert.equal(isDrawnNode(host, names), false);
+    assert.equal(
+        isDrawnNode(node([k("Class"), k("GameObject")], [k("Type"), k("Ghost")], [k("model"), marker]), names),
+        true,
+    );
+    // (not a ghost: a game object with a model and a script is drawn)
+    assert.equal(
+        isDrawnNode(
+            node([k("Class"), k("GameObject")], [k("model"), marker], [k("TriggerScript"), k("Soundscript")]),
+            names,
+        ),
+        true,
+    );
+});
+
 test("a multiplayer branch is read as one player's game takes it (Airport's baggage)", () => {
     const code = script(
         IF,

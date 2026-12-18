@@ -32,6 +32,10 @@
       "types": "./level_port/career_save.ts",
       "default": "./level_port/career_save.js"
     },
+    "./level_port/career_source.ts": {
+      "types": "./level_port/career_source.ts",
+      "default": "./level_port/career_source.js"
+    },
     "./level_port/col_check.ts": {
       "types": "./level_port/col_check.ts",
       "default": "./level_port/col_check.js"
@@ -311,6 +315,7 @@
     "./package.json": "./package.json"
   },
   "commands": [
+    "level_port/career_source.ts",
     "level_port/col_check.ts",
     "level_port/compare_nodes.ts",
     "level_port/components.ts",

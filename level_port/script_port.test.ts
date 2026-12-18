@@ -671,6 +671,13 @@ test("objectExceptions: an engine whose objects had the exception commands as me
     assert.equal(on.renames.get(checksum("SkaterInRadius")), checksum("ObjectInRadius")); // (RENAMES still)
 });
 
+test("FLAG_RENAMES: THPS4's / THUG1's NoRotation is the decomp's lock flag no_rotate, in every translation", () => {
+    // (the flag the decomp's lock component reads - src/engine/objects/lock_obj.cpp kKeepOrientation 0xD74A6981)
+    assert.equal(checksum(sp.FLAG_RENAMES.NoRotation!), 0xd74a6981);
+    const tr = new sp.Translator([], Object.create(sp.Thug2.prototype) as sp.Thug2, () => true, [], [], new Map(), {});
+    assert.equal(tr.renames.get(checksum("NoRotation")), 0xd74a6981);
+});
+
 test("appendScripts: a renamed command's new name written though the caller's names haven't it", () => {
     const code = Buffer.concat([
         Buffer.from([0x01, 0x16]),

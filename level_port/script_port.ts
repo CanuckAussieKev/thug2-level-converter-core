@@ -430,6 +430,19 @@ export const RENAMES: Readonly<Record<string, string>> = {
     SkaterOutOfAvoidRadius: "ObjectOutofAvoidRadius",
 };
 
+// (round ROCKETARM) A source engine's name for a flag THUG2's engine (the decomp's) has under another name (values
+// anywhere in a statement). Obj_LockToObject's flag that keeps the locked object's own orientation - it goes where the
+// lock puts it (the offset turned by the target) without turning with the target: THPS4.exe reads "NoRotation"
+// (0x004A14BE) into its lock's +0x305 and its lock update puts the object's own matrix back after placing it
+// (0x004A118D); THUG1's the same (THUGPM.exe 0x0043832D into +0x4D, put back at 0x004389B5). THUG2 dropped the flag (its
+// lock always takes the target's orientation); the decomp's engine has THAW's for it, no_rotate
+// (src/engine/objects/lock_obj.h kLockFlagNoRotate). No other source engine names NoRotation, and THUG2's own scripts
+// that pass it (BA, NO) are never translated. Carnival's ferris wheel cars and rocket ride hang upright as the wheel and
+// arm turn; unrenamed they turned with them.
+export const FLAG_RENAMES: Readonly<Record<string, string>> = {
+    NoRotation: "no_rotate",
+};
+
 // (round T4GOALS5; THPS4's since round T4GOALS3) The exception commands of an engine that made them its objects'
 // members (TranslatorOptions.objectExceptions), as the decomp's engine's members that keep the handler on the object
 // (its src/engine/objects/object_exceptions.h; added_members.ts). THUG2's Obj_SetException / Obj_ClearException /
@@ -1740,6 +1753,7 @@ export class Translator {
         );
         const allRenames = {
             ...RENAMES,
+            ...FLAG_RENAMES,
             ...(options.objectExceptions === true ? OBJECT_EXCEPTION_RENAMES : {}),
             ...(options.renames ?? {}),
         };
@@ -3252,6 +3266,7 @@ function portNames(): ReadonlyMap<number, string> {
     portNamesMade ??= new Map(
         [
             ...Object.values(RENAMES),
+            ...Object.values(FLAG_RENAMES),
             ...Object.values(OBJECT_EXCEPTION_RENAMES),
             ...ADDED_MEMBERS.map(([name]) => name),
             // (round FREEANIMS: THUG2's skater clips a brought skater state's are mapped to - skaterClips)

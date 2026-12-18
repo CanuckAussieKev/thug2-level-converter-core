@@ -5,6 +5,7 @@
 // converter's command (THPS4's thps4_levels/port_diff.ts) pairs the scripts and keeps the reviewed patterns with why
 // each is the same as the source's, or isn't.
 
+import * as fs from "node:fs";
 import { checksum, Name, Struct } from "./qb.ts";
 import type { Source, Tok } from "./script_port.ts";
 import { EOL } from "./script_port.ts";
@@ -265,4 +266,98 @@ export function liveScripts(
             }
         }
     return live;
+}
+
+// Every pattern found over the scripts looked at: how many times, in which scripts (<level>:<script>), a few places.
+export interface Found {
+    count: number;
+    scripts: Set<string>;
+    examples: { where: string; before: string[]; after: string[] }[];
+}
+
+// The reviewed patterns: pattern -> why it is the source game's behaviour (or `NOT THE SAME` and what is lost). A key
+// starting `re:` is a regular expression: the patterns it matches share its reason.
+export type Expected = Record<string, string>;
+
+const EXAMPLES = 4;
+
+// The changes from `source` to `port` (one script, at `where`) added to `found`.
+export function record(
+    found: Map<string, Found>,
+    where: string,
+    source: Body,
+    port: Body,
+    word: (name: number) => string,
+): void {
+    for (const hunk of diff(statements(source, word), statements(port, word)))
+        for (const p of new Set(hunk.patterns)) {
+            const f = found.get(p) ?? { count: 0, scripts: new Set(), examples: [] };
+            f.count += 1;
+            f.scripts.add(where);
+            if (f.examples.length < EXAMPLES && !f.examples.some((e) => e.where === where))
+                f.examples.push({ where, before: hunk.before, after: hunk.after });
+            found.set(p, f);
+        }
+}
+
+// The reason `expected` gives a pattern: its own, else the first `re:` key's that matches it.
+export function reason(expected: Expected, p: string): string | undefined {
+    if (expected[p] !== undefined) return expected[p];
+    for (const [key, why] of Object.entries(expected))
+        if (key.startsWith("re:") && new RegExp(key.slice(3)).test(p)) return why;
+    return undefined;
+}
+
+// Every pattern with its count, reason and places, as Markdown.
+export function reportText(title: string, rows: readonly [string, Found][], expected: Expected): string {
+    const out = [
+        `# ${title}`,
+        "",
+        `${rows.length} patterns; ${rows.filter(([p]) => reason(expected, p) === undefined).length} not reviewed (marked NEW).`,
+        "",
+    ];
+    for (const [p, f] of rows) {
+        const why = reason(expected, p);
+        out.push(`## ${why === undefined ? "NEW " : ""}\`${p}\` - ${f.count} in ${f.scripts.size} scripts`);
+        if (why) out.push("", why);
+        out.push("");
+        for (const e of f.examples) {
+            out.push(`${e.where}:`, "```");
+            for (const l of e.before) out.push(`- ${l}`);
+            for (const l of e.after) out.push(`+ ${l}`);
+            out.push("```");
+        }
+        if (f.scripts.size > f.examples.length) {
+            const rest = [...f.scripts].filter((s) => !f.examples.some((e) => e.where === s));
+            out.push(`also: ${rest.slice(0, 30).join(", ")}${rest.length > 30 ? ", ..." : ""}`);
+        }
+        out.push("");
+    }
+    return out.join("\n");
+}
+
+// A converter command's end: `found` against the reviewed file `expected`; `write` makes one of what there is now
+// (keeping the reasons and the `re:` keys), `report` the Markdown. Prints the patterns not reviewed and returns them.
+export function review(
+    found: ReadonlyMap<string, Found>,
+    options: { expected: string; write?: string | undefined; report?: string | undefined; title: string },
+    print: (line: string) => void,
+): [string, Found][] {
+    const expected = fs.existsSync(options.expected)
+        ? (JSON.parse(fs.readFileSync(options.expected, "utf8")) as Expected)
+        : {};
+    const rows = [...found].sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1));
+    if (options.write !== undefined) {
+        const made: Expected = {};
+        for (const [key, why] of Object.entries(expected)) if (key.startsWith("re:")) made[key] = why;
+        for (const [p] of [...rows].sort((a, b) => (a[0] < b[0] ? -1 : 1)))
+            if (expected[p] !== undefined || reason(expected, p) === undefined) made[p] = expected[p] ?? "";
+        fs.writeFileSync(options.write, `${JSON.stringify(made, null, 4)}\n`);
+    }
+    if (options.report !== undefined)
+        fs.writeFileSync(options.report, `${reportText(options.title, rows, expected)}\n`);
+    const fresh = rows.filter(([p]) => reason(expected, p) === undefined);
+    for (const [p, f] of fresh.slice(0, 40))
+        print(`${p}: ${f.count} in ${f.scripts.size} scripts - ${[...f.scripts].slice(0, 4).join(", ")}`);
+    return fresh;
 }

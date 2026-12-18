@@ -260,6 +260,7 @@ export interface NodeHides {
     heldBy: { inside: Set<number>; outside: Set<number> }; // the held nodes each side takes away
     standIn: Set<number>; // (a swap) the far side's version, always hidden
     paired: { inside: Set<number>; outside: Set<number> }; // what each side takes away and the other shows
+    shows: { inside: ReadonlySet<number>; outside: ReadonlySet<number> }; // what each side shows
     mood: { inside: string[]; outside: string[]; always: string[] }; // the other things it does (commands)
     sites: Site[];
 }
@@ -286,7 +287,8 @@ export function readNode(level: LevelCode, p: Proxim): NodeHides {
     }
     const paired = { inside: byInside, outside: byOutside };
     const none = { held: new Set<number>(), heldBy: { inside: new Set<number>(), outside: new Set<number>() } };
-    const base = { node: p.node, script: p.script, mood, sites, paired, standIn: new Set<number>() };
+    const shows = { inside: r.inside.shows, outside: r.outside.shows };
+    const base = { node: p.node, script: p.script, mood, sites, paired, shows, standIn: new Set<number>() };
     if (!r.branches) return { ...base, ...none, kind: "no camera branch" };
     if (!byInside.size && !byOutside.size) return { ...base, ...none, kind: "nothing hidden" };
     if (byInside.size && byOutside.size) {
@@ -351,6 +353,18 @@ export function findHides(level: LevelCode): LevelHides {
     for (const n of nodes) {
         for (const s of n.sites) {
             const all = (set: ReadonlySet<number>): boolean => s.drawn.length > 0 && s.drawn.every((d) => set.has(d));
+            // (round GOALSWEEP: a message on the side that shows what it names takes nothing away - it talks to what is
+            // there, as THPS3 Canada's laughers told to stop laughing once their goal is won; rewritten for net games
+            // only, they laughed on)
+            if (
+                s.kind === "tells" &&
+                s.side !== null &&
+                s.drawn.length > 0 &&
+                s.drawn.every((d) => n.shows[s.side!].has(d))
+            ) {
+                want(s, null);
+                continue;
+            }
             if (s.kind === "hides" || s.kind === "tells") {
                 if (!s.drawn.some((d) => held.has(d))) {
                     want(s, null, n.kind === "unplaced swap" && s.side !== null ? "swap with nothing placed" : "");

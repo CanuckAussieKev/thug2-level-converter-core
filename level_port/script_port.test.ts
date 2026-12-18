@@ -1119,3 +1119,46 @@ test("condition: one asked of an object stays a question to that object (round G
         asked.map((t) => t.name()),
     );
 });
+
+test("an endless loop that lost a statement gets a frame's wait only where its body no longer waits every time round (round SCRIPTDIFF)", () => {
+    const EOL_TOK = tok(0x01);
+    const frames = [name("Wait"), tok(0x17, pack("<i", 1)), name("frames")];
+    const loop = (...body: sp.Tok[][]): sp.Tok[] => [
+        EOL_TOK,
+        tok(0x20),
+        EOL_TOK,
+        ...body.flatMap((s) => [...s, EOL_TOK]),
+        tok(0x21),
+        EOL_TOK,
+    ];
+    const s = Object.create(sp.Source.prototype) as sp.Source;
+    Object.assign(s, {
+        label: "loops.qb",
+        names: new Map(),
+        scripts: new Map([
+            [checksum("Waits"), loop([name("NoSuchCommand")], frames)],
+            [
+                checksum("WaitsInIf"),
+                loop([name("NoSuchCommand")], [tok(0x25), name("GotParam"), name("x")], frames, [tok(0x28)]),
+            ],
+            [checksum("Spins"), loop([name("NoSuchCommand")], [name("Obj_WaitAnimFinished")])],
+        ]),
+        globals: new Map(),
+    });
+    const tr = memberTranslator();
+    const out = new sp.Translator([s], tr.thug2, () => true, [], [], new Map(), { full: true }).run([
+        [checksum("Waits"), sp.NONE],
+        [checksum("WaitsInIf"), sp.NONE],
+        [checksum("Spins"), sp.NONE],
+    ]);
+    const waits = (script: string): number => {
+        const body = out.get(checksum(script))!;
+        const word = Buffer.concat([Buffer.from([0x16]), pack("<I", checksum("Wait"))]);
+        let n = 0;
+        for (let k = body.indexOf(word); k >= 0; k = body.indexOf(word, k + 1)) n += 1;
+        return n;
+    };
+    assert.equal(waits("Waits"), 1); // (its own Wait 1 frames only)
+    assert.equal(waits("WaitsInIf"), 2); // (a Wait inside an if: none added)
+    assert.equal(waits("Spins"), 1); // (the added frame's wait)
+});

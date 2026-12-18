@@ -96,6 +96,11 @@ environment names a file: `THUG2_DROP_AUDIT=<file.jsonl>` (one line per game / l
 level of the games with it set, then `node level_port/drop_audit.ts <after.jsonl> [<before.jsonl>] [--detail <class or
 part>]` prints the counts by game, part (free skate, career, models...) and class, before and after.
 
+`level_port/port_diff.ts` lines a source game's script up with the one the port runs in its place, statement by
+statement (`statements`, `diff`), and reduces each change to its pattern - a statement left out or added, by its command,
+or the words a statement has instead of the source's - so that every kind of change is reviewed once, with every
+script it is in. A converter pairs the scripts and keeps the reviewed patterns (THPS4: `thps4_levels/port_diff.ts`).
+
 ## Using it
 
 A converter (or any project) depends on it from git, pinned to a tagged commit by https, and imports its exports by

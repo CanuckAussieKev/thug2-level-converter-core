@@ -72,6 +72,10 @@
       "types": "./level_port/layouts.ts",
       "default": "./level_port/layouts.js"
     },
+    "./level_port/local_collision.ts": {
+      "types": "./level_port/local_collision.ts",
+      "default": "./level_port/local_collision.js"
+    },
     "./level_port/mips.ts": {
       "types": "./level_port/mips.ts",
       "default": "./level_port/mips.js"

@@ -311,3 +311,30 @@ test("a return: what follows it in its branch never runs", () => {
     assert.equal(audit(lv).oneWay, 0);
     assert.equal(once.kind, "nothing hidden");
 });
+
+test("a message on the side that shows what it names is left as it is; on the side that takes it away, rewritten", () => {
+    // (round GOALSWEEP: THPS3 Canada's laughers - made inside, told to stop laughing there once their goal is won,
+    // told to go outside)
+    const nodes = global("lv_NodeArray", [
+        node("Ped01", ["Class", n("Pedestrian")]),
+        proxim("TRG_Laugh", "TRG_LaughScript"),
+    ]);
+    const file = Buffer.concat([
+        nodes,
+        script(
+            "TRG_LaughScript",
+            ifInside([on("Create", "Ped01"), on("SendFlag", "Ped01")], [on("SendException", "Ped01")]),
+        ),
+        Buffer.from([0x01]),
+        names("lv_NodeArray", "Pedestrian", "ProximNode", "Ped01", "TRG_Laugh"),
+        Buffer.from([0x00]),
+    ]);
+    const h = findHides(readLevel([{ name: "lv.qb", data: file }]));
+    assert.deepEqual(
+        h.rewrites.map((r) => [r.kind, r.command]),
+        [
+            ["create", c("Create")],
+            ["tell", c("SendException")],
+        ],
+    );
+});

@@ -844,6 +844,56 @@ test("killCommands: a global wrapper's sound and death message are the kill's (T
     }
 });
 
+test("killCommands: a sound the source ships is the kill's DeathSound as it is, THUG2's only where it ships none (round GLOBALSFX3)", () => {
+    const { useThug2Sounds, useSourceSounds } = nodesModule;
+    const dir = fs.mkdtempSync(path.join(process.env.TEMP ?? process.env.TMPDIR ?? ".", "sounds-"));
+    try {
+        fs.mkdirSync(path.join(dir, "Data", "sounds", "Shared", "Hits"), { recursive: true });
+        fs.writeFileSync(path.join(dir, "Data", "sounds", "Shared", "Hits", "FallPungee_11.snd"), "");
+        useThug2Sounds(dir);
+        useSourceSounds(["fallpungee"]);
+        const { q, names } = scriptQb(
+            [
+                [
+                    "JS_KillSkater_Tok",
+                    [
+                        [tok(0x25), ...line("Obj_FlagNotSet", "FLAG_SKATER_KILLING")],
+                        line("PlaySound", "FallPungee"),
+                        line("LaunchPanelMessage", "properties", "=", "panel_message_death", "t2f"),
+                        [str("&c1WRONG WAY!")],
+                        [tok(0x2e), str("&c1FOCUS!")],
+                        [...line("SK3_Killskater_Finish", "poopoo", "r", "="), int(150)],
+                        [tok(0x28)],
+                    ],
+                ],
+                ["StreetScript", [line("JS_KillSkater_Tok")]],
+            ],
+            [
+                "Obj_FlagNotSet",
+                "FLAG_SKATER_KILLING",
+                "PlaySound",
+                "FallPungee",
+                "LaunchPanelMessage",
+                "properties",
+                "panel_message_death",
+                "t2f",
+                "SK3_Killskater_Finish",
+                "poopoo",
+                "r",
+            ],
+        );
+        assert.equal(
+            killCommands([q], new Set(), names).get(checksum("StreetScript")),
+            'SK3_KillSkater DeathSound=FallPungee message1="WRONG WAY!" message2="FOCUS!" message3="WRONG WAY!" ' +
+                'message4="FOCUS!" r=150',
+        );
+    } finally {
+        useSourceSounds(null);
+        useThug2Sounds(null);
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 test("killScripts: the source's restart, Bail and GotParam branch kept; a kill on one side of an unknown condition is none", () => {
     const { q, names } = scriptQb(
         [

@@ -189,9 +189,20 @@ export function useThug2Sounds(thug2: string | null): void {
     SOUNDS = sounds;
 }
 
+// (round GLOBALSFX3) The sounds the source game itself ships, by lower-case name: a kill plays the source's own sound
+// where the source has one (as per the original), under the source's name - the converter loads it (and a name THUG2
+// loads at start-up gets its clash-free name in the converter's sound_clash rename). Set by a converter; none: THUG2's.
+let SOURCE_SOUNDS: ReadonlySet<string> | null = null;
+
+export function useSourceSounds(names: Iterable<string> | null): void {
+    SOURCE_SOUNDS = names === null ? null : new Set([...names].map((n) => n.toLowerCase()));
+}
+
 export function thug2Sound(name: string): string | null {
-    // The THUG2 sound a source game's sound name is: the same name, or THUG2's _11 one (THPS3's FallPungee is THUG2's
-    // FallPungee_11, as THUGPRO's Tokyo has it); null when THUG2 has neither always loaded.
+    // The sound a source game's sound name is: the source's own when it ships the file (useSourceSounds: the name as
+    // it is), else the same name in THUG2, or THUG2's _11 one (THPS3's FallPungee is THUG2's FallPungee_11, as
+    // THUGPRO's Tokyo has it); null when THUG2 has neither always loaded.
+    if (SOURCE_SOUNDS?.has(name.toLowerCase())) return name;
     if (SOUNDS === null) return null;
     return SOUNDS.get(name.toLowerCase()) ?? SOUNDS.get(`${name.toLowerCase()}_11`) ?? null;
 }

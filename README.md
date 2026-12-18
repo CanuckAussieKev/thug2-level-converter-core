@@ -90,6 +90,9 @@ without a file. Run it after a converter: `node level_port/anim_audit.ts --sourc
 converter's output> --thug2 <THUG2's game folder>` (THPS4: `--prefix thps4_ --expected thps4_levels/anim_expected.json`);
 exit code 1 when an animation is lost.
 
+`level_port/death_sound_audit.ts` lists the `DeathSound`s of a converter's kills per level with their counts and whether the level
+loads each (`node level_port/death_sound_audit.ts <converter's output>`).
+
 `level_port/drop_audit.ts` counts everything a converter leaves out of a level - each statement a translation drops (by
 its reason: `left out: <command>`, `not in THUG2: <command>`...), the nodes and model nodes not converted - when the
 environment names a file: `THUG2_DROP_AUDIT=<file.jsonl>` (one line per game / level, part and reason). Convert every

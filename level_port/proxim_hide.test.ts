@@ -338,3 +338,39 @@ test("a message on the side that shows what it names is left as it is; on the si
         ],
     );
 });
+
+test("a ghost that hosts a script (a sound emitter with a marker model) is not held: its Kill / Create stay (round NOHIDESND)", () => {
+    const nodes = global("lv_NodeArray", [
+        geometry("Room01"),
+        node(
+            "Sounds01",
+            ["Class", n("GameObject")],
+            ["Type", n("Ghost")],
+            ["model", "thps4\\stat_point\\thps4_stat_point.mdl"],
+            ["TriggerScript", n("Sounds01Script")],
+        ),
+        node("Deck01", ["Class", n("GameObject")], ["Type", n("Ghost")], ["model", "thps4\\board.mdl"]),
+        proxim("TRG_Room", "TRG_RoomScript"),
+    ]);
+    const data = Buffer.concat([
+        nodes,
+        script(
+            "TRG_RoomScript",
+            ifInside(
+                [on("Create", "Room01"), on("Create", "Sounds01"), on("Create", "Deck01")],
+                [on("Kill", "Room01"), on("Kill", "Sounds01"), on("Kill", "Deck01")],
+            ),
+        ),
+        Buffer.from([0x01]),
+        names("lv_NodeArray", "LevelGeometry", "GameObject", "Ghost", "ProximNode", "Room01", "Sounds01", "Deck01"),
+        Buffer.from([0x00]),
+    ]);
+    const lv = readLevel([{ name: "lv.qb", data }]);
+    const h = findHides(lv);
+    const room = h.nodes.find((x) => x.node === c("TRG_Room"))!;
+    // (the geometry and the ghost that is only a model - a skate shop deck - are held; the host is not)
+    assert.deepEqual([...room.held].sort(), [c("Room01"), c("Deck01")].sort());
+    const named = h.rewrites.flatMap((r) => r.named);
+    assert.ok(!named.includes(c("Sounds01")));
+    assert.deepEqual(named.sort(), [c("Room01"), c("Room01"), c("Deck01"), c("Deck01")].sort());
+});

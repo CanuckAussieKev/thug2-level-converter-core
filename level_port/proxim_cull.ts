@@ -52,6 +52,12 @@ export interface NodeView {
 // object with a model (a ghost - model "none" - is a sound's or a script's host, never seen). An occluder's geometry
 // (the node's Occluder flag - THUG1's trp_occlude_* boxes) isn't seen either: it is the engine's occlusion polygon
 // (Create / Kill switch it on and off - the decomp's game/commands/node_object_cfuncs.cpp mark_as_occluder).
+// Round NOHIDESND: a ghost game object that runs a script is a host - THPS4 gives its sound emitters (College's
+// kids, the sorority), its minigame counters, its car generators and its crane a marker model (thps4_stat_point,
+// thps4_goal_combo_b) because its ghosts then all had one, while THUG2 and the other games write model "none". What
+// such a node is for is its script: a Kill / Create / Visible / Invisible of it switches the emitter or controller
+// (the mood of a place: a sound that plays only near the kids), not something drawn. A ghost with a model and no
+// script is only a model (THPS4's skate shop decks) and is drawn.
 export function isDrawnNode(node: qb.Struct, names: ReadonlyMap<number, string>): boolean {
     if (node.hasFlag("Occluder")) return false;
     const cls = node.get("Class");
@@ -59,10 +65,12 @@ export function isDrawnNode(node: qb.Struct, names: ReadonlyMap<number, string>)
     if (["levelgeometry", "levelobject", "pedestrian", "vehicle", "particleobject", "environmentobject"].includes(text))
         return true;
     if (text !== "gameobject") return false;
+    const type = node.get("Type");
+    const ghost = type instanceof qb.Name && (names.get(type.value) ?? "").toLowerCase() === "ghost";
+    if (ghost && (node.get("TriggerScript") ?? node.get("Script")) instanceof qb.Name) return false;
     const model = node.get("Model") ?? node.get("model");
     if (typeof model === "string") return model.toLowerCase() !== "none" && model !== "";
-    const type = node.get("Type");
-    return !(type instanceof qb.Name && (names.get(type.value) ?? "").toLowerCase() === "ghost") && model !== undefined;
+    return !ghost && model !== undefined;
 }
 
 const EOL = new Set([0x01, 0x02]);

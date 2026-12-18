@@ -79,3 +79,36 @@ test("diff: a statement left out, one added, one written another way - each by i
         ],
     );
 });
+
+const words = (...ws: string[]): sp.Tok[] => ws.map((w) => sp.nameTok(checksum(w), 0));
+
+test("liveScripts: what the goals and the objects there at the start run, and what those make", () => {
+    const start = new sp.Tok(0x1b, Buffer.from("TRG_Made\0", "latin1"), 0);
+    const scripts = new Map<number, sp.Tok[]>([
+        [checksum("Lvl_Goals"), words("Goal_Start")],
+        [checksum("Goal_Start"), [start]],
+        [checksum("MadeScript"), words("Deep")],
+        [checksum("Deep"), []],
+        [checksum("NeverAdded"), []],
+        [checksum("WorldScript"), []],
+    ]);
+    const node = (
+        name: string,
+        script: string,
+        atStart: boolean,
+    ): Parameters<typeof portDiff.liveScripts>[2][number] => ({
+        name,
+        script: checksum(script),
+        atStart,
+    });
+    const nodes = [
+        node("trg_made01", "MadeScript", false),
+        node("world", "WorldScript", true),
+        node("cut", "NeverAdded", false),
+    ];
+    const live = portDiff.liveScripts([checksum("Lvl_Goals")], scripts, nodes);
+    assert.deepEqual(
+        [...scripts.keys()].filter((k) => !live.has(k)),
+        [checksum("NeverAdded")],
+    );
+});

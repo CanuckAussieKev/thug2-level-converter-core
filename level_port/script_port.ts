@@ -2810,8 +2810,10 @@ export class Translator {
             items.push(...Translator.tokenItems(toks));
         };
         stmts.forEach((source, n) => {
-            // (round FREEANIMS, D-111: a brought skater state's clips made THUG2's skater's)
-            const st = this.skaterStates.has(name) ? this.skaterClips(source, !discover) : source;
+            // (round FREEANIMS, D-111: a brought skater state's clips made THUG2's skater's - in free skate only: a career's
+            // skater layer plays the source game's own clips, so its states keep their names. Round GOALSWEEP: THPS4's
+            // Junkyard mines and San Francisco's messenger sent the career's skater to Spasmodic with THUG2's spin bail)
+            const st = this.skaterStates.has(name) && !this.skaterLayer ? this.skaterClips(source, !discover) : source;
             const content = st.filter((t) => !EOL.includes(t.t));
             const eol = st.filter((t) => EOL.includes(t.t)).slice(-1);
             const orig = st[0]!.i;

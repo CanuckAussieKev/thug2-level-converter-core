@@ -890,6 +890,56 @@ test("a brought skater state's clips are THUG2's skater's by kind; a clip THUG2'
         if (kind !== null) assert.ok(sp.THUG2_CLIPS[kind].length > 0);
 });
 
+test("a career's skater layer keeps a brought state's own clips (round GOALSWEEP)", () => {
+    // (THPS4's bails.qb Spasmodic, which Junkyard's mines send the career's skater to: `GeneralBail {Anim1 = Spasmodic}`
+    // - free skate's mapping put THUG2's spin bail there, the career's skater plays THPS4's own clip)
+    const EOL_TOK = tok(0x01);
+    const bails = Object.create(sp.Source.prototype) as sp.Source;
+    Object.assign(bails, {
+        label: "bails.qb",
+        names: new Map(),
+        scripts: new Map([
+            [checksum("Spasmodic"), [EOL_TOK, name("PlayAnim"), name("Anim"), tok(0x07), name("Spasmodic"), EOL_TOK]],
+        ]),
+        globals: new Map(),
+    });
+    const [members, tableMembers] = sp.Thug2.memberTable();
+    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    Object.assign(thug2, {
+        cfuncs: new Set(CFUNC_NAMES.map(checksum)),
+        members,
+        tableMembers,
+        scripts: new Set(["animload_THPS6_human", "animload_THPS6_human_0"].map(checksum)),
+        bodies: new Map([[checksum("animload_THPS6_human"), new Set([checksum("animload_THPS6_human_0")])]]),
+        animLoads: new Map([[checksum("animload_THPS6_human_0"), new Set([checksum("Bail_Spin_FWD_Regular")])]]),
+        skaterAnimsMemo: null,
+        globals: new Set(),
+        anims: new Set(),
+        uses: new Map(),
+        needs: new Map(),
+    });
+    const has = (out: Map<number, Buffer>, word: string): boolean =>
+        out.get(checksum("Spasmodic"))!.includes(Buffer.concat([Buffer.from([0x16]), pack("<I", checksum(word))]));
+    const run = (skaterLayer: boolean): Map<number, Buffer> => {
+        const tr = new sp.Translator(
+            [bails],
+            thug2,
+            () => true,
+            [],
+            [],
+            new Map([[checksum("Spasmodic"), "Spasmodic"]]),
+            {
+                skaterLayer,
+            },
+        );
+        tr.skaterStates.add(checksum("Spasmodic"));
+        return tr.run([[checksum("Spasmodic"), sp.SKATER]]);
+    };
+    // (the career: THPS4's clip; free skate: THUG2's of its kind)
+    assert.equal(has(run(true), "Bail_Spin_FWD_Regular"), false);
+    assert.equal(has(run(false), "Bail_Spin_FWD_Regular"), true);
+});
+
 test("FREEANIMS2: a state a brought skater state goes to that THUG2 has differently is the source's, under a port name", () => {
     // (round FREEANIMS2, D-118) THPS4's SkaterPushPed `goto FlailHitWall` - THPS4's FlailHitWall `goto FlailLeft`, THUG2's
     // `Baildone` + `goto FlailLeft`: the source's brought as thps4_FlailHitWall; Baildone (the same in both) stays THUG2's
@@ -1068,4 +1118,47 @@ test("condition: one asked of an object stays a question to that object (round G
         out.map((t) => t.name()),
         asked.map((t) => t.name()),
     );
+});
+
+test("an endless loop that lost a statement gets a frame's wait only where its body no longer waits every time round (round SCRIPTDIFF)", () => {
+    const EOL_TOK = tok(0x01);
+    const frames = [name("Wait"), tok(0x17, pack("<i", 1)), name("frames")];
+    const loop = (...body: sp.Tok[][]): sp.Tok[] => [
+        EOL_TOK,
+        tok(0x20),
+        EOL_TOK,
+        ...body.flatMap((s) => [...s, EOL_TOK]),
+        tok(0x21),
+        EOL_TOK,
+    ];
+    const s = Object.create(sp.Source.prototype) as sp.Source;
+    Object.assign(s, {
+        label: "loops.qb",
+        names: new Map(),
+        scripts: new Map([
+            [checksum("Waits"), loop([name("NoSuchCommand")], frames)],
+            [
+                checksum("WaitsInIf"),
+                loop([name("NoSuchCommand")], [tok(0x25), name("GotParam"), name("x")], frames, [tok(0x28)]),
+            ],
+            [checksum("Spins"), loop([name("NoSuchCommand")], [name("Obj_WaitAnimFinished")])],
+        ]),
+        globals: new Map(),
+    });
+    const tr = memberTranslator();
+    const out = new sp.Translator([s], tr.thug2, () => true, [], [], new Map(), { full: true }).run([
+        [checksum("Waits"), sp.NONE],
+        [checksum("WaitsInIf"), sp.NONE],
+        [checksum("Spins"), sp.NONE],
+    ]);
+    const waits = (script: string): number => {
+        const body = out.get(checksum(script))!;
+        const word = Buffer.concat([Buffer.from([0x16]), pack("<I", checksum("Wait"))]);
+        let n = 0;
+        for (let k = body.indexOf(word); k >= 0; k = body.indexOf(word, k + 1)) n += 1;
+        return n;
+    };
+    assert.equal(waits("Waits"), 1); // (its own Wait 1 frames only)
+    assert.equal(waits("WaitsInIf"), 2); // (a Wait inside an if: none added)
+    assert.equal(waits("Spins"), 1); // (the added frame's wait)
 });

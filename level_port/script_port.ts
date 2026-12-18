@@ -2805,13 +2805,20 @@ export class Translator {
         const ifs: [number, boolean][] = [];
         const switches: Switch[] = [];
         const loops: boolean[] = []; // per open begin: whether a statement of it was left out
+        // (per open begin: whether its body waits every time round - a Wait at the loop's own level, outside any if or
+        // switch - and that level)
+        const loopWaits: boolean[] = [];
+        const loopLevels: number[] = [];
+        const WAIT = checksum("Wait");
         let counter = 0;
         const tokItems = (toks: readonly Tok[]): void => {
             items.push(...Translator.tokenItems(toks));
         };
         stmts.forEach((source, n) => {
-            // (round FREEANIMS, D-111: a brought skater state's clips made THUG2's skater's)
-            const st = this.skaterStates.has(name) ? this.skaterClips(source, !discover) : source;
+            // (round FREEANIMS, D-111: a brought skater state's clips made THUG2's skater's - in free skate only: a career's
+            // skater layer plays the source game's own clips, so its states keep their names. Round GOALSWEEP: THPS4's
+            // Junkyard mines and San Francisco's messenger sent the career's skater to Spasmodic with THUG2's spin bail)
+            const st = this.skaterStates.has(name) && !this.skaterLayer ? this.skaterClips(source, !discover) : source;
             const content = st.filter((t) => !EOL.includes(t.t));
             const eol = st.filter((t) => EOL.includes(t.t)).slice(-1);
             const orig = st[0]!.i;
@@ -2884,9 +2891,15 @@ export class Translator {
             } else if (CONTROL.includes(head.t)) {
                 if (head.t === 0x20) {
                     loops.push(false);
+                    loopWaits.push(false);
+                    loopLevels.push(ifs.length + switches.length);
                 } else if (head.t === 0x21 && loops.length) {
                     const emptied = loops.pop()!;
-                    if (emptied && content.length === 1) {
+                    const waits = loopWaits.pop()!;
+                    loopLevels.pop();
+                    // (round SCRIPTDIFF: not where the kept body still waits every time round - Junkyard's
+                    // PC_CAS_RiccoChecker lost its particle commands, kept its `Wait 1 frames`, and was given a second)
+                    if (emptied && !waits && content.length === 1) {
                         // (an endless loop that lost statements - its waits may have gone with them: THUG1's
                         // `while { random { Obj_PlayAnim ... } Obj_WaitAnimFinished }` became a loop that never yields
                         // and hung the game loading; a frame's wait keeps it from spinning)
@@ -2929,6 +2942,13 @@ export class Translator {
                     this.guardById = false;
                 } else {
                     tokItems(kept);
+                    const head = kept.find((t) => !EOL.includes(t.t));
+                    if (
+                        loops.length &&
+                        head?.name() === WAIT &&
+                        ifs.length + switches.length === loopLevels[loopLevels.length - 1]
+                    )
+                        loopWaits[loopWaits.length - 1] = true;
                 }
             }
             if (switches.length) switches[switches.length - 1]!.body += 1;

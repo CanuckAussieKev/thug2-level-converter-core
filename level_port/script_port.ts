@@ -2244,6 +2244,9 @@ export class Translator {
         // queue the scripts it needs.
         toks = withoutFileExtensions(toks, (what) => this.note(what));
         const first = toks[0]!;
+        // (`<name> = value`: its value's globals read - assignedGlobals)
+        if (first.t === 0x2d && toks.length > 3 && toks[1]!.t === 0x16 && toks[2]!.t === 0x07)
+            this.assignedGlobals(toks.slice(3));
         if (first.t === 0x2d && this.objects.size && toks.length > 3 && toks[1]!.t === 0x16 && toks[2]!.t === 0x42) {
             // (<param>:command - an object the script was handed: of any kind (HANDED_OBJECTS), run while it's alive)
             if (toks[3]!.t !== 0x16) {

@@ -565,7 +565,10 @@ test("assignedGlobals: a source global THUG2 hasn't read on an assignment's righ
     tr.assignedGlobals([tok(0x0e), name("table"), tok(0x0f)]); // (`x = (table)`: read)
     tr.assignedGlobals([name("Cmd"), name("other")]); // (an argument: a name)
     assert.deepEqual([...tr.usedGlobals], [checksum("table")]);
-    assert.match(tr.globalsNs(), /^table = 1\n$/);
+    // (a statement `<local> = (other)`: through command)
+    tr.command([tok(0x2d), name("local"), tok(0x07), tok(0x0e), name("other"), tok(0x0f)], new Set(), false);
+    assert.deepEqual([...tr.usedGlobals].sort(), [checksum("table"), checksum("other")].sort());
+    assert.match(tr.globalsNs(), /^other = 2\ntable = 1\n$|^table = 1\nother = 2\n$/);
 });
 
 // (round CORE75) The start-up script's `Change`s on the retail path: CD held, Bootstrap not, an unknown condition undecided.

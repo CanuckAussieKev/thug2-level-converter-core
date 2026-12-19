@@ -2948,10 +2948,33 @@ export class Translator {
                         ...Translator.guardCondition(this.guard, orig, this.guardById),
                         new Tok(0x01, Buffer.alloc(0), orig),
                     ]);
-                    tokItems([...kept, new Tok(0x01, Buffer.alloc(0), orig)]);
-                    items.push({ kind: "label", key: `else:${number}`, orig });
-                    items.push({ kind: "label", key: `end:${number}`, orig });
-                    items.push({ kind: "tok", tok: new Tok(0x28, Buffer.alloc(0), orig), orig });
+                    // (round THUG1CAREER) the statement's own jumps to its end - an argument random's closing jumps,
+                    // which go to the token after the statement, its line end - land on the guarded statement's line
+                    // end, inside the guard (`inner`: just before the line end's index); a jump from outside to the
+                    // line end still lands past the endif. Landing past it left the random's branches unjoined
+                    // (THUG1's NJ_Goal_Collect5_GotDeck `<part>:Obj_Hover Amp=random(...) Freq=random(...)`: the TS
+                    // translation refused the file)
+                    const end = eol[0]?.i;
+                    const inner = end === undefined ? orig : end - 0.5;
+                    const own =
+                        end === undefined
+                            ? kept
+                            : kept.map((t) =>
+                                  t.targets?.includes(end)
+                                      ? new Tok(
+                                            t.t,
+                                            t.p,
+                                            t.i,
+                                            t.targets.map((x) => (x === end ? inner : x)),
+                                            t.weights,
+                                            t.adjust,
+                                        )
+                                      : t,
+                              );
+                    tokItems([...own, new Tok(0x01, Buffer.alloc(0), inner)]);
+                    items.push({ kind: "label", key: `else:${number}`, orig: inner });
+                    items.push({ kind: "label", key: `end:${number}`, orig: inner });
+                    items.push({ kind: "tok", tok: new Tok(0x28, Buffer.alloc(0), inner), orig: inner });
                     this.guard = null;
                     this.guardById = false;
                 } else {

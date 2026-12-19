@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { test } from "node:test";
 import { pack } from "../lib/struct.ts";
+import * as qb from "./qb.ts";
 import { checksum } from "./qb.ts";
 import * as sp from "./script_port.ts";
 import { CFUNC_NAMES } from "./thug2_cfuncs.ts";
@@ -1168,4 +1169,56 @@ test("an endless loop that lost a statement gets a frame's wait only where its b
     assert.equal(waits("Waits"), 1); // (its own Wait 1 frames only)
     assert.equal(waits("WaitsInIf"), 2); // (a Wait inside an if: none added)
     assert.equal(waits("Spins"), 1); // (the added frame's wait)
+});
+
+test("a guarded statement's argument random: its closing jumps land on the statement's line end, inside the guard (round THUG1CAREER)", () => {
+    // THUG1's NJ_scripts.qb NJ_Goal_Collect5_GotDeck: `GO_G_COLLECT5_SkatePart_02:Obj_Hover Amp=random(...)
+    // Freq=random(...)` - a member of a level object, so guarded (`if IsAlive name=... ... endif`); the random's branches
+    // join at the token after the statement, its line end.
+    const at = (t: number, k: number, p: Buffer = Buffer.alloc(0), targets: number[] | null = null): sp.Tok =>
+        new sp.Tok(t, p, k, targets, targets ? targets.map(() => 1) : null);
+    const int = (v: number): Buffer => pack("<i", v);
+    const body: sp.Tok[] = [
+        at(EOL, 0),
+        sp.nameTok(checksum("TRG_Ped01"), 1),
+        at(0x42, 2),
+        sp.nameTok(checksum("Obj_Hover"), 3),
+        sp.nameTok(checksum("Amp"), 4),
+        at(0x07, 5),
+        // random { 1 {5} 1 {10} } : branches at 7 and 9, each but the last closed by a jump to the line end (10)
+        at(0x2f, 6, Buffer.alloc(0), [7, 9]),
+        at(0x17, 7, int(5)),
+        at(0x2e, 8, Buffer.alloc(0), [10]),
+        at(0x17, 9, int(10)),
+        at(EOL, 10),
+    ];
+    const s = Object.create(sp.Source.prototype) as sp.Source;
+    Object.assign(s, {
+        label: "guard.qb",
+        names: new Map(),
+        scripts: new Map([[checksum("Guarded"), body]]),
+        globals: new Map(),
+    });
+    const tr = memberTranslator();
+    const out = new sp.Translator(
+        [s],
+        tr.thug2,
+        () => true,
+        [checksum("TRG_Ped01")],
+        [checksum("TRG_Ped01")],
+        new Map(),
+        {
+            objects: new Map<number, sp.ObjectContext>([[checksum("TRG_Ped01"), sp.OBJECT]]), // (THUG1's form: guarded)
+            full: true,
+        },
+    ).run([[checksum("Guarded"), sp.NONE]]);
+    const code = out.get(checksum("Guarded"))!;
+    const toks = [...qb.tokens(code, true)];
+    const endif = toks.findIndex(([, t]) => t === 0x28);
+    assert.ok(endif > 0, "guarded");
+    const lineEnd = toks[endif - 1]!;
+    assert.equal(lineEnd[1], EOL);
+    // (the jump closing the first branch lands on the line end before the endif)
+    const [jumpAt, , jump] = toks.find(([, t]) => t === 0x2e)!;
+    assert.equal(jumpAt + 5 + jump.readInt32LE(0), lineEnd[0]);
 });

@@ -472,10 +472,13 @@ function scopingTranslator(
     source: Record<string, number>,
     thug2: Record<string, number>,
     changed: string[] = [],
+    scope: string | null = "thps4",
+    thug2Scripts: string[] = [],
 ): sp.Translator {
     const thug2Globals = Object.assign(Object.create(sp.Thug2.prototype) as sp.Thug2, {
         globals: new Set(Object.keys(thug2).map(checksum)),
-        scripts: new Set<number>(),
+        scripts: new Set<number>(thug2Scripts.map(checksum)),
+        scriptNeeds: () => new Set<string>(),
         globalValue: (n: number): string | undefined => {
             const hit = Object.entries(thug2).find(([k]) => checksum(k) === n);
             return hit === undefined ? undefined : String(hit[1]);
@@ -491,7 +494,15 @@ function scopingTranslator(
     const names = new Map<number, string>(
         [...Object.keys(source), ...Object.keys(thug2), "change"].map((n) => [checksum(n), n]),
     );
-    return new sp.Translator([src], thug2Globals, () => true, [], [], names, { scopeGlobals: "thps4" });
+    return new sp.Translator(
+        [src],
+        thug2Globals,
+        () => true,
+        [],
+        [],
+        names,
+        scope === null ? {} : { scopeGlobals: scope },
+    );
 }
 
 const asItems = (toks: sp.Tok[]): { kind: "tok"; tok: sp.Tok; orig: number }[] =>
@@ -569,6 +580,23 @@ test("assignedGlobals: a source global THUG2 hasn't read on an assignment's righ
     tr.command([tok(0x2d), name("local"), tok(0x07), tok(0x0e), name("other"), tok(0x0f)], new Set(), false);
     assert.deepEqual([...tr.usedGlobals].sort(), [checksum("table"), checksum("other")].sort());
     assert.match(tr.globalsNs(), /^other = 2\ntable = 1\n$|^table = 1\nother = 2\n$/);
+});
+
+test("shadowed: the source's names that resolve to THUG2's of the same name (round T1STORY)", () => {
+    const tr = scopingTranslator({ shared: 1, own: 2 }, { shared: 5 }, ["x"], null, ["setter"]);
+    tr.assignedGlobals([tok(0x0e), name("shared"), tok(0x0f), name("own")]);
+    tr.require(checksum("setter"), sp.NONE); // (the source's script THUG2 has too: THUG2's runs)
+    assert.deepEqual(
+        [...tr.shadowed].sort(),
+        [
+            [checksum("shared"), "global"],
+            [checksum("setter"), "script"],
+        ].sort(),
+    );
+    // (a port that scopes its globals renames a differing one: not THUG2's)
+    const scoped = scopingTranslator({ shared: 1 }, { shared: 5 });
+    scoped.assignedGlobals([tok(0x0e), name("shared"), tok(0x0f)]);
+    assert.equal(scoped.shadowed.size, 0);
 });
 
 // (round CORE75) The start-up script's `Change`s on the retail path: CD held, Bootstrap not, an unknown condition undecided.

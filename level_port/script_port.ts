@@ -1680,6 +1680,11 @@ export class Translator {
     readonly contexts = new Map<number, Set<Context>>(); // script -> its contexts
     leftOut = new Map<string, number>(); // reason -> count
     usedGlobals = new Set<number>();
+    // (round T1STORY) the source game's names its scripts reach that resolve to THUG2's definition of the same name: a
+    // script the source defines that THUG2 has too (THUG2's runs), a global the source defines that THUG2 has too
+    // (THUG2's value is read) - for the rule that a ported career's reached names are its game's own wherever its game
+    // defines them (the converter reports them; a career's host list says which may stay THUG2's)
+    readonly shadowed = new Map<number, "script" | "global">();
     readonly components: Map<number, string>;
     protected callArgs: number[] | null = null;
     readonly renames: Map<number, number>;
@@ -1933,7 +1938,15 @@ export class Translator {
                 !this.text(v).toUpperCase().startsWith("EX_")
             )
                 this.usedGlobals.add(v);
+            else if (!argument) this.noteShadowedGlobal(v);
         });
+    }
+
+    // (shadowed) a source global read where THUG2 has a global of the same name - in a port that scopes its globals
+    // (scopeGlobals) none: a differing one is renamed (scopeOf), an equal one is the same constant
+    noteShadowedGlobal(v: number): void {
+        if (this.scopeGame === null && this.globals.has(v) && this.thug2.globals.has(v) && !this.where.has(v))
+            this.shadowed.set(v, "global");
     }
 
     // The references to scoped globals in a script's items renamed, each one a used global (declared by globalsNs). A
@@ -2223,7 +2236,10 @@ export class Translator {
         // A script needed in a context: true when THUG2 has it (and the context's objects can run it) or it is
         // brought along (queued).
         if (this.provided.has(name)) return true;
-        if (this.thug2.scripts.has(name)) return this.thug2ScriptOk(name, [context]);
+        if (this.thug2.scripts.has(name)) {
+            if (this.where.has(name)) this.shadowed.set(name, "script");
+            return this.thug2ScriptOk(name, [context]);
+        }
         if (!this.canBring(name)) return false;
         let have = this.contexts.get(name);
         if (have === undefined) {
@@ -2505,7 +2521,7 @@ export class Translator {
                 !this.text(v!).toUpperCase().startsWith("EX_")
             ) {
                 this.usedGlobals.add(v!);
-            }
+            } else if (value.t === 0x16) this.noteShadowedGlobal(v!);
         }
         if (discover) {
             for (const [, v] of args)

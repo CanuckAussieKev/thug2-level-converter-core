@@ -1261,3 +1261,14 @@ test("a guarded statement's argument random: its closing jumps land on the state
     const [jumpAt, , jump] = toks.find(([, t]) => t === 0x2e)!;
     assert.equal(jumpAt + 5 + jump.readInt32LE(0), lineEnd[0]);
 });
+
+// (round T1STORY) RunScriptOnObject's script is a script the statement sends its object to (brought along)
+test("stateIndices: RunScriptOnObject's script", () => {
+    const toks = [name("RunScriptOnObject"), name("ID"), tok(0x07), tok(0x2d), name("ID"), name("init_object2")];
+    assert.deepEqual(sp.stateIndices(toks, false), [5]);
+    // (a script handed in a parameter: none of the names after it)
+    assert.deepEqual(
+        sp.stateIndices([name("SpawnScript"), tok(0x2d), name("scr"), name("NotSessionSpecific")], false),
+        [],
+    );
+});

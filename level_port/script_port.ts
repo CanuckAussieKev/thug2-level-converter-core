@@ -347,6 +347,10 @@ export const SCRIPT_COMMANDS: ReadonlyMap<string, Context | "same"> = new Map<st
     // (round LEFTOUT34B: MakeSkaterGoto's state, run by the skater - THUG2's, or the source game's own brought along:
     // skaterGotoRewrite)
     ["makeskatergoto", SKATER],
+    // (round T1STORY: RunScriptOnObject id=<object> <script> - its script run by that object, of any kind; THUG1's
+    // goal_counter's `RunScriptOnObject ID=<ID> goal_counter_init_object2` was renamed but never brought, and the
+    // object ran no script: a null script read - THUG1's New Jersey career ended at its goals' start)
+    ["runscriptonobject", ANY_OBJECT],
 ]);
 // (round FREEANIMS2) The commands whose list of names are scripts, one of them run (GotoRandomScript [a b c]).
 export const RANDOM_LISTS: ReadonlySet<string> = new Set(["gotorandomscript"]);
@@ -376,6 +380,13 @@ export function stateIndices(toks: readonly Tok[], keys: boolean): number[] {
         else if (t.t === 0x04 || t.t === 0x06) depth -= 1;
         if (t.t !== 0x16 || t === head) return;
         const before = toks[k - 1];
+        if (before?.t === 0x2d) {
+            // (`<name>`: a parameter, never a script by name - a command's script handed in one (`SpawnScript <scr>`) is
+            // its unnamed argument all the same: none after it is; round T1STORY: `RunScriptOnObject ID=<ID> init2`
+            // took the parameter's name for the script)
+            if (depth === 0 && toks[k - 2]?.t !== 0x07 && toks[k + 1]?.t !== 0x07) unnamed = false;
+            return;
+        }
         let state = false;
         if (depth > 0) {
             state = listed && depth === 1 && before !== undefined && before.t !== 0x07 && toks[k + 1]?.t !== 0x07;

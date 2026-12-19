@@ -2895,8 +2895,10 @@ export class Translator {
             const orig = st[0]!.i;
             this.skaterIds = skaterIds?.[n] ?? new Set();
             if (n === 0 || !content.length) {
-                // (the default-parameters line, or an empty line)
-                for (const t of st) items.push({ kind: "tok", tok: t, orig: t.i });
+                // (the default-parameters line, or an empty line; round SRCDEFS: a random in a default value re-encoded as
+                // the others - THPS4's skutils ShatterAndDie's default `= Random(...)` kept the source's unweighted
+                // layout, a token THUG2's reader misreads)
+                for (const t of st) items.push({ kind: RANDOMS.includes(t.t) ? "random" : "tok", tok: t, orig: t.i });
                 return;
             }
             const head = content[0]!;

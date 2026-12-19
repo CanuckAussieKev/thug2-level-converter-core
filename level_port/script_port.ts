@@ -2415,7 +2415,9 @@ export class Translator {
             }
         }
         // scripts passed as values
-        const firstUnnamed = args.find(([k]) => k === null)?.[1];
+        // (not a parameter's name: `<ID>` is the `<` token and then the name, an unnamed value of argsOf's - round T1STORY:
+        // `RunScriptOnObject ID=<ID> goal_counter_init_object2` took ID for the script and the statement was left out)
+        const firstUnnamed = args.find(([k], i) => k === null && args[i - 1]?.[1].t !== 0x2d)?.[1];
         for (const [key, value] of args) {
             if (value.t !== 0x16) continue;
             const keyText = key !== null ? this.text(key).toLowerCase() : null;

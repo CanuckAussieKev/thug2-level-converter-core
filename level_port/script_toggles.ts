@@ -439,6 +439,8 @@ export function levelGameScripts(
 // too, not only by the level's .qb (round SHOPCAM4: THPS3's front end shows its skate shop's TV pictures by the cassette
 // menu's TVImageName / LockedTVImageName, mainmenu.qb; without them the shop's locked-level TV screens - one surface in
 // one material, shown one at a time - were taken as always there, and all but three cut away as copies).
+const CAREER_QB = /_career\.qb$/i;
+
 export function levelToggles(
     dir: string,
     scene: { sectors: { checksum: number }[] },
@@ -448,7 +450,10 @@ export function levelToggles(
     const out = emptyToggles();
     const sectors = new Set(scene.sectors.map((s) => s.checksum));
     const files = fs.readdirSync(dir).sort();
-    const qb = files.filter((x) => x.toLowerCase().endsWith(".qb"));
+    // (round T1STORY: not a ported career's own <level>_career.qb - only the career loads it, and the scene it decides is
+    // every mode's: free skate's and net games' files stay those of a conversion without the career. THUG1's stage
+    // scripts, brought into it, show and hide Florida's sectors)
+    const qb = files.filter((x) => x.toLowerCase().endsWith(".qb") && !CAREER_QB.test(x));
     const ts = qb.length
         ? []
         : files

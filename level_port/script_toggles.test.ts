@@ -108,6 +108,9 @@ test("the source game's scripts name a level's sectors: toggled", () => {
         assert.ok(!named(level, A!), "the level's own scripts don't name it");
         const withGame = levelToggles(dir, scene, none, [{ file: "mainmenu.qb", data: game }]);
         assert.ok(withGame.unknown.has(A!));
+        // (round T1STORY) a ported career's own .qb in the folder decides nothing of the shared scene
+        fs.writeFileSync(path.join(dir, "lv_career.qb"), game);
+        assert.ok(!named(levelToggles(dir, scene, none), A!), "the career's .qb is the career's alone");
         assert.ok(!thereWhenever(withGame, A!, B!), "named by the game's scripts: not always there");
         assert.ok(!named(withGame, B!));
     } finally {

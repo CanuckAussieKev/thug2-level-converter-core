@@ -53,7 +53,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { exitWith, isMain, parseCli, print, runMain } from "../lib/cli.ts";
-import { FrontIndex, type PlaneTri } from "./bias_lift.ts";
+import { FrontIndex, LiftScan, type PlaneTri } from "./bias_lift.ts";
 import { emptyToggles, levelToggles, named, type ScriptFile, type Toggles, thereWhenever } from "./script_toggles.ts";
 import * as tex from "./tex.ts";
 import { texels } from "./texture_check.ts";
@@ -985,25 +985,27 @@ export function resolveScene(scene: thug2Scene.Scene, o: ResolveOptions = {}): R
         let over: Set<number>[] = [];
         let failed = new Set<string>();
         let level = new Map<number, number>();
-        for (;;) {
+        const reaches = (from: number, to: number): boolean => {
+            const seenM = new Set<number>([from]);
+            const stack = [from];
+            while (stack.length) {
+                const at = stack.pop()!;
+                if (at === to) return true;
+                for (const next of over[at]!) {
+                    if (!seenM.has(next)) {
+                        seenM.add(next);
+                        stack.push(next);
+                    }
+                }
+            }
+            return false;
+        };
+        // (the edges' graph rebuilt in order - a loop or one material over itself left out - and each material's
+        // level one above the highest under it)
+        const settleAll = (): void => {
             over = scene.materials.map(() => new Set<number>());
             failed = new Set<string>();
             level = new Map<number, number>();
-            const reaches = (from: number, to: number): boolean => {
-                const seenM = new Set<number>([from]);
-                const stack = [from];
-                while (stack.length) {
-                    const at = stack.pop()!;
-                    if (at === to) return true;
-                    for (const next of over[at]!) {
-                        if (!seenM.has(next)) {
-                            seenM.add(next);
-                            stack.push(next);
-                        }
-                    }
-                }
-                return false;
-            };
             for (const e of biasEdges) {
                 if (e.over === e.under) {
                     failed.add(`${e.pair}|same material`);
@@ -1020,31 +1022,41 @@ export function resolveScene(scene: thug2Scene.Scene, o: ResolveOptions = {}): R
                 const known = level.get(i);
                 if (known !== undefined) return known;
                 let z = Math.max(0, scene.materials[i]!.zBias);
-                for (const under of [...over[i]!].sort((a, b) => a - b)) z = Math.max(z, settle(under) + 1);
+                for (const under of [...over[i]!].sort((x, y) => x - y)) z = Math.max(z, settle(under) + 1);
                 level.set(i, z);
                 return z;
             };
             for (let i = 0; i < scene.materials.length; i++) settle(i);
-            const levelOf = (k: number): number => (k < 0 ? 0 : (level.get(k) ?? 0));
-            let found: { e: (typeof biasEdges)[number]; ahead: number } | null = null;
-            for (const e of biasEdges) {
-                if (stuck.has(e) || e.top === undefined || e.base === undefined || !over[e.over]!.has(e.under))
-                    continue;
-                const lift = front.lookFront(planeTris[e.top]!, planeTris[e.base]!, levelOf(e.over), levelOf, true);
-                if (lift !== null && lift.other.material >= 0) {
-                    found = { e, ahead: lift.other.material };
-                    break;
-                }
-            }
-            if (found === null) break;
+        };
+        const levelOf = (k: number): number => (k < 0 ? 0 : (level.get(k) ?? 0));
+        // (the edges asked in order; LiftScan asks again only those a change of the levels can answer otherwise -
+        // round THPGHANG)
+        const scan = new LiftScan<(typeof biasEdges)[number]>((e, reads) => {
+            // (an edge left out of the graph stays out: the graph only grows, edge by edge in order)
+            if (stuck.has(e) || e.top === undefined || e.base === undefined || !over[e.over]!.has(e.under)) return null;
+            reads.add(e.over);
+            const lift = front.lookFront(planeTris[e.top]!, planeTris[e.base]!, levelOf(e.over), levelOf, true, reads);
+            return lift !== null && lift.other.material >= 0 ? lift : null;
+        });
+        settleAll();
+        for (const e of biasEdges) scan.add(e);
+        for (;;) {
+            const hit = scan.next();
+            if (hit === null) break;
+            const found = { e: hit.place, ahead: hit.lift.other.material };
             if (reaches(found.e.over, found.ahead) || levelOf(found.e.over) >= kMaxZBias) {
                 stuck.add(found.e);
                 say(found.e.pair, "a surface ahead its bias reaches, left (a loop)");
                 continue;
             }
-            biasEdges.push({ over: found.ahead, under: found.e.over, pair: found.e.pair, layer: found.e.layer });
+            const added = { over: found.ahead, under: found.e.over, pair: found.e.pair, layer: found.e.layer };
+            biasEdges.push(added);
             lifts++;
             say(found.e.pair, "a surface ahead within its bias's reach biased over it too");
+            const was = scene.materials.map((_, i) => levelOf(i));
+            settleAll();
+            scan.changed(was.flatMap((z, i) => (levelOf(i) !== z ? [i] : [])));
+            scan.add(added);
         }
         report.lifted = lifts;
         for (let i = 0; i < scene.materials.length; i++) {

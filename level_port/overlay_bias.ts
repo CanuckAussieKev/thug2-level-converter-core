@@ -10,7 +10,7 @@
 // plane, inside it) - and the material drawn later (a higher draw order; at the same draw order the decal /
 // transparent one, else the one more of whose surface is covered) gets a z bias one more than the one under it.
 
-import { FrontIndex } from "./bias_lift.ts";
+import { FrontIndex, LiftScan } from "./bias_lift.ts";
 import type * as thug2Scene from "./thug2_scene.ts";
 import { PASS_DECAL, PASS_TRANSPARENT } from "./thug2_scene.ts";
 
@@ -238,12 +238,11 @@ export function biasOverlays(scene: thug2Scene.Scene, lookAlikes = false, notes?
         return false;
     };
     const before = materials.map((m) => m.zBias);
-    const front = new FrontIndex(tris, (t) => layered(materials[t.material]!));
-    const stuck = new Set<Tri>(); // (layers whose surface ahead can't be put over them: a loop)
-    for (;;) {
+    // The edges' graph rebuilt (one that would close a loop left out), each layer one above the highest one under it
+    // (the graph has no loops: depth-first, memoised).
+    const settleAll = (): void => {
         for (const list of over) list.length = 0;
         for (const e of edges) if (!reaches(e.under, e.top)) over[e.top]!.push(e.under);
-        // Each layer one above the highest one under it (the graph has no loops: depth-first, memoised).
         materials.forEach((m, i) => {
             m.zBias = before[i]!;
         });
@@ -256,28 +255,40 @@ export function biasOverlays(scene: thug2Scene.Scene, lookAlikes = false, notes?
             return m.zBias;
         };
         for (let i = 0; i < materials.length; i++) settle(i);
-        // (a layer the bias lifts level with a surface in front of it sooner than its gap fights: that surface put
-        // over it - the source's stacking kept)
-        let found: { layer: Tri; top: number; ahead: number } | null = null;
-        for (const e of edges) {
-            if (found || !over[e.top]!.includes(e.under)) continue;
-            for (const [layer, base] of on.get(`${e.top},${e.under}`) ?? []) {
-                if (stuck.has(layer)) continue;
-                const lift = front.lookFront(layer, base, materials[e.top]!.zBias, (k) => materials[k]!.zBias);
-                if (lift !== null) {
-                    found = { layer, top: e.top, ahead: lift.other.material };
-                    break;
-                }
-            }
-        }
-        if (found === null) break;
+    };
+    // (a layer the bias lifts level with a surface in front of it sooner than its gap fights: that surface put over it
+    // - the source's stacking kept. The places asked in the edges' order, each edge's layers on its base in turn;
+    // LiftScan asks again only those a change of the biases can answer otherwise - round THPGHANG)
+    const front = new FrontIndex(tris, (t) => layered(materials[t.material]!));
+    const stuck = new Set<Tri>(); // (layers whose surface ahead can't be put over them: a loop)
+    type Place = { e: (typeof edges)[number]; layer: Tri; base: Tri };
+    const scan = new LiftScan<Place>(({ e, layer, base }, reads) => {
+        // (an edge left out of the graph stays out: the graph only grows, edge by edge in order)
+        if (stuck.has(layer) || !over[e.top]!.includes(e.under)) return null;
+        reads.add(e.top);
+        return front.lookFront(layer, base, materials[e.top]!.zBias, (k) => materials[k]!.zBias, false, reads);
+    });
+    const addPlaces = (e: (typeof edges)[number]): void => {
+        for (const [layer, base] of on.get(`${e.top},${e.under}`) ?? []) scan.add({ e, layer, base });
+    };
+    settleAll();
+    for (const e of edges) addPlaces(e);
+    for (;;) {
+        const hit = scan.next();
+        if (hit === null) break;
+        const found = { layer: hit.place.layer, top: hit.place.e.top, ahead: hit.lift.other.material };
         if (reaches(found.top, found.ahead) || materials[found.top]!.zBias >= kMaxZBias) {
             stuck.add(found.layer);
             notes?.push(`material ${found.top}: a surface ahead (${found.ahead}) its bias reaches, left (a loop)`);
             continue;
         }
-        edges.push({ top: found.ahead, under: found.top, rank: 4, area: 0 });
+        const e = { top: found.ahead, under: found.top, rank: 4, area: 0 };
+        edges.push(e);
         notes?.push(`material ${found.ahead} put over ${found.top}: ahead of it, within its bias's reach`);
+        const was = materials.map((m) => m.zBias);
+        settleAll();
+        scan.changed(was.flatMap((z, i) => (materials[i]!.zBias !== z ? [i] : [])));
+        addPlaces(e);
     }
     return materials.filter((m, i) => m.zBias !== before[i]).length;
 }

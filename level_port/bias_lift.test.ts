@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { biasReach, FrontIndex, layerGap, type PlaneTri } from "./bias_lift.ts";
+import { biasReach, FrontIndex, type Lift, LiftScan, layerGap, type PlaneTri } from "./bias_lift.ts";
 import { fightDistance } from "./zfight.ts";
 import { DEPTH_BIAS_UNIT, NEAR_PLANE } from "./zfight_raster.ts";
 
@@ -63,4 +63,72 @@ test("bias_lift: London's window - a reflection an inch off its facade, a see-th
         ],
     };
     assert.equal(new FrontIndex([facade, reflection, aside]).lookFront(reflection, facade, 1, none), null);
+});
+
+// (round THPGHANG) A made-up loop of the callers' kind: places that read some materials' biases, the first with a lift
+// either left (stuck) or its surface ahead raised over it - LiftScan against asking every place from the start each time.
+test("LiftScan: the same places found in the same order as asking them all again, each asked about once", () => {
+    let seed = 12345;
+    const rand = (n: number): number => {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        return seed % n;
+    };
+    const materials = 12;
+    type Place = { id: number; layer: number; ahead: number[] };
+    const places: Place[] = [];
+    for (let id = 0; id < 600; id++) {
+        const layer = rand(materials);
+        const ahead = [rand(materials), rand(materials), rand(materials)].filter((m) => m !== layer);
+        places.push({ id, layer, ahead });
+    }
+    const lift = (m: number): Lift => ({ other: { ...floor(m, 0) }, ahead: 1, levelFrom: 1, fightsFrom: 2 });
+    const run = (scanned: boolean): { order: string[]; asks: number } => {
+        const bias = new Array<number>(materials).fill(0);
+        for (let m = 0; m < materials; m++) bias[m] = m % 3;
+        const stuck = new Set<number>();
+        let asks = 0;
+        const ask = (p: Place, reads?: Set<number>): Lift | null => {
+            asks++;
+            if (stuck.has(p.id)) return null;
+            reads?.add(p.layer);
+            for (const m of p.ahead) {
+                reads?.add(m);
+                if (bias[p.layer]! - bias[m]! > 0) return lift(m);
+            }
+            return null;
+        };
+        const order: string[] = [];
+        const scan = new LiftScan<Place>(ask);
+        for (const p of places) scan.add(p);
+        for (;;) {
+            let found: { place: Place; lift: Lift } | null = null;
+            if (scanned) found = scan.next();
+            else
+                for (const p of places) {
+                    const l = ask(p);
+                    if (l !== null) {
+                        found = { place: p, lift: l };
+                        break;
+                    }
+                }
+            if (found === null) break;
+            const { place } = found;
+            const m = found.lift.other.material;
+            if (bias[place.layer]! >= 6 || place.id % 3 === 0) {
+                stuck.add(place.id);
+                order.push(`${place.id} stuck`);
+                continue;
+            }
+            order.push(`${place.id} raises ${m}`);
+            bias[m] = bias[place.layer]! + 1;
+            scan.changed([m]);
+        }
+        return { order, asks };
+    };
+    const full = run(false);
+    const scanned = run(true);
+    assert.ok(full.order.length > 100);
+    assert.deepEqual(scanned.order, full.order);
+    // (the full scan asks about places x steps; the scan each place about once, plus the ones a change touched)
+    assert.ok(scanned.asks < full.asks / 20, `${scanned.asks} asks against ${full.asks}`);
 });

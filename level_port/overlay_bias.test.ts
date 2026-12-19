@@ -1,7 +1,8 @@
 // NOT ORIGINAL - tests of overlay_bias.ts (z bias for layers lying on other surfaces).
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
+import { FrontIndex } from "./bias_lift.ts";
 import { biasOverlays } from "./overlay_bias.ts";
 import * as thug2Scene from "./thug2_scene.ts";
 
@@ -183,4 +184,33 @@ test("a layer a gap off its surface, under a see-through shell its bias would re
     );
     biasOverlays(alone);
     assert.deepEqual(zBiases(alone), [0, 1]);
+});
+
+test("many layers whose surface ahead can't go over them: each asked about once, not again after every one (round THPGHANG)", () => {
+    // (Proving Ground's WORLD: the loop asked every layer again from the start after each one it left - quadratic, it
+    // never finished. Here 300 windows - a reflection 0.9 inch off its facade, a see-through shell 2.2 inches ahead -
+    // whose shell can't go over the reflection: elsewhere the reflection lies on the shell, so that would be a loop;
+    // before them 300 reflections with nothing ahead, which the old loop asked about again after every window)
+    const windows = 300;
+    const meshes = [quad(2, -5000, 0, -4600, 400, 10), quad(3, -5000, 0, -4600, 400, 10)];
+    for (let i = 0; i < windows; i++) {
+        const x = -1000000 + i * 1000;
+        meshes.push(quad(1, x, 0, x + 400, 400), quad(2, x, 0, x + 400, 400, 0.9));
+    }
+    for (let i = 0; i < windows; i++) {
+        const x = i * 1000;
+        meshes.push(quad(1, x, 0, x + 400, 400), quad(2, x, 0, x + 400, 400, 0.9), quad(3, x, 0, x + 400, 400, 3.1));
+    }
+    const s = scene([material(1), material(2, LAYER, 1600), material(3, LAYER, 1500)], meshes);
+    const looks = mock.method(FrontIndex.prototype, "lookFront");
+    try {
+        const notes: string[] = [];
+        biasOverlays(s, false, notes);
+        assert.deepEqual(zBiases(s), [0, 1, 0]); // (the reflection over the facade and over the shell elsewhere)
+        assert.equal(notes.length, 2 * windows); // (each window's two triangles left: a loop)
+        assert.ok(notes.every((n) => n.includes("left (a loop)")));
+        assert.ok(looks.mock.callCount() <= 4 * windows + 2, `${looks.mock.callCount()} asks`);
+    } finally {
+        looks.mock.restore();
+    }
 });

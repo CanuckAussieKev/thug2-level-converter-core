@@ -112,12 +112,14 @@ export class FrontIndex {
 
     // The nearest surface in front of `layer` (the side away from `base`) that its bias `layerBias` brings it level
     // with sooner than its gap would fight - each other surface's own bias (`biasOf`, by material) taken off - or null.
+    // `reads`: given, the materials whose bias the answer read (LiftScan: the answer stands while none of them changes).
     lookFront(
         layer: PlaneTri,
         base: PlaneTri,
         layerBias: number,
         biasOf: (material: number) => number,
         baseFacing = false,
+        reads?: Set<number>,
     ): Lift | null {
         const { gap, front } = layerGap(layer, base, baseFacing);
         if (gap === 0) return null;
@@ -134,6 +136,7 @@ export class FrontIndex {
                 seen.add(i);
                 const o = this.tris[i]!;
                 if (o.material === layer.material || Math.abs(dot(o.n, layer.n)) < kParallel) continue;
+                reads?.add(o.material);
                 const delta = layerBias - biasOf(o.material);
                 if (delta <= 0) continue;
                 const ahead = Math.min(...o.p.map((p) => dot(front, p) - at));
@@ -145,4 +148,93 @@ export class FrontIndex {
         }
         return best;
     }
+}
+
+// (round THPGHANG) The first of a list of places (a layer over its base, in the caller's order) where the layer's bias
+// lifts it level with a surface ahead - asked again after every change, as overlay_bias' and zfight_resolve's loops
+// do: one surface put over a layer (biases change) or one place left as it is (nothing changes), then the first place
+// again. Asking every place from the start each time made those loops quadratic in the places: Proving Ground's WORLD
+// (every zone of its three cities in one scene) never finished. A place's answer depends on nothing but the biases it
+// reads (the layer's own, the surfaces' in its reach - lookFront's `reads`), so each answer is kept with them, and after
+// a change only the places that read a changed bias are asked again: the same first place, the same order, as asking
+// them all from the start.
+export class LiftScan<P> {
+    private readonly places: P[] = [];
+    private readonly readers = new Map<number, number[]>(); // material -> the answered places that read its bias
+    private frontier = 0; // the places before it are answered
+    private readonly again: number[] = []; // answered places to ask again (a min-heap of their indices)
+    private readonly queued = new Set<number>();
+
+    // `ask`: a place's lift, or null (none, or the place is out), its answer's biases' materials added to `reads`
+    private readonly ask: (place: P, reads: Set<number>) => Lift | null;
+    constructor(ask: (place: P, reads: Set<number>) => Lift | null) {
+        this.ask = ask;
+    }
+
+    add(place: P): void {
+        this.places.push(place);
+    }
+
+    // The biases of `materials` changed: the answered places that read them are asked again.
+    changed(materials: Iterable<number>): void {
+        for (const m of materials) {
+            const list = this.readers.get(m);
+            if (list === undefined) continue;
+            this.readers.delete(m);
+            for (const k of list) {
+                if (this.queued.has(k)) continue;
+                this.queued.add(k);
+                heapPush(this.again, k);
+            }
+        }
+    }
+
+    // The first place with a lift, or null when none has one.
+    next(): { place: P; lift: Lift } | null {
+        for (;;) {
+            let k: number;
+            if (this.again.length) {
+                k = heapPop(this.again);
+                this.queued.delete(k);
+            } else if (this.frontier < this.places.length) k = this.frontier++;
+            else return null;
+            const reads = new Set<number>();
+            const lift = this.ask(this.places[k]!, reads);
+            for (const m of reads) {
+                const list = this.readers.get(m);
+                if (list) list.push(k);
+                else this.readers.set(m, [k]);
+            }
+            if (lift !== null) return { place: this.places[k]!, lift };
+        }
+    }
+}
+
+function heapPush(heap: number[], value: number): void {
+    heap.push(value);
+    for (let i = heap.length - 1; i > 0; ) {
+        const up = (i - 1) >> 1;
+        if (heap[up]! <= heap[i]!) break;
+        [heap[up], heap[i]] = [heap[i]!, heap[up]!];
+        i = up;
+    }
+}
+
+function heapPop(heap: number[]): number {
+    const top = heap[0]!;
+    const last = heap.pop()!;
+    if (heap.length) {
+        heap[0] = last;
+        for (let i = 0; ; ) {
+            const l = 2 * i + 1;
+            const r = l + 1;
+            let m = i;
+            if (l < heap.length && heap[l]! < heap[m]!) m = l;
+            if (r < heap.length && heap[r]! < heap[m]!) m = r;
+            if (m === i) break;
+            [heap[m], heap[i]] = [heap[i]!, heap[m]!];
+            i = m;
+        }
+    }
+    return top;
 }

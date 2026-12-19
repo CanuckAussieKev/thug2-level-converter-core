@@ -560,6 +560,14 @@ test("scopeReferences: a name in an expression - an if's, parentheses', an assig
     assert.match(tr.globalsNs(), /^thps4_global_differs = 1\n$/);
 });
 
+test("assignedGlobals: a source global THUG2 hasn't read on an assignment's right side is declared (round T1STORY)", () => {
+    const tr = scopingTranslator({ table: 1, other: 2 }, {});
+    tr.assignedGlobals([tok(0x0e), name("table"), tok(0x0f)]); // (`x = (table)`: read)
+    tr.assignedGlobals([name("Cmd"), name("other")]); // (an argument: a name)
+    assert.deepEqual([...tr.usedGlobals], [checksum("table")]);
+    assert.match(tr.globalsNs(), /^table = 1\n$/);
+});
+
 // (round CORE75) The start-up script's `Change`s on the retail path: CD held, Bootstrap not, an unknown condition undecided.
 test("startupValues: a global takes the value the start-up script leaves on the retail path", () => {
     const change = (n: string, v: number): sp.Tok[] => [

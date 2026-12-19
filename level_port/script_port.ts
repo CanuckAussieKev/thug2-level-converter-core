@@ -1913,6 +1913,29 @@ export class Translator {
         return scoped;
     }
 
+    // (round T1STORY) The source's globals THUG2 hasn't that the right side of `name = value` reads - an expression,
+    // where a bare name is the global's value (parse_expression; scopeReferences' rule: not a command's argument, a
+    // parameter or an object): used globals, declared by globalsNs. A global read only there was never declared -
+    // THUG1's goal_success, `<stage_struct> = ((CHAPTER_COMPLETION_SCRIPTS [<currentChapter>]) [<currentStage>])`: the
+    // story's completion scripts, read nowhere else, were missing and the stage's script never found.
+    assignedGlobals(values: readonly Tok[]): void {
+        values.forEach((tok, k) => {
+            if (tok.t !== 0x16) return;
+            const v = tok.name()!;
+            const before = values[k - 1];
+            const next = values[k + 1];
+            const argument = before?.t === 0x16 || before?.t === 0x2d || before?.t === 0x42 || next?.t === 0x42;
+            if (
+                !argument &&
+                this.globals.has(v) &&
+                !this.thug2.globals.has(v) &&
+                !this.where.has(v) &&
+                !this.text(v).toUpperCase().startsWith("EX_")
+            )
+                this.usedGlobals.add(v);
+        });
+    }
+
     // The references to scoped globals in a script's items renamed, each one a used global (declared by globalsNs). A
     // bare name is a global's value only in an expression (parse_expression: an `if` condition, parentheses, the
     // right side of `change name =` / `name =`), where it is not a command's argument (after another name) nor a
@@ -2276,6 +2299,7 @@ export class Translator {
             toks = made;
         }
         if (this.full && toks.length > 2 && toks[1]!.t === 0x07) {
+            this.assignedGlobals(toks.slice(2));
             // `name = value` (a parameter set): a script as the value brought along (run as the caller's: goto <it>)
             for (const value of toks.slice(2)) {
                 if (value.t === 0x16 && this.isThps3Script(value.name()!)) {
@@ -2296,6 +2320,7 @@ export class Translator {
         const text = this.text(name).toLowerCase();
         if (toks.length > 1 && toks[1]!.t === 0x07) {
             // (`name = value`: sets a parameter of the running script; with `full` handled above)
+            this.assignedGlobals(toks.slice(2));
             return toks;
         }
         if (

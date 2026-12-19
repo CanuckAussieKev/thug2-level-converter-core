@@ -148,6 +148,8 @@ test("applyCareerSource / auditCareer: what reached the career before, nothing a
             write(dir, "levels/lv/lv.qb", level);
             write(dir, "levels/lv/lv_career.qb", CAREER);
             write(dir, "levels/lv/lv.col.xbx", Buffer.from(col));
+            write(dir, "levels/lv/lv.scn.xbx", Buffer.from(`${col} scene`));
+            write(dir, "levels/lv2/lv2.scn.xbx", Buffer.from("same scene"));
             write(dir, "models/shared.col.xbx", Buffer.from(col));
         }
         write("src", "models/goal_letter.mdl.xbx", Buffer.from("letter"));
@@ -159,9 +161,15 @@ test("applyCareerSource / auditCareer: what reached the career before, nothing a
         assert.equal(before.nodes.sourceOnly, 1);
         assert.equal(before.nodes.profileOnly, 1);
         assert.equal(before.collision, true);
+        assert.equal(before.scene, true);
         const report: string[] = [];
         const counts = applyCareerSource(out, src, report);
         assert.deepEqual(counts.collision, ["lv"]);
+        // (round T1STORY: the scene split the same way - only where it differs)
+        assert.deepEqual(counts.scene, ["lv"]);
+        assert.equal(fs.readFileSync(path.join(out, "levels/lv/lv_career.scn.xbx"), "latin1"), "source faces scene");
+        assert.equal(fs.readFileSync(path.join(out, "levels/lv/lv.scn.xbx"), "latin1"), "profile faces scene");
+        assert.ok(!fs.existsSync(path.join(out, "levels/lv2/lv2_career.scn.xbx")));
         assert.equal(counts.copied, 1);
         assert.equal(counts.modelCollision, 1);
         assert.deepEqual(counts.shared, []);
@@ -175,6 +183,7 @@ test("applyCareerSource / auditCareer: what reached the career before, nothing a
             [0, 0, 0, 0, 0],
         );
         assert.equal(after.collision, false);
+        assert.equal(after.scene, false);
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
     }

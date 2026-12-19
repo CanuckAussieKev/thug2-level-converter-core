@@ -17,6 +17,9 @@
 //   the career .qb itself is the source conversion's (its goals, nodes and translations made against the source level);
 //   collision  a level whose collision file differs gets the source's as levels\<L>\<L>_career.col.xbx (and THPS3's
 //              collision trees as <L>_career.rwtree.xbx), which the engine loads in a ported career
+//   scene      (round T1STORY) a level whose scene file differs gets the source's as levels\<L>\<L>_career.scn.xbx,
+//              which the engine loads in a ported career (the decomp's render::engine::use_career_scene_file) - one
+//              rule with the collision's: the profile's scene stays every other mode's
 //              (WorldScene::load_collision_file); any other collision file that differs (a model's, which every
 //              level and mode loads by its name) the same way, <name>_career.col.xbx beside it
 //              (SkinCollisionAsset::read_in);
@@ -438,6 +441,7 @@ export interface CareerSourceCounts {
     scripts: number;
     globals: number;
     collision: string[]; // levels given <L>_career.col.xbx
+    scene: string[]; // levels given <L>_career.scn.xbx (round T1STORY)
     modelCollision: number; // other collision files (models') given <name>_career.col.xbx
     copied: number; // files only the source conversion wrote, copied in
     shared: string[]; // files both wrote, differing, that every mode shares (not split per mode)
@@ -458,6 +462,7 @@ function walk(root: string, rel = ""): string[] {
 }
 
 const COL = /^levels\/([^/]+)\/\1\.col\.xbx$/i;
+const SCN = /^levels\/([^/]+)\/\1\.scn\.xbx$/i;
 const RWTREE = (level: string): string => `levels/${level}/${level}.rwtree.xbx`;
 // (written by the converter for every mode, or reports: not a mode's data)
 const NOT_SPLIT = /^(levels\.json|peds\.json|careers\/|zfight\/)/i;
@@ -478,6 +483,7 @@ export function applyCareerSource(
         scripts: 0,
         globals: 0,
         collision: [],
+        scene: [],
         modelCollision: 0,
         copied: 0,
         shared: [],
@@ -534,6 +540,16 @@ export function applyCareerSource(
                 fs.copyFileSync(tree, path.join(out, "levels", level, `${level}_career.rwtree.xbx`));
             handled.add(RWTREE(level).toLowerCase());
             counts.collision.push(level);
+            continue;
+        }
+        const scn = SCN.exec(rel);
+        if (scn) {
+            const level = scn[1]!;
+            const mine = path.join(out, rel);
+            handled.add(lower);
+            if (fs.existsSync(mine) && fs.readFileSync(mine).equals(fs.readFileSync(path.join(source, rel)))) continue;
+            fs.copyFileSync(path.join(source, rel), path.join(out, "levels", level, `${level}_career.scn.xbx`));
+            counts.scene.push(level);
         }
     }
     for (const rel of walk(source)) {
@@ -562,6 +578,7 @@ export function applyCareerSource(
         `career as the source game (D-144): ${counts.levels} levels - ${total} nodes given their source form, ${counts.added} ` +
             `added, ${counts.bare} left bare, ${counts.scripts} scripts and ${counts.globals} globals, collision of ` +
             `${counts.collision.length} (${counts.collision.join(", ") || "none"}) and of ${counts.modelCollision} models, ` +
+            `scene of ${counts.scene.length} (${counts.scene.join(", ") || "none"}), ` +
             `${counts.copied} files copied; shared by every ` +
             `mode, differing: ${counts.shared.length}`,
     );
@@ -624,6 +641,7 @@ export interface LevelAudit {
     scripts: number; // level + career scripts whose effective definition differs from the source's
     globals: number;
     collision: boolean; // the career loads a collision file other than the source's
+    scene: boolean; // the career loads a scene file other than the source's (round T1STORY)
 }
 
 // What a career of `out` plays that the source conversion's doesn't, per level: the engine's view of the level's nodes
@@ -669,20 +687,23 @@ export function auditCareer(
         const b = effective(source);
         const differ = (x: Map<number, string>, y: Map<number, string>): number =>
             [...y].filter(([k, v]) => x.get(k) !== v).length;
-        const col = (root: string, career: boolean): Buffer | null => {
-            const variant = path.join(root, "levels", level, `${level}_career.col.xbx`);
-            const base = path.join(root, "levels", level, `${level}.col.xbx`);
-            const file = career && fs.existsSync(variant) ? variant : base;
-            return fs.existsSync(file) ? fs.readFileSync(file) : null;
+        const file = (root: string, career: boolean, kind: string): Buffer | null => {
+            const variant = path.join(root, "levels", level, `${level}_career.${kind}.xbx`);
+            const base = path.join(root, "levels", level, `${level}.${kind}.xbx`);
+            const chosen = career && fs.existsSync(variant) ? variant : base;
+            return fs.existsSync(chosen) ? fs.readFileSync(chosen) : null;
         };
-        const ca = col(out, true);
-        const cb = col(source, false);
+        const ca = file(out, true, "col");
+        const cb = file(source, false, "col");
+        const sa = file(out, true, "scn");
+        const sb = file(source, false, "scn");
         audits.push({
             level,
             nodes: viewDifference(a.view, b.view),
             scripts: differ(a.scripts, b.scripts),
             globals: differ(a.globals, b.globals),
             collision: ca !== null && cb !== null && !ca.equals(cb),
+            scene: sa !== null && sb !== null && !sa.equals(sb),
         });
     }
     return audits;
@@ -705,12 +726,12 @@ export function auditModelCollision(out: string, source: string): string[] {
 
 export function auditLines(audits: readonly LevelAudit[]): string[] {
     const lines = [
-        "level\tnodes changed (by kind)\tsource nodes missing\tprofile nodes added\tscripts\tglobals\tcollision",
+        "level\tnodes changed (by kind)\tsource nodes missing\tprofile nodes added\tscripts\tglobals\tcollision\tscene",
     ];
     for (const a of audits) {
         const kinds = [...a.nodes.changed].map(([k, n]) => `${k} ${n}`).join(", ") || "0";
         lines.push(
-            `${a.level}\t${kinds}\t${a.nodes.sourceOnly}\t${a.nodes.profileOnly}\t${a.scripts}\t${a.globals}\t${a.collision ? "differs" : "same"}`,
+            `${a.level}\t${kinds}\t${a.nodes.sourceOnly}\t${a.nodes.profileOnly}\t${a.scripts}\t${a.globals}\t${a.collision ? "differs" : "same"}\t${a.scene ? "differs" : "same"}`,
         );
     }
     return lines;

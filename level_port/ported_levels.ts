@@ -304,8 +304,9 @@ export function installFiles(game: string, overlay: string, manifest: Manifest |
         // streams it brings, <staging>\streams\<game>\pcm.wad + pcm.dat - THPS4's College intro: the decomp's engine adds
         // each such pack's streams to the game's own pcm.wad index, src/engine/audio/stream.cpp; and the movies it
         // brings, <staging>\movies\bik\<game>_<name>.<its extension> - THPS3's career movies: the engine plays a ported
-        // career's movie from the overlay's movies\bik, src/render_pc/movie.cpp)
-        for (const folder of ["models", "anims", "skeletons", "sounds", "streams", "movies"]) {
+        // career's movie from the overlay's movies\bik, src/render_pc/movie.cpp; and the cutscenes it converts,
+        // <staging>\cutscenes\<name>.cut.xbx - THUG1's story's: PlayCutscene reads data\cutscenes\<name>.cut, round T1CUT)
+        for (const folder of ["models", "anims", "skeletons", "sounds", "streams", "movies", "cutscenes"]) {
             const from = path.join(game, staging, folder);
             if (!fs.existsSync(from) || !fs.statSync(from).isDirectory()) continue;
             for (const entry of fs.readdirSync(from)) {

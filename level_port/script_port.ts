@@ -3258,6 +3258,9 @@ export class Translator {
             for (let k = 0; k < items.length; k++) if (items[k]!.orig >= target) return positions[k]!;
             return end;
         };
+        // (the source tokens that still have an item of their own: a jump's landing token that hasn't one was left out)
+        const kept = new Set<number>();
+        for (const item of items) if (item.kind !== "label") kept.add(item.orig);
         const out: Buffer[] = [head];
         items.forEach((item, k) => {
             const here = positions[k]!;
@@ -3284,10 +3287,19 @@ export class Translator {
                 case "swjump":
                     out.push(Buffer.from([0x49]), pack("<H", label(`past:${item.n}`) - (here + 1)));
                     break;
-                case "short":
-                    // (a THUG2-format switch's own short jump - THAW's: its offset from the 0x49 itself)
-                    out.push(Buffer.from([0x49]), pack("<H", at(item.tok.targets![0]!) - item.tok.adjust - here));
+                case "short": {
+                    // (a THUG2-format switch's own short jump - THAW's: its offset from the 0x49 itself.) The source
+                    // lands ON a one-byte token (adjust 0) - or one byte before the next token (adjust 1): the
+                    // interpreter goes on one byte past where it lands. When the token it lands on was left out (the
+                    // line end of a case's last statement, itself left out: THPG's WORLD z_fdr_door_wait_move), at()
+                    // slides to the next kept item and landing ON it would skip that item - the endswitch, so the
+                    // reader took the jump for one past the switch: that token's place is the byte before the next
+                    // kept item, as adjust 1 says.
+                    const target = item.tok.targets![0]!;
+                    const adjust = item.tok.adjust === 0 && !kept.has(target) ? 1 : item.tok.adjust;
+                    out.push(Buffer.from([0x49]), pack("<H", at(target) - adjust - here));
                     break;
+                }
                 case "random": {
                     const targets = item.tok.targets!;
                     const n = targets.length;

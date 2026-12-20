@@ -1319,4 +1319,18 @@ test("a script key inside a passed structure: its script runs on an object, not 
     // (a direct scr= is still the caller's: nestedTokens sees only what is inside { } / [ ])
     assert.equal(sp.nestedTokens(goals).has(goals[11]!), true);
     assert.equal(sp.nestedTokens(goals).has(goals[2]!), false);
+    // (an unnamed structure at the top is the statement's own parameters: THPS4's `Obj_SetObjectException
+    // {ex=ObjectInAvoidRadius scr=AVOIDSTATE_KNOCKDOWN}` - its scr= the caller's)
+    const own = [
+        name("Obj_SetObjectException"),
+        tok(0x03),
+        name("ex"),
+        tok(0x07),
+        name("X"),
+        name("scr"),
+        tok(0x07),
+        name("Y"),
+        tok(0x04),
+    ];
+    assert.equal(sp.nestedTokens(own).size, 0);
 });

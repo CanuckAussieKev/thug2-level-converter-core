@@ -1505,14 +1505,20 @@ export function argsOf(toks: readonly Tok[]): Arg[] {
     return out;
 }
 
-// (round GOTDECK2) The tokens of a statement that are inside a structure or array it passes ({ } / [ ]).
+// (round GOTDECK2) The tokens of a statement that are data it hands on: inside an array, or a structure given as a
+// parameter's value (`params={...}`). An unnamed structure at the top (`Obj_SetObjectException {ex=X scr=Y}`) is the
+// statement's own parameters, not data.
 export function nestedTokens(toks: readonly Tok[]): Set<Tok> {
     const out = new Set<Tok>();
-    let depth = 0;
+    const open: boolean[] = []; // (per open bracket: whether what it holds is data)
+    let prev: Tok | null = null;
     for (const t of toks) {
-        if (t.t === 0x03 || t.t === 0x05) depth += 1;
-        else if (t.t === 0x04 || t.t === 0x06) depth = Math.max(0, depth - 1);
-        else if (depth > 0) out.add(t);
+        if (t.t === 0x03 || t.t === 0x05) {
+            const inData = open.length > 0 && open[open.length - 1]!;
+            open.push(inData || t.t === 0x05 || prev?.t === 0x07);
+        } else if (t.t === 0x04 || t.t === 0x06) open.pop();
+        else if (open.length > 0 && open[open.length - 1]) out.add(t);
+        prev = t;
     }
     return out;
 }

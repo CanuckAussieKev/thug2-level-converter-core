@@ -1505,6 +1505,24 @@ export function argsOf(toks: readonly Tok[]): Arg[] {
     return out;
 }
 
+// (round GOTDECK2) The tokens of a statement that are data it hands on: inside an array, or a structure given as a
+// parameter's value (`params={...}`). An unnamed structure at the top (`Obj_SetObjectException {ex=X scr=Y}`) is the
+// statement's own parameters, not data.
+export function nestedTokens(toks: readonly Tok[]): Set<Tok> {
+    const out = new Set<Tok>();
+    const open: boolean[] = []; // (per open bracket: whether what it holds is data)
+    let prev: Tok | null = null;
+    for (const t of toks) {
+        if (t.t === 0x03 || t.t === 0x05) {
+            const inData = open.length > 0 && open[open.length - 1]!;
+            open.push(inData || t.t === 0x05 || prev?.t === 0x07);
+        } else if (t.t === 0x04 || t.t === 0x06) open.pop();
+        else if (open.length > 0 && open[open.length - 1]) out.add(t);
+        prev = t;
+    }
+    return out;
+}
+
 // An output item of a translated script: a token (re-encoded; randoms, jumps and short jumps made again), an if /
 // else / case / default / switch jump (made from the labels), or a label.
 type Item =
@@ -2418,10 +2436,19 @@ export class Translator {
         // (not a parameter's name: `<ID>` is the `<` token and then the name, an unnamed value of argsOf's - round T1STORY:
         // `RunScriptOnObject ID=<ID> goal_counter_init_object2` took ID for the script and the statement was left out)
         const firstUnnamed = args.find(([k], i) => k === null && args[i - 1]?.[1].t !== 0x2d)?.[1];
+        const nestedValues = nestedTokens(toks);
         for (const [key, value] of args) {
             if (value.t !== 0x16) continue;
             const keyText = key !== null ? this.text(key).toLowerCase() : null;
             let runner = keyText ? (SCRIPT_KEYS.get(keyText) ?? null) : null;
+            // (round GOTDECK2) a script key inside a structure or array the statement passes (`{id=X scr=Y}` of a goal's
+            // list) is data handed on: whoever the list is given to runs it - not the caller. THUG1's collect goals'
+            // goal_collect_objects scr= handlers run as each object's exception (set_goal_collect_exception); taken as
+            // run by the goals script (no object), their last statement `Die` was left out and the collected objects
+            // stayed: Help Eric's first part fired its handler every frame the skater stood under it, raising the next
+            // part 500 more each time. The runner of such a value isn't known: one of the level's objects (as
+            // stateIndices, which never counts a nested key as the caller's state).
+            if (runner === "same" && nestedValues.has(value)) runner = ANY_OBJECT;
             if (key === null && SCRIPT_COMMANDS.has(text) && value === firstUnnamed)
                 runner = SCRIPT_COMMANDS.get(text)!;
             // (round FREEANIMS2: GotoRandomScript's list - every name of it a script it may go to, run as the caller's;

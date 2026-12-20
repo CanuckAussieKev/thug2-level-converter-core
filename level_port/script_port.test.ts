@@ -1272,3 +1272,51 @@ test("stateIndices: RunScriptOnObject's script", () => {
         [],
     );
 });
+
+// (round GOTDECK2) a script named inside a structure / array a statement passes is handed on: run by one of the level's
+// objects, not by the caller - THUG1's NJ_Goal_Collect5_GotDeck (a collect goal's `goal_collect_objects` handler, run
+// as each part's exception) kept its last statement `Die` only so
+test("a script key inside a passed structure: its script runs on an object, not the caller (round GOTDECK2)", () => {
+    const at = (t: number, k: number, p: Buffer = Buffer.alloc(0)): sp.Tok => new sp.Tok(t, p, k);
+    const goals: sp.Tok[] = [
+        at(EOL, 0),
+        sp.nameTok(checksum("GoalManager_AddGoal"), 1),
+        sp.nameTok(checksum("params"), 2),
+        at(0x07, 3),
+        at(0x03, 4),
+        sp.nameTok(checksum("objects"), 5),
+        at(0x07, 6),
+        at(0x05, 7),
+        at(0x03, 8),
+        sp.nameTok(checksum("scr"), 9),
+        at(0x07, 10),
+        sp.nameTok(checksum("GotIt"), 11),
+        at(0x04, 12),
+        at(0x06, 13),
+        at(0x04, 14),
+        at(EOL, 15),
+    ];
+    const gotIt: sp.Tok[] = [at(EOL, 0), sp.nameTok(checksum("Die"), 1), at(EOL, 2)];
+    const s = Object.create(sp.Source.prototype) as sp.Source;
+    Object.assign(s, {
+        label: "goals.qb",
+        names: new Map(["scr", "GotIt", "Die"].map((n) => [checksum(n), n])),
+        scripts: new Map([
+            [checksum("Goals"), goals],
+            [checksum("GotIt"), gotIt],
+        ]),
+        globals: new Map(),
+    });
+    const tr = memberTranslator();
+    const names = new Map(["scr", "GotIt", "Die"].map((n) => [checksum(n), n]));
+    const out = new sp.Translator([s], tr.thug2, () => true, [], [], names, { full: true }).run([
+        [checksum("Goals"), sp.NONE],
+    ]);
+    const code = out.get(checksum("GotIt"));
+    assert.ok(code, "brought along");
+    const die = Buffer.concat([Buffer.from([0x16]), pack("<I", checksum("Die"))]);
+    assert.ok(code.includes(die), "its Die kept (an object runs it)");
+    // (a direct scr= is still the caller's: nestedTokens sees only what is inside { } / [ ])
+    assert.equal(sp.nestedTokens(goals).has(goals[11]!), true);
+    assert.equal(sp.nestedTokens(goals).has(goals[2]!), false);
+});

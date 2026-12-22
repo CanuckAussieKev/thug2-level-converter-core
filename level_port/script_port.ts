@@ -2057,6 +2057,24 @@ export class Translator {
         return scoped;
     }
 
+    // The source's globals THUG2 hasn't that a statement's arguments name (a bare name or a key's value): used globals,
+    // declared by globalsNs - a structure handed on by name (`GameStart FoundryGoalParams`) is read from its global.
+    // Not THPS3's exception numbers EX_...: THUG2's events are names - left as names they stay distinct.
+    argumentGlobals(args: readonly Arg[]): void {
+        for (const [, value] of args) {
+            const v = value.name();
+            if (
+                value.t === 0x16 &&
+                this.globals.has(v!) &&
+                !this.thug2.globals.has(v!) &&
+                !this.where.has(v!) &&
+                !this.text(v!).toUpperCase().startsWith("EX_")
+            ) {
+                this.usedGlobals.add(v!);
+            } else if (value.t === 0x16) this.noteShadowedGlobal(v!);
+        }
+    }
+
     // (round T1STORY) The source's globals THUG2 hasn't that the right side of `name = value` reads - an expression,
     // where a bare name is the global's value (parse_expression; scopeReferences' rule: not a command's argument, a
     // parameter or an object): used globals, declared by globalsNs. A global read only there was never declared -
@@ -2667,20 +2685,7 @@ export class Translator {
             this.note(`not in THUG2: ${this.text(name)}`);
             return null;
         }
-        // globals THUG2 doesn't have
-        for (const [, value] of args) {
-            // (not THPS3's exception numbers EX_...: THUG2's events are names - left as names they stay distinct)
-            const v = value.name();
-            if (
-                value.t === 0x16 &&
-                this.globals.has(v!) &&
-                !this.thug2.globals.has(v!) &&
-                !this.where.has(v!) &&
-                !this.text(v!).toUpperCase().startsWith("EX_")
-            ) {
-                this.usedGlobals.add(v!);
-            } else if (value.t === 0x16) this.noteShadowedGlobal(v!);
-        }
+        this.argumentGlobals(args);
         if (discover) {
             for (const [, v] of args)
                 if (v.t === 0x16 && this.allNodeNames.has(v.name()!)) this.referenced.add(v.name()!);
@@ -3071,6 +3076,10 @@ export class Translator {
                 // the others - THPS4's skutils ShatterAndDie's default `= Random(...)` kept the source's unweighted
                 // layout, a token THUG2's reader misreads)
                 for (const t of st) items.push({ kind: RANDOMS.includes(t.t) ? "random" : "tok", tok: t, orig: t.i });
+                // (round REACH-T3GOALS2: the default parameters' globals - THPS3's `script GameStart DefaultGoalParams`,
+                // the goals' default texts and cameras: undeclared, EndGame's CameraLevelEnd named nothing and its end
+                // camera never played - the skater's camera below the level showed the sky)
+                if (n === 0) this.argumentGlobals(argsOf(content));
                 return;
             }
             const head = content[0]!;

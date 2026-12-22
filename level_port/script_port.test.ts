@@ -597,6 +597,24 @@ test("scopeReferences: a name in an expression - an if's, parentheses', an assig
     assert.match(tr.globalsNs(), /^thps4_global_differs = 1\n$/);
 });
 
+test("a script's default parameters naming a source global THUG2 hasn't: declared (round REACH-T3GOALS2)", () => {
+    // (THPS3's `script GameStart DefaultGoalParams`: the goals' default texts and cameras)
+    const tr = scopingTranslator({ DefaultGoalParams: 1, unread: 2 }, {}, [], null);
+    const script = checksum("GameStart");
+    const body = [name("DefaultGoalParams"), tok(EOL), tok(EOL)];
+    const source = Object.assign(Object.create(sp.Source.prototype) as sp.Source, {
+        label: "goal_scripts.qb",
+        names: new Map<number, string>(),
+        scripts: new Map<number, sp.Tok[]>([[script, body]]),
+        globals: new Map(),
+    });
+    tr.where.set(script, source);
+    tr.contexts.set(script, new Set());
+    tr.translate(script, false);
+    assert.deepEqual([...tr.usedGlobals], [checksum("DefaultGoalParams")]);
+    assert.match(tr.globalsNs(), /^DefaultGoalParams = 1\n$/);
+});
+
 test("assignedGlobals: a source global THUG2 hasn't read on an assignment's right side is declared (round T1STORY)", () => {
     const tr = scopingTranslator({ table: 1, other: 2 }, {});
     tr.assignedGlobals([tok(0x0e), name("table"), tok(0x0f)]); // (`x = (table)`: read)

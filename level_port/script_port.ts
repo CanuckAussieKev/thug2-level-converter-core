@@ -174,6 +174,9 @@ export const SAFE_COMPONENTS: Readonly<Record<Context, ReadonlySet<string>>> = {
         "skeleton",
         "model",
         "skitch",
+        // (round T1BRING2: CreateCar 0x00578170 attaches the car physics component itself, before car_add_components -
+        // game_objects.cpp spawn_automobile - so THUG1's `Car:EnableCarShadow 0` has a component to run on)
+        "carphysics",
     ]),
     [BOUNCY]: new Set(["compositeobject", "object", "suspend", "rigidbody", "sound", "model"]),
     // (a screen element has THUG2's UiWidget members too - SetProps / DoMorph / Die...: a script run on "any object" may
@@ -189,8 +192,22 @@ export const anyRunner = (contexts: Iterable<Context>, can: (context: Context) =
     const all = [...contexts];
     return all.length === 0 || all.some(can);
 };
+// (round T1BRING2) An object a script makes at run time under an id of its own - `CreateCompositeObject {Components=[
+// {component=vehicle} ...] Params={Name=PlayerVehicle}}` - has the components its own statement gave it (and the base ones
+// every composite object has: suspend, the object's own members). A `PlayerVehicle:Vehicle_MoveToRestart` of another script
+// is checked as run by an object with those components: its context is named by them.
+export const RUNTIME_CONTEXT = "runtime:";
+const COMPOSITE_BASE: readonly string[] = ["compositeobject", "object", "suspend", BASE];
+export const runtimeContext = (components: Iterable<string>): Context =>
+    `${RUNTIME_CONTEXT}${[...new Set(components)].sort().join(",")}` as Context;
+const runtimeComponents = (context: string): Set<string> | null =>
+    context.startsWith(RUNTIME_CONTEXT)
+        ? new Set([...COMPOSITE_BASE, ...context.slice(RUNTIME_CONTEXT.length).split(",").filter(Boolean)])
+        : null;
 // An object a script is handed (`<param>:command`): any kind a level has.
-const HANDED_OBJECTS: ReadonlySet<Context> = new Set([OBJECT, PED, VEHICLE, BOUNCY]);
+// (round T1BRING2: the skater too - an id a script is handed may be the skater's, GetSkaterId's ObjId passed on with <...>:
+// THUG1's goal_cam_anim_post_success `<ObjId>:EnablePlayerInput`)
+const HANDED_OBJECTS: ReadonlySet<Context> = new Set([OBJECT, PED, VEHICLE, BOUNCY, SKATER]);
 // THUG2's component names (by their type checksums).
 export const COMPONENT_NAMES: readonly string[] = [
     "object",
@@ -334,6 +351,10 @@ export const SCRIPT_KEYS: ReadonlyMap<string, Context | "same"> = new Map<string
     ["gapscript", SKATER],
     ["trickscript", SKATER],
     ["callback", NONE],
+    // (round T1BRING2) a particle system's emit / update scripts are run by the system's own object, which has the flexible
+    // particle component (THUG1's CreateParticleSystem emitscript= / updatescript=: its SetColor / Emit / SetPos members)
+    ["emitscript", runtimeContext(["flexibleparticle"])],
+    ["updatescript", runtimeContext(["flexibleparticle"])],
 ]);
 // Commands whose first unnamed name is a script, and who runs it.
 export const SCRIPT_COMMANDS: ReadonlyMap<string, Context | "same"> = new Map<string, Context | "same">([
@@ -1689,6 +1710,9 @@ export class Translator {
     guardById = false;
     // the locals holding the skater's id at the statement being translated (skaterIdLocals)
     skaterIds: ReadonlySet<number> = new Set();
+    // (round T1BRING2) the objects the sources' scripts make at run time under an id of their own (CreateCompositeObject's
+    // Params name): id -> the context of an object with the components their statements gave them (runtimeContext)
+    readonly runtimeObjects = new Map<number, Context>();
     readonly created = new Set<number>(); // objects a kept Create makes (`name:` on them is kept)
     readonly createdPrefixes = new Set<string>(); // and the prefix= of kept Creates (lower case)
     // (round PROGOALS) the object of the `object:command` being translated (its node name), else null: a rewrite of the
@@ -1800,6 +1824,85 @@ export class Translator {
         for (const b of Object.values(allRenames)) setDefault(b);
         for (const text of [NEVER, "GotParam", "IsAlive", "Wait", "frame", "Name"]) setDefault(text);
         this.skaters = new Set(["Skater", "Skater2"].map(checksum));
+        this.findRuntimeObjects(sources);
+    }
+
+    // Whether the source's own script of this name addresses the skater by name (`Skater:command`): its body names the
+    // skater followed by the `:` token.
+    sourceAddressesSkater(name: number): boolean {
+        const body = this.where.get(name)?.scripts.get(name);
+        return (
+            body !== undefined &&
+            body.some((t, k) => t.t === 0x16 && this.skaters.has(t.name()!) && body[k + 1]?.t === 0x42)
+        );
+    }
+
+    // The components of a context's objects, and the members they run by name: the context's own, or (a runtime
+    // object's) the ones its creation statements named.
+    safeOf(context: Context): ReadonlySet<string> {
+        return this.safe[context] ?? runtimeComponents(context) ?? new Set();
+    }
+
+    byNameOf(context: Context): ReadonlySet<string> {
+        return this.byName[context] ?? new Set();
+    }
+
+    // (round T1BRING2) `CreateCompositeObject {Components=[{component=X ...} ...] Params={Name=N ...}}` in any of the sources'
+    // scripts: the object named N has the components X... (THUG1's createPlayerVehicle makes PlayerVehicle with vehicle,
+    // vehiclesound, input...; its CreateGoalEditor makes GoalEditor with goaleditor). A name some statements make with
+    // different components has all of them (one object of the name exists at a time; each statement's members are checked
+    // against the union - they are the source's own calls).
+    private findRuntimeObjects(sources: readonly Source[]): void {
+        const create = checksum("CreateCompositeObject");
+        const key = { component: checksum("component"), params: checksum("params"), name: checksum("name") };
+        const found = new Map<number, Set<string>>();
+        for (const source of sources) {
+            for (const body of source.scripts.values()) {
+                for (let k = 0; k < body.length; k++) {
+                    if (body[k]!.t !== 0x16 || body[k]!.name() !== create) continue;
+                    let depth = 0;
+                    let end = k + 1;
+                    for (; end < body.length; end++) {
+                        const t = body[end]!.t;
+                        if (depth === 0 && EOL.includes(t)) break;
+                        if (t === 0x03 || t === 0x05) depth++;
+                        else if (t === 0x04 || t === 0x06) {
+                            depth--;
+                            if (depth === 0) {
+                                end++;
+                                break;
+                            }
+                        }
+                    }
+                    const parts = body.slice(k + 1, end);
+                    const components: string[] = [];
+                    const ids: number[] = [];
+                    let inParams = -1;
+                    let level = 0;
+                    parts.forEach((t, j) => {
+                        if (t.t === 0x03 || t.t === 0x05) level++;
+                        else if (t.t === 0x04 || t.t === 0x06) {
+                            level--;
+                            if (inParams >= 0 && level <= inParams) inParams = -1;
+                        }
+                        if (t.t !== 0x16 || parts[j + 1]?.t !== 0x07) return;
+                        const value = parts[j + 2];
+                        if (t.name() === key.params && parts[j + 2]?.t === 0x03) inParams = level;
+                        else if (t.name() === key.component && value?.t === 0x16) {
+                            const text = this.text(value.name()!).toLowerCase();
+                            components.push(text.startsWith("#") ? text.slice(1) : text);
+                        } else if (t.name() === key.name && value?.t === 0x16 && inParams >= 0) ids.push(value.name()!);
+                    });
+                    for (const id of ids) {
+                        const have = found.get(id) ?? new Set<string>();
+                        for (const c of components) have.add(c);
+                        found.set(id, have);
+                    }
+                    k = end - 1;
+                }
+            }
+        }
+        for (const [id, components] of found) this.runtimeObjects.set(id, runtimeContext(components));
     }
 
     // (round CORE75) A source game's globals as they stand once its start-up script has run on the retail PC path -
@@ -2258,7 +2361,7 @@ export class Translator {
         // (round PUSHPED: and a branch for another object type than the context's doesn't count - CONTEXT_OBJECT_TYPES)
         return anyRunner(contexts, (c) =>
             [...this.thug2.scriptNeeds(name, this.callArgs, undefined, CONTEXT_OBJECT_TYPES[c] ?? null)].every((n) =>
-                n.split("|").some((w) => this.safe[c].has(w)),
+                n.split("|").some((w) => this.safeOf(c).has(w)),
             ),
         );
     }
@@ -2533,6 +2636,14 @@ export class Translator {
                 ? null
                 : args.filter(([, v]) => v.t === 0x16).map(([k, v]) => k ?? v.name()!);
             const ok = this.thug2ScriptOk(name, contexts);
+            if (!ok && this.sourceAddressesSkater(name) && this.thug2ScriptOk(name, [SKATER])) {
+                // (round T1BRING2) THUG2's script is the skater's own commands (SkaterAvoidGoalPed's Rotate / SetSpeed,
+                // GetSkaterState's GetTags) and the source's definition of the same name addresses the skater explicitly
+                // (`Skater:Rotate ...`): the source's call ran for the skater from any runner. As THUG2's own goal scripts
+                // call them (`<skaterId>:SkaterAvoidGoalPed`): run by the skater.
+                this.callArgs = null;
+                return [nameTok(checksum("Skater"), first.i), new Tok(0x42, Buffer.alloc(0), first.i), ...toks];
+            }
             this.callArgs = null;
             if (!ok) {
                 this.note(`THUG2 script needing components the runner hasn't: ${this.text(name)}`);
@@ -2541,11 +2652,11 @@ export class Translator {
         } else if (this.thug2.members.has(name)) {
             // (a table member: its component; one by name: any of the components that take it)
             const who = this.thug2.members.get(name)!;
-            if (!anyRunner(contexts, (c) => who.some((w) => this.safe[c].has(w)) || this.byName[c].has(text))) {
+            if (!anyRunner(contexts, (c) => who.some((w) => this.safeOf(c).has(w)) || this.byNameOf(c).has(text))) {
                 this.note(`member of ${who.length ? who.join("/") : "no converted object"}: ${this.text(name)}`);
                 return null;
             }
-        } else if (anyRunner(contexts, (c) => this.byName[c].has(text))) {
+        } else if (anyRunner(contexts, (c) => this.byNameOf(c).has(text))) {
             // (run by the object itself by name)
         } else {
             this.note(`not in THUG2: ${this.text(name)}`);
@@ -2645,7 +2756,10 @@ export class Translator {
             this.note("object call form");
             return null;
         }
-        const kept = this.command(toks.slice(2), new Set([ANY_OBJECT]), discover);
+        // (round T1BRING2: an id a source script's CreateCompositeObject makes is an object of the components its statement
+        // gave it - PlayerVehicle's vehicle, GoalEditor's goaleditor; any other id, any object)
+        const context = this.runtimeObjects.get(toks[0]!.name()!) ?? ANY_OBJECT;
+        const kept = this.command(toks.slice(2), new Set([context]), discover);
         if (kept === null) return null;
         this.guard = toks.slice(0, 1);
         this.guardById = true;
@@ -2713,6 +2827,19 @@ export class Translator {
         return true;
     }
 
+    // (round T1BRING2) Whether the name token at `at` of an expression is a left-out command called there: not a
+    // parameter's key (`name=`) and not a local read (`<oldskool_icon>` - THUG1's initialize_oldskool_icons names a local
+    // after THUG2's OldSkool_Icon, which the condition took for the call: the icons were never killed once unlocked).
+    callsLeftOut(content: readonly Tok[], at: number): boolean {
+        const t = content[at]!;
+        return (
+            t.t === 0x16 &&
+            content[at - 1]?.t !== 0x2d &&
+            content[at + 1]?.t !== 0x07 &&
+            this.isLeftOut(this.text(t.name()!).toLowerCase())
+        );
+    }
+
     isLeftOut(text: string): boolean {
         if (this.keptIn.has(text)) return false;
         // (round PUSHPED, D-108: a source game's skater state brought along - skaterStates - is the skater's own script:
@@ -2752,7 +2879,17 @@ export class Translator {
             this.note("object call form");
             return null;
         }
-        const kept = this.command(toks.slice(2), new Set([context]), discover);
+        // (round T1BRING2: the object of the call, as onObject has it - a rewrite or a converter's rule about the statement
+        // looks at that object, not at the script's runners: THUG1's `TRG_G_Collect4_Pro:Obj_PlayAnim anim=Ped_M_Idle1`
+        // in a script no object runs)
+        const outer = this.onTarget;
+        if (!this.skaters.has(obj)) this.onTarget = obj;
+        let kept: Tok[] | null;
+        try {
+            kept = this.command(toks.slice(2), new Set([context]), discover);
+        } finally {
+            this.onTarget = outer;
+        }
         if (kept === null) return null;
         this.guard = this.skaters.has(obj) ? null : toks.slice(0, 1);
         return [...toks.slice(0, 2), ...kept];
@@ -2850,10 +2987,7 @@ export class Translator {
             if (kept === null) return this.never(content[0]!.i);
             return [content[0]!, ...kept];
         }
-        if (
-            this.strictConditions &&
-            content.some((t) => t.t === 0x16 && this.isLeftOut(this.text(t.name()!).toLowerCase()))
-        ) {
+        if (this.strictConditions && content.some((t, j) => this.callsLeftOut(content, j))) {
             // (an expression calling something left out: GoalManager_HasWonGoal inside (... or ...))
             this.note("condition uses something left out");
             return this.never(toks.length ? toks[0]!.i : 0);

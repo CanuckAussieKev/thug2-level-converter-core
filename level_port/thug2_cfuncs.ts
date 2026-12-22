@@ -1266,4 +1266,17 @@ export const CFUNC_NAMES: readonly string[] = [
 // (0x0041E9F0 / 0x0041EA60) and THPS4's (0x0050D3B0 / 0x0050D3C0). (THPS3 spells the second UnpauseClock: checksums
 // don't see case.) SetSkaterCamLerpReductionTimer (round PHYS23, port decision D-112): the skater camera's follow rates
 // rising again over `time` - THPS3's (0x0041CF40 -> 0x004BAD80) and THPS4's (0x00519E40 -> 0x004DC2B0).
-export const ENGINE_CFUNC_NAMES: readonly string[] = ["PauseClock", "UnPauseClock", "SetSkaterCamLerpReductionTimer"];
+// AllowPause / SwitchToReplayIdleMode (round T1BRING2): THUG1's two stubs (THUG.exe 0x00521040 / 0x00529020 - they do nothing
+// and answer true; the engine's answer is the same). CreateParticleSystem / DestroyParticleSystem / ParticleExists
+// (round T1BRING2): THPS4's particle commands, which the engine has (game/skate/career_particles.cpp) and THUG1's career
+// calls with the same parameters (THUG.exe 0x00521290 / 0x00521520 / 0x00521590).
+export const ENGINE_CFUNC_NAMES: readonly string[] = [
+    "PauseClock",
+    "UnPauseClock",
+    "SetSkaterCamLerpReductionTimer",
+    "AllowPause",
+    "SwitchToReplayIdleMode",
+    "CreateParticleSystem",
+    "DestroyParticleSystem",
+    "ParticleExists",
+];

@@ -1486,3 +1486,21 @@ test("condition: a local read with a left-out command's name is not a call of it
     assert.equal(tr.callsLeftOut(local, 1), false);
     assert.equal(tr.callsLeftOut(call, 0), true);
 });
+
+test("command: a statement with a `=` where a value should be is left out - the source's parser never gets past it", () => {
+    const tr = memberTranslator();
+    const eq = tok(0x07);
+    // CreateParticleSystem max = emitscript = texture = particle_test01 (THPS4's emitter scripts' empty fields)
+    const empty = [
+        name("CreateParticleSystem"),
+        name("max"),
+        eq,
+        name("emitscript"),
+        eq,
+        name("texture"),
+        eq,
+        name("p"),
+    ];
+    assert.equal(tr.command(empty, new Set([sp.NONE]), false), null);
+    assert.ok([...tr.leftOut.keys()].some((r) => r.includes('"=" where a value should be')));
+});

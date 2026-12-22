@@ -96,6 +96,10 @@
       "types": "./level_port/overlay_bias.ts",
       "default": "./level_port/overlay_bias.js"
     },
+    "./level_port/qb_arguments.ts": {
+      "types": "./level_port/qb_arguments.ts",
+      "default": "./level_port/qb_arguments.js"
+    },
     "./level_port/particle_textures.ts": {
       "types": "./level_port/particle_textures.ts",
       "default": "./level_port/particle_textures.js"
@@ -405,6 +409,7 @@
     "level_port/layer_check.ts",
     "level_port/ped_rig_check.ts",
     "level_port/proxim_hide.ts",
+    "level_port/qb_arguments.ts",
     "level_port/qb_format_check.ts",
     "level_port/ramp_check.ts",
     "level_port/script_check.ts",

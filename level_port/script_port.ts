@@ -42,6 +42,7 @@ import { type LevelEntry, loadScriptName, structName } from "./ported_levels.ts"
 import * as prx from "./prx.ts";
 import * as qb from "./qb.ts";
 import { checksum } from "./qb.ts";
+import { strandedEquals } from "./qb_arguments.ts";
 import { type ClipKind, SOURCE_CLIP_KINDS, THUG2_CLIPS } from "./skater_clips.ts";
 import { CFUNC_NAMES, ENGINE_CFUNC_NAMES } from "./thug2_cfuncs.ts";
 import { NAMED_MEMBERS, TABLE_MEMBERS, COMPONENTS as THUG2_COMPONENTS } from "./thug2_members.ts";
@@ -2457,6 +2458,14 @@ export class Translator {
         // The statement's tokens (no line end) as THUG2 tokens, or null to leave it out (noted). `discover`: also
         // queue the scripts it needs.
         toks = withoutFileExtensions(toks, (what) => this.note(what));
+        // (round EMPTYPARAMS) A `=` where a value should be (`max = emitscript = ...`: THPS4's emitter scripts with their
+        // fields left empty): the source game's parser never gets past it and the command is never called - THPS4's
+        // 0x0040F3B0 / 0x0040E940, as THUG2's 0x00470F30 / 0x00470130 (qb_arguments.ts). Written as the source runs it:
+        // the command doesn't run.
+        if (strandedEquals(toks.map((t) => t.t)).length) {
+            this.note('left out: a "=" where a value should be (the source game\'s parser never gets past it)');
+            return null;
+        }
         const first = toks[0]!;
         // (`<name> = value`: its value's globals read - assignedGlobals)
         if (first.t === 0x2d && toks.length > 3 && toks[1]!.t === 0x16 && toks[2]!.t === 0x07)

@@ -101,6 +101,19 @@ environment names a file: `THUG2_DROP_AUDIT=<file.jsonl>` (one line per game / l
 level of the games with it set, then `node level_port/drop_audit.ts <after.jsonl> [<before.jsonl>] [--detail <class or
 part>]` prints the counts by game, part (free skate, career, models...) and class, before and after.
 
+`level_port/reach.ts` is the reachability audit of a ported level: a level on either side - the source game's own files,
+or a convert's output - is walked from its entry points (its level structure's scripts, the engine's hard-coded ones,
+nodes created at start, restarts and rails, names mentioned by what is reached, links, node fields, prefix operations
+by each game's rule - `level_port/prefix_rule.ts`: THPS3 / THPS4 a name's start, THUG1 / THUG2 the parts before each
+`_` and the closing digits, plus a ported level's `<array>_string_prefixes`), and `compare` lists what the source reaches
+that the port doesn't (a node or script absent, or present and reached by nothing; THUG2's definition standing in; a
+prefix finding fewer nodes) and, apart, what neither reaches (the original's leftovers). Names built at run time
+(FormatText ChecksumName=) are only "maybe". `level_port/reach_load.ts` reads the sides (`portSides` from a staging -
+free skate and career; `sourceSide` from the source game's files) and runs a converter's audit command
+(`parseReachArgs`, `auditLevels`, `reportAudit`); `gate` holds the counts by level, kind and mechanism to a reasoned
+allow-list (every reason "GAP: ..."; a count above its entry fails, one below makes the entry stale). The converters'
+commands: THPS3 `thps3_levels/thps3_reach.ts`, THPS4 `thps4_levels/thps4_reach.ts`, THUG1 `thug1_levels/thug1_reach.ts`.
+
 `level_port/port_diff.ts` lines a source game's script up with the one the port runs in its place, statement by
 statement (`statements`, `diff`), and reduces each change to its pattern - a statement left out or added, by its command,
 or the words a statement has instead of the source's - so that every kind of change is reviewed once, with every

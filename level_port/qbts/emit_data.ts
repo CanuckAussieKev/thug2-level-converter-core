@@ -4,9 +4,14 @@
 // structure's members spread in, an `angles` vector of all-but-zero literal coordinates left out), an array's integers
 // among floats made floats - so the file holds the values themselves, read without running anything. A structure's
 // script (`script ... endscript`, the CAS tables' part scripts) stays code: the data names it ({"$script": key}) and
-// the module's .ts defines it (emit_ts.ts data mode: scriptValue(key, code(...))).
+// the module's .ts defines it (emit_ts.ts data mode: scriptValue(key, code(...))). A `(expression)` value is computed
+// as the game computes it when it loads the file (parse_symbol_definition / add_named_expression: the expression
+// evaluated with no parameters) - by the runtime's own evaluator (runtime/values.js, the same one the translated
+// scripts use), so `(0.16 * 1000)` is the float 160.0 with the game's bits; an expression with no value (a fault, a
+// <parameter>) adds no member.
 
 import { nameChecksum as checksumOf, type QbDataValue, writeQbData } from "../qb_data.ts";
+import { valueHelpers } from "./helper_sources.ts";
 import type { Expr, Field, ModuleIR } from "./ir.ts";
 
 const ANGLES = 0x9d2d0915; // (qb_ts.js / values.js fields: near-zero literal angles dropped)
@@ -41,6 +46,33 @@ function merged(members: [number, QbDataValue][]): [number, QbDataValue][] {
     return [...index.values()];
 }
 
+// The evaluator's helpers (runtime/values.js) the expressions use, and a value object as the data's.
+type Value = QbDataValue | { type: 20 | 21; target: Value };
+type Values = {
+    copy(v: unknown, mode: string, ctx: unknown): Value;
+    expressionResult(v: Value | undefined, ctx: unknown): Value | undefined;
+    binary(op: number, a: Value | undefined, b: Value | undefined, ctx: unknown): Value | undefined;
+};
+function dataValue(v: Value): QbDataValue {
+    const x = v.type === 20 || v.type === 21 ? v.target : v;
+    switch (x.type) {
+        case 10:
+            return { type: 10, members: x.members.map(([n, m]) => [n, dataValue(m)]) };
+        case 12:
+            return { type: 12, elementType: x.elementType, elements: x.elements.map(dataValue) };
+        case 3:
+        case 4:
+            return x.token !== undefined
+                ? { type: x.type, bytes: [...x.bytes], token: x.token }
+                : { type: x.type, bytes: [...x.bytes] };
+        case 5:
+        case 6:
+            return { type: x.type, coordinates: [...x.coordinates] };
+        default:
+            return { ...x } as QbDataValue;
+    }
+}
+
 // A global's value; `scriptKey(n)` names its n-th script value.
 export function globalValue(value: Expr, scriptKey: (n: number) => string, where = "a global"): QbDataValue {
     let scripts = 0;
@@ -73,9 +105,45 @@ export function globalValue(value: Expr, scriptKey: (n: number) => string, where
             }
             case "inlineScript":
                 return { type: 7, key: scriptKey(++scripts) };
+            case "expressionResult":
+                return expression(x) ?? fail("an expression with no value");
             default:
                 return fail(`a ${x.kind}`);
         }
+    };
+    // An `(expression)`'s value as the game's evaluator makes it at load time (undefined: none).
+    const expression = (x: Extract<Expr, { kind: "expressionResult" }>): QbDataValue | undefined => {
+        const v = valueHelpers<Values>();
+        const ctx = (offset: number) => ({
+            site: { source: where, script: 0, offset },
+            owner: 0,
+            limits: {},
+            charge: () => undefined,
+            symbol: () => undefined,
+        });
+        const evaluate = (e: Expr): Value | undefined => {
+            switch (e.kind) {
+                case "literal":
+                    return v.copy(e.value, "value", ctx(e.offset));
+                case "expressionResult":
+                    return v.expressionResult(evaluate(e.value), ctx(e.offset));
+                case "binary": {
+                    const a = evaluate(e.left);
+                    const b = evaluate(e.right);
+                    return v.binary(e.op, a, b, ctx(e.offset));
+                }
+                case "parameter":
+                    return undefined; // (no parameters: it pushes nothing)
+                case "structure":
+                case "array":
+                    return build(e);
+                default:
+                    // (a global's or a C function's value at load time depends on what the game has loaded by then)
+                    return fail(`a ${e.kind} in an expression`);
+            }
+        };
+        const result = evaluate(x);
+        return result === undefined ? undefined : dataValue(result);
     };
     const fields = (xs: Field[]): [number, QbDataValue][] => {
         const out: [number, QbDataValue][] = [];
@@ -85,7 +153,8 @@ export function globalValue(value: Expr, scriptKey: (n: number) => string, where
             const field = f as Extract<Field, { name: number }>;
             // (<x>: no parameters - nothing)
             if (field.value.kind === "parameter") continue;
-            const v = build(field.value);
+            const v = field.value.kind === "expressionResult" ? expression(field.value) : build(field.value);
+            if (v === undefined) continue; // (an expression with no value: no member - add_named_expression)
             if (field.name === 0) {
                 if (v.type === 10) out.push(...v.members);
                 else out.push([0, v]);

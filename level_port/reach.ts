@@ -552,15 +552,22 @@ export function compare(
         const reachedHost = anyReached((r) => ks.some((c) => r.hostDefs.has(c)));
         const portDefines = ports.some((r) => ks.some((c) => r.side.defs.has(c)));
         const hostDefines = ports.some((r) => ks.some((c) => r.side.host?.(c) !== undefined));
+        // (a ported career's source layer stages the source's scripts as they are: there but reached by nothing is
+        // unreached, not lost)
+        const layerDefines = ports.some((r) => ks.some((c) => r.side.layer?.(c) !== undefined));
         const maybe = anyReached((r) => ks.some((c) => r.maybeDefs.has(c)));
         let kind: FindingKind;
         let port: string;
         if (reachedHost && !portDefines) {
             kind = "thug2 stands in";
             port = "THUG2's runs";
-        } else if (portDefines || hostDefines) {
+        } else if (portDefines || layerDefines || hostDefines) {
             kind = d.kind === "script" ? "unreached script" : "unreached global";
-            port = portDefines ? "brought, reached by nothing" : "THUG2 defines it, reached by nothing";
+            port = portDefines
+                ? "brought, reached by nothing"
+                : layerDefines
+                  ? "in the career's source layer, reached by nothing"
+                  : "THUG2 defines it, reached by nothing";
         } else {
             kind = d.kind === "script" ? "lost script" : "lost global";
             port = "absent";
@@ -764,6 +771,8 @@ export function defaultMechanism(f: Finding, levelFile: (label: string) => boole
                 return `${file}: script of a ${f.owner.cls} node the port ${f.owner.port === "lost" ? "lacks" : "never reaches"}`;
             if (/^global TriggerScripts$/.test(f.why) && f.owner === undefined)
                 return `${file}: in the TriggerScripts list only (no reached node runs it)`;
+            if (f.port.startsWith("in the career's source layer"))
+                return `${file}: in the career's source scripts, nothing in the port reaches it`;
             return `${file}: defined in the port, nothing reaches it`;
         case "prefix finds fewer":
             return "prefix finds fewer nodes";

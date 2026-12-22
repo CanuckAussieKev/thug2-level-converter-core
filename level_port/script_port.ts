@@ -374,6 +374,11 @@ export const SCRIPT_COMMANDS: ReadonlyMap<string, Context | "same"> = new Map<st
     // goal_counter's `RunScriptOnObject ID=<ID> goal_counter_init_object2` was renamed but never brought, and the
     // object ran no script: a null script read - THUG1's New Jersey career ended at its goals' start)
     ["runscriptonobject", ANY_OBJECT],
+    // (round REACH-T1SCRIPTS: SpawnSound <script> spawns its script on the calling script's object - SpawnScript's when
+    // it has none: THUG2's 0x005A0460, src/game/commands/game_flow_cfuncs.cpp cfunc_spawn_sound; THUG1's level sound
+    // scripts are all run so - VC's TRG_SFX_TrigBox_*Script `SpawnSound VC_SFX_*`. Not followed, 146 of THUG1's sound
+    // scripts were named and never brought)
+    ["spawnsound", "same"],
 ]);
 // (round FREEANIMS2) The commands whose list of names are scripts, one of them run (GotoRandomScript [a b c]).
 export const RANDOM_LISTS: ReadonlySet<string> = new Set(["gotorandomscript"]);

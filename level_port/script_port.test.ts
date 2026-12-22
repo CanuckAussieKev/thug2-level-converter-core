@@ -1314,6 +1314,14 @@ test("stateIndices: RunScriptOnObject's script", () => {
     );
 });
 
+// (round REACH-T1SCRIPTS) SpawnSound's script: spawned on the caller's object (brought along, run by the caller's runner)
+test("stateIndices: SpawnSound's script", () => {
+    assert.deepEqual(sp.stateIndices([name("SpawnSound"), name("VC_SFX_UndergroundCafe01")], false), [1]);
+    assert.equal(sp.SCRIPT_COMMANDS.get("spawnsound"), "same");
+    // (a sound handed in a parameter - VC's Van_televator `SpawnSound <sound>`: no name after it is one)
+    assert.deepEqual(sp.stateIndices([name("SpawnSound"), tok(0x2d), name("sound")], false), []);
+});
+
 // (round GOTDECK2) a script named inside a structure / array a statement passes is handed on: run by one of the level's
 // objects, not by the caller - THUG1's NJ_Goal_Collect5_GotDeck (a collect goal's `goal_collect_objects` handler, run
 // as each part's exception) kept its last statement `Die` only so

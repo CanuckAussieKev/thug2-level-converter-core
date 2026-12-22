@@ -187,6 +187,11 @@ export function careerRoots(staging: string, id: string): Map<string, Root[]> {
     for (const l of entries) {
         add(l.level, [l.goals_script, l.load_script], `careers/${id}.json`);
         for (const [k, v] of careerWide) add(l.level, [v], `careers/${id}.json ${k}`);
+        // (and the level entry's own: THPS3's start_run_script / run_script / end_run_script - the run the career's host
+        // runs in that level)
+        for (const [k, v] of Object.entries(l as unknown as Record<string, unknown>))
+            if (/_script$/.test(k) && k !== "goals_script" && k !== "load_script" && typeof v === "string" && IDENT.test(v))
+                add(l.level, [v], `careers/${id}.json ${k}`);
     }
     // (a story career's chapters: each stage's completion script, time of day and goals, in the chapter's level)
     for (const c of data.story?.chapters ?? [])

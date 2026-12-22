@@ -248,7 +248,17 @@ function memberTranslator(scripts: string[] = []): sp.Translator {
         uses: new Map(),
         needs: new Map(),
     });
-    const words = ["ObjId", "skaterId", "GetSkaterId", "Obj_GetID", "OnGround", "IsInBail", "GetTags", "root_window"];
+    const words = [
+        "OldSkool_Icon",
+        "ObjId",
+        "skaterId",
+        "GetSkaterId",
+        "Obj_GetID",
+        "OnGround",
+        "IsInBail",
+        "GetTags",
+        "root_window",
+    ];
     const names = new Map<number, string>(words.map((w) => [checksum(w), w]));
     const ped = checksum("TRG_Ped01");
     return new sp.Translator([], thug2, () => true, [ped], [ped], names, {
@@ -306,10 +316,17 @@ test("<param>:command - the skater's id as the skater's (unguarded), another as 
         tr.condition([...L("skaterId"), tok(0x42), name("IsInBail")], new Set([sp.NONE]), false).map((t) => t.t),
         [0x2d, 0x16, 0x42, 0x16],
     );
-    // (an id handed in: a game object's members only, run while it's there; as a condition false)
+    // (an id handed in: a game object's members - the skater's too (round T1BRING2: GetSkaterId's ObjId passed on with
+    // <...>) - run while it's there; a member no kind of object has: left out, as a condition false)
     tr.skaterIds = new Set();
-    assert.equal(tr.command([...L("skaterId"), tok(0x42), name("OnGround")], new Set([sp.NONE]), false), null);
-    const never = tr.condition([...L("skaterId"), tok(0x42), name("IsInBail")], new Set([sp.NONE]), false);
+    tr.guard = null;
+    assert.notEqual(tr.command([...L("skaterId"), tok(0x42), name("OnGround")], new Set([sp.NONE]), false), null);
+    assert.equal(tr.guardById, true);
+    assert.equal(
+        tr.command([...L("skaterId"), tok(0x42), name("NotAMemberAnywhere")], new Set([sp.NONE]), false),
+        null,
+    );
+    const never = tr.condition([...L("skaterId"), tok(0x42), name("NotAMemberAnywhere")], new Set([sp.NONE]), false);
     assert.equal(tr.text(never[1]!.name()!), sp.NEVER);
     // (root_window - no node: CObject's members, guarded by ObjectExists id=)
     tr.guard = null;
@@ -1357,4 +1374,32 @@ test("a script key inside a passed structure: its script runs on an object, not 
         tok(0x04),
     ];
     assert.equal(sp.nestedTokens(own).size, 0);
+});
+
+test("round T1BRING2: runtimeContext names an object by the components its CreateCompositeObject gave it", () => {
+    assert.equal(sp.runtimeContext(["vehicle", "carphysics", "vehicle"]), sp.runtimeContext(["carphysics", "vehicle"]));
+    assert.notEqual(sp.runtimeContext(["vehicle"]), sp.runtimeContext(["flexibleparticle"]));
+    assert.ok(sp.runtimeContext([]).startsWith(sp.RUNTIME_CONTEXT));
+});
+
+test("round T1BRING2: the commands the engine adds for THUG1's career scripts are known to the converter", async () => {
+    const { ENGINE_CFUNC_NAMES } = await import("./thug2_cfuncs.ts");
+    for (const n of [
+        "AllowPause",
+        "SwitchToReplayIdleMode",
+        "CreateParticleSystem",
+        "DestroyParticleSystem",
+        "ParticleExists",
+    ])
+        assert.ok(ENGINE_CFUNC_NAMES.includes(n), n);
+});
+
+test("condition: a local read with a left-out command's name is not a call of it (THUG1's <oldskool_icon>)", () => {
+    const tr = memberTranslator();
+    const left = new Set(["oldskool_icon"]);
+    Object.assign(tr, { isLeftOut: (t: string) => left.has(t) });
+    const local = [tok(0x2d), name("OldSkool_Icon")];
+    const call = [name("OldSkool_Icon")];
+    assert.equal(tr.callsLeftOut(local, 1), false);
+    assert.equal(tr.callsLeftOut(call, 0), true);
 });

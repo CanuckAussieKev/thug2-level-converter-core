@@ -2,7 +2,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startsWithRule, stringPrefixFinds, thug2Finds, thug2Prefixes, thug2Rule } from "./prefix_rule.ts";
 import { checksum, Name, Struct } from "./qb.ts";
-import { allowListOf, compare, type Definition, gate, nodeEntries, type Side, type TokLike, walk } from "./reach.ts";
+import {
+    allowListOf,
+    bodyRefs,
+    compare,
+    type Definition,
+    gate,
+    nodeEntries,
+    type Side,
+    type TokLike,
+    walk,
+} from "./reach.ts";
 import { engineNode } from "./reach_load.ts";
 
 test("THUG2's prefix rule: the parts before each '_' (not TRG alone) and before the closing digits", () => {
@@ -129,4 +139,12 @@ test("the walk reaches by name, link, field, prefix and the engine's classes; th
         gate(c.findings, { entries: allow.entries.map((e) => ({ ...e, reason: "by design" })) }, ["lvl"]).length,
         4,
     );
+});
+
+// (round REACH-T1SCRIPTS) a gap's GapID is an id, not a mention of a script of that name
+test("bodyRefs: GapID= names no script", () => {
+    const n = (text: string): TokLike => ({ t: 0x16, p: Buffer.from(new Uint32Array([checksum(text)]).buffer) });
+    const key: TokLike = { t: 0x07, p: new Uint8Array() };
+    const r = bodyRefs([n("EndGap"), n("GapID"), key, n("NJ_Gap_Rail2Rail03"), n("text"), key, n("Other")], new Map());
+    assert.deepEqual(r.names, [checksum("EndGap"), checksum("Other")]);
 });

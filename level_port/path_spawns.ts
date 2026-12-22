@@ -201,3 +201,51 @@ export function spawnEntries(node: Struct): [Name, QbValue][] {
     }
     return out;
 }
+
+// (round REACH-T1SCRIPTS) The other node keys THUG2's engine reads a script from and runs it on an object - each key
+// with who runs it:
+//   RunScriptName   a ped waypoint flagged launch_script: spawned on the ped arriving at it (PedestrianBrainModule,
+//                   src/game/world/ped_logic_path.cpp kNodeScriptKey)
+//   CollideScript / BounceScript / SettleScript / StuckScript
+//                   a rigid body's callbacks, run by the body itself (RigidBodyModule init,
+//                   src/engine/objects/rigidbody_component.cpp)
+// THUG1's skater peds' paths (RunScriptName=SkaterPed_ZeroAccel, RU_G_GS2_breakA...), its snowmen (CollideScript=
+// RU_snowmanbody) and the hockey puck (stuckscript=VC_hockey_puckstuck) named scripts the port never brought.
+export const OBJECT_SCRIPT_KEYS: ReadonlyMap<string, Context> = new Map<string, Context>([
+    ["RunScriptName", PED],
+    ["CollideScript", BOUNCY],
+    ["BounceScript", BOUNCY],
+    ["SettleScript", BOUNCY],
+    ["StuckScript", BOUNCY],
+]);
+const OBJECT_SCRIPT_CHECKSUMS: ReadonlyMap<number, [string, Context]> = new Map(
+    [...OBJECT_SCRIPT_KEYS].map(([k, c]) => [checksum(k), [k, c]]),
+);
+
+/** [script, who runs it, the key] for each of the nodes' OBJECT_SCRIPT_KEYS entries (any spelling of the key). */
+export function objectScriptRoots(nodeList: readonly QbValue[]): [number, Context, string][] {
+    const out: [number, Context, string][] = [];
+    for (const node of nodeList) {
+        if (!(node instanceof Struct)) continue;
+        for (const [key, value] of node.entries) {
+            const known = key === null ? undefined : OBJECT_SCRIPT_CHECKSUMS.get(key.value);
+            if (known !== undefined && value instanceof Name) out.push([value.value, known[1], known[0]]);
+        }
+    }
+    return out;
+}
+
+/** The OBJECT_SCRIPT_KEYS entries naming a script `available` says no is there taken off the nodes; how many. */
+export function dropObjectScripts(nodeList: readonly QbValue[], available: (script: number) => boolean): number {
+    let dropped = 0;
+    for (const node of nodeList) {
+        if (!(node instanceof Struct)) continue;
+        for (const [key, value] of [...node.entries]) {
+            if (key === null || !OBJECT_SCRIPT_CHECKSUMS.has(key.value) || !(value instanceof Name)) continue;
+            if (available(value.value)) continue;
+            node.remove(OBJECT_SCRIPT_CHECKSUMS.get(key.value)![0]);
+            dropped += 1;
+        }
+    }
+    return dropped;
+}

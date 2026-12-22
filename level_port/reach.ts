@@ -105,6 +105,10 @@ const LINKS = checksum("Links");
 const NAME_KEY = checksum("Name");
 const CLASS_KEY = checksum("Class");
 const TYPE_KEY = checksum("Type");
+// (round REACH-T1SCRIPTS) Keys whose value is an id, never a mention of a script or node of that name: a gap's GapID
+// (StartGap / EndGap's id, THUG2's RiderGapTracker - src/game/rider/gap_entry.cpp - keeps it as the gap's key; THUG1
+// New Jersey's NJ_Gap_Rail2Rail05 ends gap NJ_Gap_Rail2Rail03, which is also the name of a script no node runs)
+const ID_KEYS: ReadonlySet<number> = new Set(["GapID"].map(checksum));
 
 const u32 = (p: Uint8Array): number => (p[0]! | (p[1]! << 8) | (p[2]! << 16) | (p[3]! << 24)) >>> 0;
 const hex = (k: number): string => `#${k.toString(16).toUpperCase().padStart(8, "0")}`;
@@ -231,6 +235,7 @@ export function bodyRefs(body: readonly TokLike[], names: ReadonlyMap<number, st
             if (key === CHECKSUM_NAME) checksumName = true;
             if (body[k + 1]?.t === KEY) return; // (a key)
             if (body[k - 1]?.t === PARAM) return; // (a parameter: <name>)
+            if (body[k - 1]?.t === KEY && body[k - 2]?.t === NAME && ID_KEYS.has(u32(body[k - 2]!.p))) return; // (an id)
             out.names.push(key);
             return;
         }

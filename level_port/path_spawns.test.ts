@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+    dropObjectScripts,
     dropSpawns,
+    objectScriptRoots,
     pathContexts,
     pathRunners,
     pathScript,
@@ -12,7 +14,7 @@ import {
     walkerContext,
 } from "./path_spawns.ts";
 import { checksum, Name, type QbValue, Struct } from "./qb.ts";
-import { OBJECT, PED, VEHICLE } from "./script_port.ts";
+import { BOUNCY, OBJECT, PED, VEHICLE } from "./script_port.ts";
 
 const names = new Map<number, string>();
 const nm = (text: string): Name => {
@@ -164,4 +166,26 @@ test("pathRunners: each object with every path script its links lead through", (
         node("Waypoint", "L2", [1], sits),
     ];
     assert.deepEqual(pathRunners(path, names), [[checksum("Ped3"), checksum("Ped_Sits")]]);
+});
+
+// (round REACH-T1SCRIPTS) the other node keys THUG2's engine runs a script from: a ped waypoint's RunScriptName (the ped),
+// a rigid body's CollideScript / StuckScript... (the body); taken off when the script isn't there
+test("objectScriptRoots / dropObjectScripts: RunScriptName, CollideScript, StuckScript", () => {
+    const list: QbValue[] = [
+        node("Waypoint", "SkaterWay01", [], [["RunScriptName", nm("SkaterPed_ZeroAccel")]]),
+        node("GameObject", "Snowman01", [], [["CollideScript", nm("Snowman_Hit")]]),
+        node("GameObject", "Puck", [], [["stuckscript", nm("Puck_Stuck")]]),
+        node("Waypoint", "Plain", []),
+    ];
+    assert.deepEqual(objectScriptRoots(list), [
+        [checksum("SkaterPed_ZeroAccel"), PED, "RunScriptName"],
+        [checksum("Snowman_Hit"), BOUNCY, "CollideScript"],
+        [checksum("Puck_Stuck"), BOUNCY, "StuckScript"],
+    ]);
+    assert.equal(
+        dropObjectScripts(list, (s) => s !== checksum("Puck_Stuck")),
+        1,
+    );
+    assert.equal((list[2] as Struct).get("StuckScript"), undefined);
+    assert.ok((list[1] as Struct).get("CollideScript") instanceof Name);
 });

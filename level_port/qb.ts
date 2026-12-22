@@ -356,6 +356,41 @@ export class QbFile {
         return [value, i];
     }
 
+    // (round T1PHYS) A parenthesised expression from just after its `(` to its `)`: THUG1's physics.qb has
+    // `Physics_Wallplant_Duration = (0.16 * 1000)`, which the game's loader evaluates when it reads the global (THUG2's
+    // too: its parse_expression, 0x004712B0, for a global whose value starts with `(`). Kept as Expr, grouped as the
+    // game's evaluator runs its operators (0x0046EB70): a pending operator runs first unless the next is another one of
+    // higher precedence - `*` 100, `/` 99, `+` and `-` 98 (so a / b * c is a / (b * c)); `(x)` is x.
+    private parenthesised(i: number): [QbValue, number] {
+        const ops = new Map<number, [string, number]>([
+            [0x0a, ["-", 98]],
+            [0x0b, ["+", 98]],
+            [0x0c, ["/", 99]],
+            [0x0d, ["*", 100]],
+        ]);
+        const values: QbValue[] = [];
+        const pending: [string, number][] = [];
+        const run = (): void => {
+            const right = values.pop()!;
+            values.push(new Expr(values.pop()!, pending.pop()![0], right));
+        };
+        let [value, next] = this.single(i);
+        values.push(value);
+        for (let op = ops.get(at(this.toks, next)[1]); op !== undefined; op = ops.get(at(this.toks, next)[1])) {
+            while (pending.length && !(op[0] !== pending.at(-1)![0] && op[1] > pending.at(-1)![1])) run();
+            pending.push(op);
+            [value, next] = this.single(next + 1);
+            values.push(value);
+        }
+        while (pending.length) run();
+        const [off, t] = at(this.toks, next);
+        if (t !== 0x0f)
+            throw new FormatError(
+                `${this.name}: token 0x${t.toString(16).toUpperCase().padStart(2, "0")} at 0x${off.toString(16).toUpperCase()} in an expression`,
+            );
+        return [values[0]!, next + 1];
+    }
+
     private single(i: number): [QbValue, number] {
         const toks = this.toks;
         const [off, t, payload] = at(toks, i);
@@ -371,6 +406,7 @@ export class QbFile {
             const [value, next] = this.single(i + 1);
             return [value instanceof Float ? new Float(-value.value) : 0 - (value as number), next];
         }
+        if (t === 0x0e) return this.parenthesised(i + 1); // ( ... ): an expression
         if (t === 0x2c) return [new AllArgs(), i + 1]; // <...>
         if (t === 0x2d && at(toks, i + 1)[1] === 0x16) {
             // <name>: a parameter

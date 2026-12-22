@@ -43,7 +43,7 @@ export function encodeValue(value: QbValue): Buffer {
         return Buffer.concat([
             Buffer.from([0x0e]),
             encodeValue(value.left),
-            Buffer.from([value.op === "-" ? 0x0a : 0x0b]),
+            Buffer.from([({ "-": 0x0a, "+": 0x0b, "/": 0x0c, "*": 0x0d } as Record<string, number>)[value.op] ?? 0x0b]),
             encodeValue(value.right),
             Buffer.from([0x0f]),
         ]);

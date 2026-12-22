@@ -21,6 +21,7 @@
 // converter step or engine gap that loses it - and gates the counts with a reasoned allow-list (`gate`).
 
 import * as fs from "node:fs";
+import { Float } from "../lib/numbers.ts";
 import { GEOMETRY_KEYS, geometryForms, isPrefixKey, type PrefixRule } from "./prefix_rule.ts";
 import { AllArgs, Arg, checksum, Expr, Local, Name, type QbValue, Struct, StructScript, Vector } from "./qb.ts";
 
@@ -389,6 +390,10 @@ export interface Finding {
     why: string; // how the source reaches it
     port: string; // what the port has of it
     maybe: boolean; // (the port's unresolved names may reach it)
+    // a definition's: the source's reached nodes naming it in a field (its TriggerScript...) and what the port has of
+    // each - "lost", "unreached" or "reached" (the first's)
+    owner?: { cls: string; port: "lost" | "unreached" | "reached" };
+    constant?: boolean; // a global whose value is a number (a flag's or a setting's value)
     mechanism: string; // (the converter's classify fills it)
 }
 
@@ -489,6 +494,19 @@ export function compare(
         findings.push(f);
     }
 
+    // the reached source nodes naming each definition in a field (a trigger script's node), and how the port has them
+    const owners = new Map<number, NodeEntry>();
+    for (const n of src.nodes) {
+        if (!source.nodes.has(n.index)) continue;
+        for (const k of nodeRefs(n, src.names).names) if (!owners.has(k)) owners.set(k, n);
+    }
+    const nodeStatus = (n: NodeEntry): "lost" | "unreached" | "reached" => {
+        const low = n.name.toLowerCase();
+        const named = ports.map((r) => [r, byName.get(r)!.get(low) ?? []] as const);
+        if (named.every(([, list]) => !list.length)) return "lost";
+        return named.some(([r, list]) => list.some((h) => r.nodes.has(h.index))) ? "reached" : "unreached";
+    };
+
     // definitions
     for (const [k, d] of src.defs) {
         const why = source.defs.get(k);
@@ -517,6 +535,9 @@ export function compare(
             port = "absent";
         }
         const f = finding(level, kind, name, d.file, why, port);
+        const owner = owners.get(k);
+        if (owner !== undefined) f.owner = { cls: owner.cls, port: nodeStatus(owner) };
+        if (d.kind === "global" && (typeof d.value === "number" || d.value instanceof Float)) f.constant = true;
         f.maybe = maybe;
         findings.push(f);
     }
@@ -698,15 +719,56 @@ export function defaultMechanism(f: Finding, levelFile: (label: string) => boole
             return `${cls} node brought, nothing in the port reaches it`;
         case "lost script":
         case "lost global":
+            if (f.constant) return `${file}: a number constant the port names nowhere (its value written in, or lost)`;
+            if (f.owner !== undefined && f.owner.port !== "reached")
+                return `${file}: script of a ${f.owner.cls} node the port ${f.owner.port === "lost" ? "lacks" : "never reaches"}`;
+            if (/^global TriggerScripts$/.test(f.why) && f.owner === undefined)
+                return `${file}: in the TriggerScripts list only (no reached node runs it)`;
             return `${file} ${f.kind === "lost script" ? "script" : "global"} not brought`;
         case "thug2 stands in":
             return `${file}: THUG2's definition runs instead`;
         case "unreached script":
         case "unreached global":
+            if (f.owner !== undefined && f.owner.port !== "reached")
+                return `${file}: script of a ${f.owner.cls} node the port ${f.owner.port === "lost" ? "lacks" : "never reaches"}`;
+            if (/^global TriggerScripts$/.test(f.why) && f.owner === undefined)
+                return `${file}: in the TriggerScripts list only (no reached node runs it)`;
             return `${file}: defined in the port, nothing reaches it`;
         case "prefix finds fewer":
             return "prefix finds fewer nodes";
         case "prefix not passed":
             return "prefix user not reached";
+    }
+}
+
+// A new allow entry's reason: what ports the findings of its kind and mechanism (every one a gap - the user wants
+// everything a level has ported). The fix rounds replace it with their own as they take an entry on.
+export function defaultReason(kind: FindingKind, mechanism: string, game: string): string {
+    const src = game.toUpperCase();
+    if (/a number constant/.test(mechanism))
+        return `GAP: the translation writes the constant's value in (check), or brings ${src}'s global`;
+    if (/TriggerScripts list only/.test(mechanism))
+        return `GAP: bring the trigger scripts ${src}'s TriggerScripts list keeps (or show their nodes are reached by nothing in ${src} either)`;
+    if (/script of a (\S+) node the port lacks/.test(mechanism))
+        return `GAP: port the ${/script of a (\S+) node/.exec(mechanism)![1]} nodes ${src} reaches, with their scripts`;
+    if (/script of a (\S+) node the port never reaches/.test(mechanism))
+        return `GAP: the port's entry point for the ${/script of a (\S+) node/.exec(mechanism)![1]} node (what creates it in ${src})`;
+    switch (kind) {
+        case "lost node":
+            return `GAP: port every node ${src} reaches (${mechanism})`;
+        case "unreached node":
+            return `GAP: the port's entry point for it - the script, prefix or field that creates it in ${src}`;
+        case "lost script":
+        case "lost global":
+            return `GAP: bring the definitions ${src} runs in the level (${mechanism})`;
+        case "thug2 stands in":
+            return `GAP: run ${src}'s definition where it differs from THUG2's (the career's source layer, free skate)`;
+        case "unreached script":
+        case "unreached global":
+            return `GAP: the port's entry point that runs it (a call, a node field, an engine hook) as ${src}'s`;
+        case "prefix finds fewer":
+            return `GAP: bring the nodes the prefix finds in ${src}, or list the prefix in the level's string prefixes`;
+        case "prefix not passed":
+            return `GAP: bring the code that passes the prefix in ${src}`;
     }
 }

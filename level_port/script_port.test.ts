@@ -327,7 +327,15 @@ test("condition: `if inside` - our proximity ghosts' parameter, or THUG2's Insid
     const tr = Object.create(sp.Translator.prototype) as sp.Translator;
     // (the command checked as any other: here, kept as it is)
     const command = (toks: readonly sp.Tok[]): sp.Tok[] => [...toks];
-    Object.assign(tr, { names, full: false, strictConditions: false, guard: null, proximInside: false, command });
+    Object.assign(tr, {
+        names,
+        full: false,
+        strictConditions: false,
+        guard: null,
+        proximInside: false,
+        command,
+        assignedGlobals: () => undefined,
+    });
     const words = (toks: sp.Tok[]): string[] => toks.map((t) => tr.text(t.name()!));
     assert.deepEqual(words(tr.condition([name("inside")], new Set(), false)), ["GotParam", "inside"]);
     Object.assign(tr, { proximInside: true }); // (THUG1's ProximNodes: THUG2's own, which set Inside)
@@ -581,6 +589,21 @@ test("assignedGlobals: a source global THUG2 hasn't read on an assignment's righ
     tr.command([tok(0x2d), name("local"), tok(0x07), tok(0x0e), name("other"), tok(0x0f)], new Set(), false);
     assert.deepEqual([...tr.usedGlobals].sort(), [checksum("table"), checksum("other")].sort());
     assert.match(tr.globalsNs(), /^other = 2\ntable = 1\n$|^table = 1\nother = 2\n$/);
+});
+
+test("condition: a source global THUG2 hasn't read in an if's expression is declared (round T1BRING)", () => {
+    const tr = scopingTranslator({ flagged: 1, command_arg: 2 }, {});
+    // `if (flagged)`: read; `if GotParam command_arg`: an argument, a name
+    Object.assign(tr, {
+        full: false,
+        strictConditions: false,
+        guard: null,
+        proximInside: true,
+        command: (toks: readonly sp.Tok[]): sp.Tok[] => [...toks],
+    });
+    tr.condition([tok(0x0e), name("flagged"), tok(0x0f)], new Set([sp.NONE]), false);
+    tr.condition([name("GotParam"), name("command_arg")], new Set([sp.NONE]), false);
+    assert.deepEqual([...tr.usedGlobals], [checksum("flagged")]);
 });
 
 test("shadowed: the source's names that resolve to THUG2's of the same name (round T1STORY)", () => {

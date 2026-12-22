@@ -2822,6 +2822,10 @@ export class Translator {
     condition(toks: readonly Tok[], contexts: ReadonlySet<Context>, discover: boolean): Tok[] {
         // An if's condition: kept, or always false (`not <condition>`, 0x39, too).
         const content = toks.filter((t) => !EOL.includes(t.t));
+        // (round T1BRING) The source's globals THUG2 hasn't that the condition's expression reads - `if (TOD_ENABLED)`,
+        // `if (Fog_on)`: used globals too (assignedGlobals' rule), declared by globalsNs. Read only there they were never
+        // declared and the condition was false - THUG1's script_change_tod never set the scene's colour, fog or weather.
+        this.assignedGlobals(content);
         let k = 0;
         let negate = false;
         while (k < content.length && content[k]!.t === 0x39) {

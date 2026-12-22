@@ -96,6 +96,10 @@
       "types": "./level_port/overlay_bias.ts",
       "default": "./level_port/overlay_bias.js"
     },
+    "./level_port/particle_textures.ts": {
+      "types": "./level_port/particle_textures.ts",
+      "default": "./level_port/particle_textures.js"
+    },
     "./level_port/ped_ai.ts": {
       "types": "./level_port/ped_ai.ts",
       "default": "./level_port/ped_ai.js"

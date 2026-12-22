@@ -63,7 +63,7 @@ counts by level - `node level_port/proxim_hide.ts <levels folder>`: THPS3, THPS4
 THUG2 levels), `skater_profile.ts` (a ported career's tricks from its game's files: its scripts staged for the content
 pipeline's trick set and the career profile's default key bindings from the game's skater profiles - THPS3, THPS4),
 `stream_pack.ts` (a ported game's streams as a pcm.wad + pcm.dat pack of THUG2's form,
-`<staging>/streams/<game>/`, installed with the level's files: THPS4), `movers.ts` (THUG2's solid moving props: THPS3), `local_collision.ts` (a collision-only LevelObject's collision moved to its node: THPS4), `save_buffer.ts` and `career_save.ts` (a source game's
+`<staging>/streams/<game>/`, installed with the level's files: THPS4), `movers.ts` (THUG2's solid moving props: THPS3), `particle_textures.ts` (a source game's own particle textures under `<game>_<name>`, so THUG2's of the same file name never stand in: THPS4), `local_collision.ts` (a collision-only LevelObject's collision moved to its node: THPS4), `save_buffer.ts` and `career_save.ts` (a source game's
 career save in the struct-buffer format, and the careers json's `save_import` mapping a ported career imports it by:
 THPS3, THPS4), `career_source.ts` (a ported career plays its levels as the source game had them - none of a compatibility profile's
 edits: the levels converted again with `--compat none` and the difference made the career's layer - nodes, scripts,

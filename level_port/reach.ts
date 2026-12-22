@@ -69,6 +69,7 @@ export interface Side {
     // why the engine sets a node up by itself (null: it doesn't) - besides CreatedAtStart
     engineNode: (n: NodeEntry) => string | null;
     rule: PrefixRule;
+    skipBranch?: BranchSkip;
     // the definitions reached but not followed: on the source's side the names THUG2 has too, outside the level's own
     // files - the port runs THUG2's of them (the engine's level loading, tricks, menus, the goal system...): the
     // boundary is listed ("thug2 stands in"), what the source's body reaches beyond it is not THUG2's port's to keep
@@ -177,8 +178,17 @@ export interface Refs {
     maybe: string[];
 }
 
-export function bodyRefs(body: readonly TokLike[], names: ReadonlyMap<number, string>): Refs {
+// (a branch another level takes: `if <command> <name>` where `skip(command, name)` - THPS3's `if CareerLevelIs
+// LevelNum_<x>` in StartRunScript - is left out up to its else / elseif / endif)
+export type BranchSkip = (command: number, arg: number) => boolean;
+const IFS = new Set([0x25, 0x47]);
+const ELSES = new Set([0x26, 0x27, 0x48]);
+const ENDIF = 0x28;
+
+export function bodyRefs(body: readonly TokLike[], names: ReadonlyMap<number, string>, skipBranch?: BranchSkip): Refs {
     const out: Refs = { names: [], prefixes: [], maybe: [] };
+    let depth = 0;
+    let skipping = -1; // (the depth of the branch being left out)
     let formatText = false;
     let checksumName = false;
     let formats: string[] = [];
@@ -190,6 +200,27 @@ export function bodyRefs(body: readonly TokLike[], names: ReadonlyMap<number, st
     };
     body.forEach((tok, k) => {
         const { t, p } = tok;
+        if (IFS.has(t)) {
+            depth++;
+            const cmd = body[k + 1];
+            const arg = body[k + 2];
+            if (
+                skipping < 0 &&
+                skipBranch !== undefined &&
+                cmd?.t === NAME &&
+                arg?.t === NAME &&
+                skipBranch(u32(cmd.p), u32(arg.p))
+            )
+                skipping = depth;
+            return;
+        }
+        if (ELSES.has(t) && skipping === depth) skipping = -1;
+        if (t === ENDIF) {
+            if (skipping === depth) skipping = -1;
+            depth--;
+            return;
+        }
+        if (skipping >= 0) return;
         if (EOLS.has(t)) {
             endStatement();
             return;
@@ -331,7 +362,7 @@ export function walk(side: Side): Reach {
     };
     const reachDef = (k: number, d: Definition): void => {
         const by = `${d.kind} ${label(k)}`;
-        if (d.body) reachRefs(bodyRefs(d.body, side.names), by);
+        if (d.body) reachRefs(bodyRefs(d.body, side.names, side.skipBranch), by);
         if (d.value !== undefined) reachRefs(valueRefs(d.value, side.names), by);
     };
     const reachPrefix = (text: string, why: string): void => {

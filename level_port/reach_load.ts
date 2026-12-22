@@ -21,6 +21,7 @@ import { checksum, Name, QbFile, type QbValue } from "./qb.ts";
 import {
     type Aliases,
     allowListOf,
+    type BranchSkip,
     type Compared,
     compare,
     type Definition,
@@ -174,7 +175,14 @@ export function careerRoots(staging: string, id: string): Map<string, Root[]> {
     };
     const story = data.story?.new_story;
     const entries = [...(data.levels ?? []), ...(story?.levels ?? [])];
-    for (const l of entries) add(l.level, [l.goals_script, l.load_script], `careers/${id}.json`);
+    // (the career's own scripts the engine runs in any of its levels: unlock_script, secrets_script, reset_goals_script...)
+    const careerWide = Object.entries(data as Record<string, unknown>)
+        .filter(([k, v]) => /_script$/.test(k) && typeof v === "string" && IDENT.test(v))
+        .map(([k, v]) => [k, v as string] as const);
+    for (const l of entries) {
+        add(l.level, [l.goals_script, l.load_script], `careers/${id}.json`);
+        for (const [k, v] of careerWide) add(l.level, [v], `careers/${id}.json ${k}`);
+    }
     if (story !== undefined) {
         const levelOf = (load: string | undefined): string | undefined =>
             load === undefined ? undefined : entries.find((l) => l.load_script === load)?.level;
@@ -291,6 +299,7 @@ export interface SourceOptions {
     // not followed (Side.stop)
     thug2?: string;
     own?: (label: string) => boolean;
+    skipBranch?: BranchSkip;
 }
 
 // A source game's side of a level.
@@ -306,6 +315,7 @@ export function sourceSide(o: SourceOptions): Side {
         entries: o.entries,
         engineNode,
         rule: o.rule,
+        ...(o.skipBranch !== undefined ? { skipBranch: o.skipBranch } : {}),
         ...(o.thug2 !== undefined
             ? {
                   stop: (k: number, def: Definition): boolean =>

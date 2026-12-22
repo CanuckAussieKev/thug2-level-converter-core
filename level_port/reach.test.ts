@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { startsWithRule, stringPrefixFinds, thug2Finds, thug2Prefixes, thug2Rule } from "./prefix_rule.ts";
+import { checksum, Name, Struct } from "./qb.ts";
+import { allowListOf, compare, type Definition, gate, nodeEntries, type Side, type TokLike, walk } from "./reach.ts";
+import { engineNode } from "./reach_load.ts";
+
+test("THUG2's prefix rule: the parts before each '_' (not TRG alone) and before the closing digits", () => {
+    assert.deepEqual([...thug2Prefixes("TRG_G_RACE3_Checkpoint_01")].sort(), [
+        "trg_g",
+        "trg_g_race3",
+        "trg_g_race3_checkpoint",
+        "trg_g_race3_checkpoint_",
+    ]);
+    assert.ok(thug2Finds("ProSet7_Pipe03", "ProSet7"));
+    assert.ok(!thug2Finds("ProSet7_Pipe03", "ProSet7_")); // (round C4GOALEND's ProSet7_)
+    assert.ok(thug2Finds("G_RACE3_CHECK_CONE01", "G_RACE3_CHECK_CONE")); // (the digits' prefix)
+    assert.ok(!thug2Finds("G_RACE3_CHECKPOINT_01", "G_RACE3_CHECK")); // (round C4LUGE: the gates)
+    assert.ok(thug2Finds("Tok_Light01", "Tok_Light"));
+    assert.ok(!thug2Finds("TRG_Spew_01", "TRG"));
+    assert.ok(stringPrefixFinds("TRG_G_TS_SpineChecker", "TRG_G_TS_SpineChecker")); // (a whole name)
+    assert.ok(thug2Rule(["ProSet7_"])("ProSet7_Pipe03", "proset7_"));
+    assert.ok(!thug2Rule([])("ProSet7_Pipe03", "ProSet7_"));
+    assert.ok(startsWithRule("ProSet7_Pipe03", "proset7_p"));
+});
+
+// A side from text: scripts as `name: word word key="text" ...` (a word is a name, `k="x"` a string key).
+function side(
+    game: string,
+    scripts: Record<string, string>,
+    nodes: { name: string; cls: string; cas?: boolean; trigger?: string; links?: number[] }[],
+    entries: string[],
+    rule = startsWithRule,
+): Side {
+    const names = new Map<number, string>();
+    const name = (t: string): number => {
+        names.set(checksum(t), t);
+        return checksum(t);
+    };
+    const u = (n: number): Uint8Array => new Uint8Array(new Uint32Array([n]).buffer);
+    const defs = new Map<number, Definition>();
+    for (const [s, text] of Object.entries(scripts)) {
+        const body: TokLike[] = [];
+        for (const w of text.split(" ").filter(Boolean)) {
+            const m = /^(\w+)="(.*)"$/.exec(w);
+            if (m) {
+                body.push({ t: 0x16, p: u(name(m[1]!)) }, { t: 0x07, p: new Uint8Array() });
+                body.push({ t: 0x1b, p: Buffer.from(`${m[2]!}\0`, "latin1") });
+            } else body.push({ t: 0x16, p: u(name(w)) });
+        }
+        defs.set(name(s), { kind: "script", file: `${game}.qb`, body });
+    }
+    const array = nodes.map(
+        (n) =>
+            new Struct([
+                [new Name(name("Name")), new Name(name(n.name))],
+                [new Name(name("Class")), new Name(name(n.cls))],
+                ...(n.cas ? [[null, new Name(name("CreatedAtStart"))] as [null, Name]] : []),
+                ...(n.trigger ? [[new Name(name("TriggerScript")), new Name(name(n.trigger))] as [Name, Name]] : []),
+                ...(n.links ? [[new Name(name("Links")), n.links] as [Name, number[]]] : []),
+            ]),
+    );
+    return {
+        game,
+        level: "lvl",
+        names,
+        defs,
+        nodes: nodeEntries(array, names, game),
+        entries: entries.map((e) => ({ key: name(e), why: "entry" })),
+        engineNode,
+        rule,
+    };
+}
+
+test("the walk reaches by name, link, field, prefix and the engine's classes; the comparison finds the port's losses", () => {
+    const nodes = [
+        { name: "Start", cls: "Restart" },
+        { name: "Ped01", cls: "Pedestrian", trigger: "PedScript", links: [2] },
+        { name: "Nav01", cls: "Waypoint" },
+        { name: "ProSet7_Pipe03", cls: "LevelGeometry" },
+        { name: "Spew_01", cls: "ParticleEmitter", cas: true },
+        { name: "Old01", cls: "LevelGeometry" },
+    ];
+    const source = side(
+        "src",
+        { setup: 'MakePeds create prefix="ProSet7_"', MakePeds: "create Ped01", PedScript: "walk" },
+        nodes,
+        ["setup"],
+    );
+    const s = walk(source);
+    const reached = (n: string): boolean => [...s.nodes.keys()].some((i) => source.nodes[i]!.name === n);
+    for (const n of ["Start", "Ped01", "Nav01", "ProSet7_Pipe03", "Spew_01"]) assert.ok(reached(n), n);
+    assert.ok(!reached("Old01"));
+    assert.ok(s.defs.has(checksum("PedScript")));
+
+    // the port: the emitter not brought, ProSet7_ not found by THUG2's rule, the ped script left out
+    const port = side(
+        "port",
+        { setup: 'MakePeds create prefix="ProSet7_"', MakePeds: "create Ped01" },
+        nodes.filter((n) => n.cls !== "ParticleEmitter"),
+        ["setup"],
+        thug2Rule([]),
+    );
+    const c = compare(
+        s,
+        [walk(port)],
+        (t) => [t],
+        (d) => d.file === "src.qb",
+    );
+    const got = c.findings.map((f) => `${f.kind} ${f.name}`).sort();
+    assert.deepEqual(got, [
+        "lost node Spew_01",
+        "lost script PedScript",
+        "prefix finds fewer ProSet7_",
+        "unreached node ProSet7_Pipe03",
+    ]);
+    assert.deepEqual(
+        c.leftovers.map((l) => l.name),
+        ["Old01"],
+    );
+
+    // the gate: today's counts pass; one more fails, one fewer is stale
+    for (const f of c.findings) f.mechanism = f.kind;
+    const allow = allowListOf(c.findings, () => "GAP: test");
+    assert.deepEqual(gate(c.findings, allow, ["lvl"]), []);
+    assert.equal(gate(c.findings.slice(1), allow, ["lvl"]).length, 1);
+    assert.equal(gate([...c.findings, c.findings[0]!], allow, ["lvl"]).length, 1);
+    assert.equal(
+        gate(c.findings, { entries: allow.entries.map((e) => ({ ...e, reason: "by design" })) }, ["lvl"]).length,
+        4,
+    );
+});

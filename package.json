@@ -164,6 +164,18 @@
       "types": "./level_port/qb_write.ts",
       "default": "./level_port/qb_write.js"
     },
+    "./level_port/prefix_rule.ts": {
+      "types": "./level_port/prefix_rule.ts",
+      "default": "./level_port/prefix_rule.js"
+    },
+    "./level_port/reach.ts": {
+      "types": "./level_port/reach.ts",
+      "default": "./level_port/reach.js"
+    },
+    "./level_port/reach_load.ts": {
+      "types": "./level_port/reach_load.ts",
+      "default": "./level_port/reach_load.js"
+    },
     "./level_port/ramp_collision.ts": {
       "types": "./level_port/ramp_collision.ts",
       "default": "./level_port/ramp_collision.js"

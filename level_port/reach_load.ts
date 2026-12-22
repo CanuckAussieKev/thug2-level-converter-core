@@ -159,6 +159,10 @@ export function careerRoots(staging: string, id: string): Map<string, Root[]> {
     const data = JSON.parse(fs.readFileSync(file, "utf-8")) as {
         levels?: Entry[];
         story?: {
+            chapters?: {
+                level: string;
+                stages?: { completion_script?: string; tod?: string; goals?: { goal?: string }[] }[];
+            }[];
             new_story?: {
                 start?: string;
                 after_cas?: string;
@@ -169,6 +173,7 @@ export function careerRoots(staging: string, id: string): Map<string, Root[]> {
         };
     };
     const add = (level: string, names: (string | undefined)[], why: string): void => {
+        if (typeof level !== "string") return; // (a chapter of no level)
         const list = out.get(level.toLowerCase()) ?? [];
         for (const n of names) if (n !== undefined && n !== "") list.push({ key: checksum(n), why });
         out.set(level.toLowerCase(), list);
@@ -183,6 +188,14 @@ export function careerRoots(staging: string, id: string): Map<string, Root[]> {
         add(l.level, [l.goals_script, l.load_script], `careers/${id}.json`);
         for (const [k, v] of careerWide) add(l.level, [v], `careers/${id}.json ${k}`);
     }
+    // (a story career's chapters: each stage's completion script, time of day and goals, in the chapter's level)
+    for (const c of data.story?.chapters ?? [])
+        for (const st of c.stages ?? [])
+            add(
+                c.level,
+                [st.completion_script, st.tod, ...(st.goals ?? []).map((g) => g.goal)],
+                `careers/${id}.json story chapter`,
+            );
     if (story !== undefined) {
         const levelOf = (load: string | undefined): string | undefined =>
             load === undefined ? undefined : entries.find((l) => l.load_script === load)?.level;

@@ -195,6 +195,13 @@ export const ADDED_C_FUNCTIONS = [
     "PortedCareer_SetLevelFlag", // (round T1BRING)
     "PortedCareer_UnSetLevelFlag",
     "PortedCareer_GetLevelFlag",
+    // (round REACH-T3GOALS: THPS3's goal layer's commands over the career's records)
+    "PortedCareer_SetGoalWon",
+    "PortedCareer_JustGotGoal",
+    "PortedCareer_JustGotFlag",
+    "PortedCareer_JustGotLevelFlag",
+    "PortedCareer_SetScoreGoal",
+    "PortedCareer_ClearScoreGoals",
     "PortedCareer_UnSetFlag",
     "PortedCareer_UnloadTexture",
     "PortedCareer_ViewGoalsLists",

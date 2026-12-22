@@ -176,7 +176,9 @@ export const SAFE_COMPONENTS: Readonly<Record<Context, ReadonlySet<string>>> = {
         "skitch",
     ]),
     [BOUNCY]: new Set(["compositeobject", "object", "suspend", "rigidbody", "sound", "model"]),
-    [ANY_OBJECT]: new Set(["object"]),
+    // (a screen element has THUG2's UiWidget members too - SetProps / DoMorph / Die...: a script run on "any object" may
+    // be run on one - RunScriptOnScreenElement's style scripts (panel_message_goal), whose DoMorphs were left out)
+    [ANY_OBJECT]: new Set(["object", "object class 00649FF4"]),
 };
 // Whether a command or script a script shared by several kinds of object uses stays in it: when one of the kinds can run
 // it (round ANIMAUDIT). A kind that can't passes over it - the game logs the command and answers false, as the source

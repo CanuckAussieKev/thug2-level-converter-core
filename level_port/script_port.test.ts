@@ -32,7 +32,8 @@ test("member table: the members THUG2 handles by name, and its tables", () => {
 });
 
 test("contexts: the skater has its whole set, every name a THUG2 component's", () => {
-    const known = new Set([...sp.COMPONENT_NAMES, "skater"]);
+    // (and the screen elements' class, whose members "any object" has - round T1GAP6)
+    const known = new Set([...sp.COMPONENT_NAMES, "skater", "object class 00649FF4"]);
     for (const [context, set] of Object.entries(sp.SAFE_COMPONENTS))
         for (const c of set) assert.ok(known.has(c), `${context}: ${c}`);
     for (const c of ["trigger", "skatergap", "skaterscore", "trick", "sound", "lockobj", "animblender", "skater"])

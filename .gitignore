@@ -2,3 +2,5 @@ node_modules/
 out/
 # (made by npm install - tsconfig.build.json)
 *.js
+# (the game's value rules, kept as JavaScript: level_port/qbts/helper_sources.ts)
+!level_port/qbts/runtime/*.js

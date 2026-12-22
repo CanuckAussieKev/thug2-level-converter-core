@@ -73,6 +73,56 @@ faults: THUG1), `thug2_skeleton.ts` (THUG2's skeletons and animations: THPS3's p
 THAW BMX), `lib/frame_diff.ts` (the THPS2
 converter and the content pipeline's image tools).
 
+## QB and TypeScript
+
+`level_port/qbts/` turns THUG2's compiled scripts (`.qb`) into TypeScript and data and back, so either can stand in
+for the other: a game folder may hold a script as `<name>.qb` or as `<name>.ts` + `<name>.json`, and each is made from
+the other without losing a byte.
+
+- QB -> TypeScript: `reader.ts` reads the bytecode into the IR (`ir.ts`), `emit_ts.ts` writes the scripts as
+  TypeScript (generators driven by the game's scheduler), `emit_data.ts` the globals as data (`<name>.json`,
+  `../qb_data.ts`), `localize.ts` gives readable text translation tokens (`tr("...")`, Data\lang\<language>.json) and
+  `trigger_data.ts` the scripts' trigger data. `qb_to_ts.ts` does it all for one file and adds the layout record
+  (below); `node level_port/qbts/qb_to_ts.ts <in.qb> <out.ts>`.
+- TypeScript -> QB: `compile_qb.ts` (`compileQb(ts, json, { text })`, `node level_port/qbts/compile_qb.ts <file.ts>
+  <out.qb> [--lang en.json]`): `ts_parse.ts` parses the .ts (a small recursive-descent parser of the JavaScript
+  `emit_ts.ts` writes - no regular expressions over code, no dependency), `ts_to_ir.ts` reads it back into the IR,
+  `qb_writer.ts` writes the IR as the game's compiler lays it out, and `layout.ts` puts back what the IR doesn't keep.
+- The layout record: what a file's bytes have that its meaning doesn't - blank and numbered lines, commas, `<x> =`
+  for `x =`, a structure written into a call's arguments, string padding, the order of the names table, bytes after
+  the end - is the shortest token edit (`token_diff.ts`) from the canonical writing of each definition to the file's
+  own, kept in a `// qb-layout {...}` comment line above the `// qb-file {...}` manifest at the end of the .ts. Each
+  definition's edit carries a fingerprint of its canonical bytes and is used only while they are the same: a
+  definition edited by hand is written canonically - the same meaning, its own layout gone -, every other one as the
+  file had it.
+- The proof: `node level_port/qbts/roundtrip.ts <folder>... [--localize] [--meaning]` - every .qb under the folders,
+  loose and inside the .prx / .prf / .prd archives, translated and compiled back; `--meaning` also compiles each
+  without its layout record and reads it back to the same code and values. `QBTS_GAME=<folder>[;<folder>...] npm
+  test` runs it in the tests (`qbts.test.ts`); without it the test is skipped.
+
+What the compiler accepts - the generated form, and hand edits within it:
+
+- the file's own shape: its `import`s, `const { ... } = cmd;` (the commands it binds), `script("<name>", function* (p)
+  { ... })`, `global("<name>", <value>)`, `scriptValue("<key>", code(...))` and the trailing comment lines;
+- in a script: a bound command or `cmd.<Name>(...)`, `call` / `run` / `on(...)` / `callOn`, `p.<name> = <value>`,
+  `return { ... }`, `if` / `else` (a command, `test(...)`, `!`, or an assignment's `if (true)`), a loop (`const loopN
+  = repeat(...)` + `do { ... } while (loopN.again())`, `while (true)`), `break`, a switch (`if (is(...)) ... else if
+  (is(...) || is(...))`, or `const onN = select(...)`), a Random block (`const pickN = random(...)` + `if (pickN ===
+  i)`);
+- values: numbers (a float written with `.` or an exponent, `f(...)` / `fbits(...)` for the rest), strings (`\xNN`
+  escapes), `L("...")`, `tr("<token>")`, `vec(...)`, `pair(...)`, `N.<Name>` / `N._0x<hex>`, `p.<name>`, `G.<name>`,
+  `fn.<Name>(...)`, `all(p)`, `params(p)`, `val(...)`, the operator helpers (`add`, `sub`, `mul`, `div`, `eq`...),
+  `randomRange`, `random` / `random2` / `randomNoRepeat` / `randomPermute`, `s(...)`, `code(...)`, objects and
+  arrays; and in the .json any value `../qb_data.ts` describes. A new script, global, command or name is fine: the
+  names table gets its spelling.
+
+Anything else - another statement, an operator JavaScript has but QB doesn't, a command the file doesn't bind, a name
+inside an expression - is refused with a `TsFault` naming the file and line.
+
+Size: the compiler (`ts_parse`, `ts_to_ir`, `compile_qb`, `qb_writer`, `layout`, `token_diff`) is ~85 KB of built
+JavaScript; the whole folder with the reader, emitters and `../qb_data.ts` ~305 KB (~86 KB gzipped with THUG2's
+C-function and member tables). No runtime dependencies.
+
 ## Public API
 
 package.json's `exports` lists the modules other repositories may import (each `./<folder>/<module>.ts`: the `.ts`

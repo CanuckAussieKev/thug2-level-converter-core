@@ -1,6 +1,6 @@
 {
   "name": "thug2-level-converter-core",
-  "version": "7.23.0",
+  "version": "7.24.0",
   "private": true,
   "type": "module",
   "description": "THUG2 Level Converter Core: THUG2's formats and what the THUG2 level converters share (TypeScript, Node 24).",
@@ -163,6 +163,70 @@
     "./level_port/qb_write.ts": {
       "types": "./level_port/qb_write.ts",
       "default": "./level_port/qb_write.js"
+    },
+    "./level_port/qbts/checksum.ts": {
+      "types": "./level_port/qbts/checksum.ts",
+      "default": "./level_port/qbts/checksum.js"
+    },
+    "./level_port/qbts/compile_qb.ts": {
+      "types": "./level_port/qbts/compile_qb.ts",
+      "default": "./level_port/qbts/compile_qb.js"
+    },
+    "./level_port/qbts/emit_data.ts": {
+      "types": "./level_port/qbts/emit_data.ts",
+      "default": "./level_port/qbts/emit_data.js"
+    },
+    "./level_port/qbts/emit_ts.ts": {
+      "types": "./level_port/qbts/emit_ts.ts",
+      "default": "./level_port/qbts/emit_ts.js"
+    },
+    "./level_port/qbts/file_hash.ts": {
+      "types": "./level_port/qbts/file_hash.ts",
+      "default": "./level_port/qbts/file_hash.js"
+    },
+    "./level_port/qbts/helper_sources.ts": {
+      "types": "./level_port/qbts/helper_sources.ts",
+      "default": "./level_port/qbts/helper_sources.js"
+    },
+    "./level_port/qbts/ir.ts": {
+      "types": "./level_port/qbts/ir.ts",
+      "default": "./level_port/qbts/ir.js"
+    },
+    "./level_port/qbts/layout.ts": {
+      "types": "./level_port/qbts/layout.ts",
+      "default": "./level_port/qbts/layout.js"
+    },
+    "./level_port/qbts/localize.ts": {
+      "types": "./level_port/qbts/localize.ts",
+      "default": "./level_port/qbts/localize.js"
+    },
+    "./level_port/qbts/qb_to_ts.ts": {
+      "types": "./level_port/qbts/qb_to_ts.ts",
+      "default": "./level_port/qbts/qb_to_ts.js"
+    },
+    "./level_port/qbts/qb_writer.ts": {
+      "types": "./level_port/qbts/qb_writer.ts",
+      "default": "./level_port/qbts/qb_writer.js"
+    },
+    "./level_port/qbts/reader.ts": {
+      "types": "./level_port/qbts/reader.ts",
+      "default": "./level_port/qbts/reader.js"
+    },
+    "./level_port/qbts/roundtrip.ts": {
+      "types": "./level_port/qbts/roundtrip.ts",
+      "default": "./level_port/qbts/roundtrip.js"
+    },
+    "./level_port/qbts/trigger_data.ts": {
+      "types": "./level_port/qbts/trigger_data.ts",
+      "default": "./level_port/qbts/trigger_data.js"
+    },
+    "./level_port/qbts/ts_parse.ts": {
+      "types": "./level_port/qbts/ts_parse.ts",
+      "default": "./level_port/qbts/ts_parse.js"
+    },
+    "./level_port/qbts/ts_to_ir.ts": {
+      "types": "./level_port/qbts/ts_to_ir.ts",
+      "default": "./level_port/qbts/ts_to_ir.js"
     },
     "./level_port/prefix_rule.ts": {
       "types": "./level_port/prefix_rule.ts",
@@ -347,7 +411,12 @@
     "level_port/zfight_raster.ts",
     "level_port/zfight_resolve.ts",
     "lib/frame_diff.ts",
-    "lib/neverscript.ts"
+    "lib/neverscript.ts",
+    "level_port/qbts/compile_qb.ts",
+    "level_port/qbts/emit_ts.ts",
+    "level_port/qbts/qb_to_ts.ts",
+    "level_port/qbts/reader.ts",
+    "level_port/qbts/roundtrip.ts"
   ],
   "scripts": {
     "prepare": "tsc -p tsconfig.build.json",

@@ -1,14 +1,20 @@
-// (A copy of thug2-decomp's tools/qbjs/qb_data.ts - the format's reference: keep the two the same. The docs/qb-ts.md,
-// tools/qbjs and src/script_qb named below are the decomp's.)
-// NOT ORIGINAL - a script file's data: its globals as JSON (`<name>.json` beside its `<name>.ts`, docs/qb-ts.md
-// "Data"). The values are the ones the game builds for the file's globals - the runtime's value objects
+// NOT ORIGINAL - a script file's data: its globals as JSON (`<name>.json` beside its `<name>.ts` - qbts/emit_data.ts
+// writes it, qbts/compile_qb.ts reads it back into the .qb; the decomp's docs/qb-ts.md "Data"). The format's reference
+// (the decomp's tools import it from here). The values are the ones the game builds for the file's globals - the runtime's value objects
 // (scripting/values.js) - so the file reads back to exactly what the game had, without running any code.
 // Dependency-free on purpose: a tool in another repository (a converter, a gate) may import or copy this one file.
 //
 // The file:
 //
 //   { "format": "qb-data 1", "source": "Data\\levels\\bo\\bo.qb", "from": "<the .qb's hash>",
-//     "globals": { "<name>": <value>, ... } }
+//     "globals": { "<name>": <value>, ... },
+//     "triggers": { "<script>": <its trigger data>, ... } }       (optional: qbts/trigger_data.ts)
+//
+// A script's trigger data - what it does when a node's TriggerScript runs it, which the engine reads instead of its
+// code (engine/script/declared_calls.h) - is a structure:
+//
+//   { "calls": { "<function>": [<a call's arguments: a structure>, ...], ... },   (the declared functions' calls, in
+//     "keeps_editor_camera_out": true }                                           order; the flag only when set)
 //
 // Values - plain JSON where it can only mean one thing, a one-key object with a $ tag elsewhere:
 //
@@ -21,7 +27,7 @@
 //   string             {"$string": "text"}             (bytes: one character each, \u00XX past ASCII)
 //   localised string   {"$local": "text"}
 //   translated text    {"$tr": "bo_scripts.boston"}   (a string's token: its text from Data\lang\<language>.json -
-//                      {"$local": {"$tr": "..."}}       tools/qbjs/localize.ts; English's when the language has none)
+//                      {"$local": {"$tr": "..."}}       qbts/localize.ts; English's when the language has none)
 //   pair / vector      {"$pair": [x, y]}, {"$vec": [x, y, z]}   (floats: any number - whole ones and -0 too -, or
 //                                                                "0x..." bits for infinities and NaN)
 //   structure          {"Pos": {"$vec": [...]}, "CreatedAtStart": true}   (members in order; `true`: an unnamed
@@ -54,6 +60,7 @@ export type QbData = {
     source: string;
     from: string;
     globals: [number, QbDataValue][]; // in the file's order
+    triggers: [number, QbDataValue][]; // its scripts' trigger data (structures), in the file's order
     names: Map<number, string>; // every name's text the file spells out (checksum -> text)
 };
 
@@ -84,7 +91,13 @@ const bitsOf = (x: number) => new Uint32Array(new Float32Array([x]).buffer)[0]!;
 // `text`: the translated texts (token -> text: Data\lang\<language>.json, English's under it); without, a $tr string's
 // bytes are its token's.
 export function readQbData(json: string, text?: (token: string) => string | undefined): QbData {
-    const file = JSON.parse(json) as { format?: unknown; source?: unknown; from?: unknown; globals?: unknown };
+    const file = JSON.parse(json) as {
+        format?: unknown;
+        source?: unknown;
+        from?: unknown;
+        globals?: unknown;
+        triggers?: unknown;
+    };
     if (file.format !== FORMAT) throw Error(`not a ${FORMAT} file (format ${JSON.stringify(file.format)})`);
     const names = new Map<number, string>();
     const name = (t: string) => {
@@ -165,12 +178,18 @@ export function readQbData(json: string, text?: (token: string) => string | unde
                 throw Error(`unknown tag ${tag}`);
         }
     };
-    const globals = file.globals;
+    const globals = file.globals ?? {};
     if (globals === null || typeof globals !== "object" || Array.isArray(globals)) throw Error("no globals");
+    const triggers = file.triggers ?? {};
+    if (triggers === null || typeof triggers !== "object" || Array.isArray(triggers))
+        throw Error("triggers aren't an object");
+    const declared = Object.entries(triggers).map(([k, v]): [number, QbDataValue] => [name(k), value(v)]);
+    for (const [, d] of declared) if (d.type !== 10) throw Error("a script's trigger data isn't a structure");
     return {
         source: String(file.source ?? ""),
         from: String(file.from ?? ""),
         globals: Object.entries(globals).map(([k, v]) => [name(k), value(v)]),
+        triggers: declared,
         names,
     };
 }
@@ -255,7 +274,7 @@ function layout(d: Doc, indent: string, used: number, out: string[]): void {
 
 // `nameText`: a checksum's text where known (the writer checks it spells that checksum), else undefined.
 export function writeQbData(
-    data: { source: string; from: string; globals: [number, QbDataValue][] },
+    data: { source: string; from: string; globals: [number, QbDataValue][]; triggers?: [number, QbDataValue][] },
     nameText: (n: number) => string | undefined = () => undefined,
 ): string {
     const nameOf = (n: number) => {
@@ -327,10 +346,37 @@ export function writeQbData(
                     "}",
                 ),
             ),
+            ...(data.triggers?.length
+                ? [
+                      prefixed(
+                          '"triggers": ',
+                          list(
+                              "{",
+                              data.triggers.map(([n, v]) => prefixed(`${keyText(n)}: `, value(v))),
+                              "}",
+                          ),
+                      ),
+                  ]
+                : []),
         ],
         "}",
     );
     const out: string[] = [];
     layout(top, "", WIDTH + 1, out); // (begun past the width: the file's own object always broken over lines)
     return `${out.join("")}\n`;
+}
+
+// A data file `json` (writeQbData's, with no triggers) with `triggers` added - the same text writeQbData writes with
+// them (the file's members are each on a line of their own).
+export function addTriggers(
+    json: string,
+    triggers: [number, QbDataValue][],
+    nameText: (n: number) => string | undefined = () => undefined,
+): string {
+    if (!triggers.length) return json;
+    const alone = writeQbData({ source: "", from: "", globals: [], triggers }, nameText);
+    const section = alone.slice(alone.indexOf('    "triggers": '), alone.lastIndexOf("\n}\n"));
+    const end = json.lastIndexOf("\n}\n");
+    if (end < 0 || json.includes('\n    "triggers": ')) throw Error("not a data file without triggers");
+    return `${json.slice(0, end)},\n${section}\n}\n`;
 }

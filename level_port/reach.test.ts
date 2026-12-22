@@ -13,7 +13,7 @@ import {
     type TokLike,
     walk,
 } from "./reach.ts";
-import { engineNode } from "./reach_load.ts";
+import { engineNode, gateInputsProblem } from "./reach_load.ts";
 
 test("THUG2's prefix rule: the parts before each '_' (not TRG alone) and before the closing digits", () => {
     assert.deepEqual([...thug2Prefixes("TRG_G_RACE3_Checkpoint_01")].sort(), [
@@ -147,4 +147,12 @@ test("bodyRefs: GapID= names no script", () => {
     const key: TokLike = { t: 0x07, p: new Uint8Array() };
     const r = bodyRefs([n("EndGap"), n("GapID"), key, n("NJ_Gap_Rail2Rail03"), n("text"), key, n("Other")], new Map());
     assert.deepEqual(r.names, [checksum("EndGap"), checksum("Other")]);
+});
+
+test("(REACHGATES) a gate refuses to count without the inputs its allow-list's counts were taken with", () => {
+    const here = import.meta.filename;
+    assert.equal(gateInputsProblem({ gate: false, engine: undefined, thug2: "nowhere" }), null);
+    assert.match(gateInputsProblem({ gate: true, engine: undefined, thug2: "nowhere" }) ?? "", /need --engine/);
+    assert.match(gateInputsProblem({ gate: true, engine: `${here}.absent`, thug2: "nowhere" }) ?? "", /not found/);
+    assert.match(gateInputsProblem({ gate: true, engine: here, thug2: "nowhere" }) ?? "", /qb_scripts\.prx/);
 });

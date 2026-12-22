@@ -409,6 +409,21 @@ export interface ReachArgs {
     levels: string[];
 }
 
+// (round REACHGATES) The allow-lists' counts are taken with the engine-started scripts as roots and THUG2's own
+// definitions read from its qb_scripts.prx: a gate run (or --write-allow) without either compares other counts and
+// reports dozens of false losses / stale entries (the 2026-12-23 failures: THPS4 33, THUG1 77 - all from a run
+// without --engine). So a gate refuses missing inputs instead of counting without them. Returns the problem or null.
+export function gateInputsProblem(o: { gate: boolean; engine: string | undefined; thug2: string }): string | null {
+    if (!o.gate) return null;
+    if (!o.engine)
+        return "--gate / --write-allow need --engine <engine_started_scripts.json> (the allow-list's counts are taken with it)";
+    if (!fs.existsSync(o.engine)) return `--engine ${o.engine}: not found`;
+    const prxFile = path.join(o.thug2, "Data", "pre", "qb_scripts.prx");
+    if (!fs.existsSync(prxFile))
+        return `--thug2 ${o.thug2}: no ${path.join("Data", "pre", "qb_scripts.prx")} (an unpacked install has none - give a packed THUG2 folder)`;
+    return null;
+}
+
 export function parseReachArgs(tool: string, argv: readonly string[]): ReachArgs {
     const { values, positionals } = parseCli(REACH_USAGE(tool), {
         args: [...argv],
@@ -425,6 +440,12 @@ export function parseReachArgs(tool: string, argv: readonly string[]): ReachArgs
         },
     });
     if (!values.staging) exitWith(`${REACH_USAGE(tool)}\nerror: --staging is required`);
+    const problem = gateInputsProblem({
+        gate: values.gate! || values["write-allow"]!,
+        engine: values.engine,
+        thug2: values.thug2!,
+    });
+    if (problem) exitWith(`${REACH_USAGE(tool)}\nerror: ${problem}`);
     return {
         staging: values.staging,
         thug2: values.thug2!,

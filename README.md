@@ -160,7 +160,8 @@ that the port doesn't (a node or script absent, or present and reached by nothin
 prefix finding fewer nodes) and, apart, what neither reaches (the original's leftovers). Names built at run time
 (FormatText ChecksumName=) are only "maybe". `level_port/reach_load.ts` reads the sides (`portSides` from a staging -
 free skate and career; `sourceSide` from the source game's files) and runs a converter's audit command
-(`parseReachArgs`, `auditLevels`, `reportAudit`); `gate` holds the counts by level, kind and mechanism to a reasoned
+(`parseReachArgs`, `auditLevels`, `reportAudit`; `gateInputsProblem`: a gate run - or `--write-allow` - refuses to
+start without the engine-started scripts list or THUG2's qb_scripts.prx, the inputs the counts are taken with); `gate` holds the counts by level, kind and mechanism to a reasoned
 allow-list (every reason "GAP: ..."; a count above its entry fails, one below makes the entry stale). The converters'
 commands: THPS3 `thps3_levels/thps3_reach.ts`, THPS4 `thps4_levels/thps4_reach.ts`, THUG1 `thug1_levels/thug1_reach.ts`.
 

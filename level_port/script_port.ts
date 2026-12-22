@@ -38,6 +38,7 @@ import { pack, unpackNumbers } from "../lib/struct.ts";
 import { decodeLatin1, encodeLatin1, hex8 } from "../lib/text.ts";
 import { ADDED_MEMBERS } from "./added_members.ts";
 import { recordDrops } from "./drop_audit.ts";
+import { type LevelEntry, loadScriptName, structName } from "./ported_levels.ts";
 import * as prx from "./prx.ts";
 import * as qb from "./qb.ts";
 import { checksum } from "./qb.ts";
@@ -958,6 +959,42 @@ export class Thug2 {
     // the commands a script runs on its object (scriptNeeds)
     readonly uses = new Map<number, Use[]>();
     readonly needs = new Map<string, Set<string>>();
+    // (round STARTNAMES) The names the game's other start-up files define: the data overlay's scripts\ folder, which
+    // the game loads at start beside qb_scripts.prx and keeps - the level list (the overlay's Levels.qb: each converted
+    // level's Load_<x> script and Level_<x> structure, startUpLevel) and the game files a converter installs there
+    // (startUpFile: THUG1's driving scripts, PC-THUG1-22). Like THUG2's own they are there whatever level is loaded: a
+    // translation takes the scripts as provided (Translator) and never brings a source global of such a name
+    // (startUpDefines) - a level file defining a start file's name replaces it while the level is loaded and takes it
+    // away when it is unloaded (the pipeline's overlay_names "taken"). They are the port's own definitions of the
+    // source's names (the level list's structure is the port of the source's level structure), not THUG2's: not
+    // shadowed.
+    readonly startScripts = new Set<number>();
+    readonly startGlobals = new Set<number>();
+
+    // A name the game defines at start, whatever level is loaded - a script or a global (one checksum table holds
+    // both), THUG2's or one of the overlay's start-up files': a level file never defines it.
+    startUpDefines(name: number): boolean {
+        return (
+            this.globals.has(name) ||
+            this.scripts.has(name) ||
+            this.startGlobals.has(name) ||
+            this.startScripts.has(name)
+        );
+    }
+
+    // A converted level's entry in the overlay's level list (ported_levels.levelsQbText writes them into Levels.qb).
+    startUpLevel(entry: Pick<LevelEntry, "level" | "load">): void {
+        this.startScripts.add(checksum(loadScriptName(entry)));
+        this.startGlobals.add(checksum(structName(entry)));
+    }
+
+    // A game script file a converter installs into the overlay's scripts\ folder (ported_levels.installFiles): its
+    // scripts and its globals (`name = value` at the top).
+    startUpFile(data: Uint8Array, label: string): void {
+        const source = new Source(data, label, true);
+        for (const k of source.scripts.keys()) this.startScripts.add(k);
+        for (const [k] of new qb.QbFile(data, label, true).globals) this.startGlobals.add(k.value);
+    }
 
     constructor(thug2: string) {
         this.root = thug2;
@@ -1740,6 +1777,9 @@ export class Translator {
     readonly contexts = new Map<number, Set<Context>>(); // script -> its contexts
     leftOut = new Map<string, number>(); // reason -> count
     usedGlobals = new Set<number>();
+    // (round STARTNAMES) the used globals globalsNs left to the game's start-up files (Thug2.startUpDefines): for the
+    // report
+    readonly startUpKept = new Set<number>();
     // (round T1STORY) the source game's names its scripts reach that resolve to THUG2's definition of the same name: a
     // script the source defines that THUG2 has too (THUG2's runs), a global the source defines that THUG2 has too
     // (THUG2's value is read) - for the rule that a ported career's reached names are its game's own wherever its game
@@ -1801,7 +1841,8 @@ export class Translator {
         this.proximInside = options.proximInside ?? false;
         this.undrawn = new Set(options.undrawn ?? []);
         this.collisionOnly = new Set(options.collisionOnly ?? []);
-        this.provided = new Set(options.provided ?? []);
+        // (round STARTNAMES: and the scripts the overlay's start-up files define - Thug2.startScripts)
+        this.provided = new Set([...(options.provided ?? []), ...thug2.startScripts]);
         for (const n of options.created?.names ?? []) this.created.add(n);
         for (const p of options.created?.prefixes ?? []) this.createdPrefixes.add(p.toLowerCase());
         this.names = names;
@@ -2066,7 +2107,7 @@ export class Translator {
             if (
                 value.t === 0x16 &&
                 this.globals.has(v!) &&
-                !this.thug2.globals.has(v!) &&
+                !this.thug2.startUpDefines(v!) &&
                 !this.where.has(v!) &&
                 !this.text(v!).toUpperCase().startsWith("EX_")
             ) {
@@ -2090,7 +2131,7 @@ export class Translator {
             if (
                 !argument &&
                 this.globals.has(v) &&
-                !this.thug2.globals.has(v) &&
+                !this.thug2.startUpDefines(v) &&
                 !this.where.has(v) &&
                 !this.text(v).toUpperCase().startsWith("EX_")
             )
@@ -2794,7 +2835,7 @@ export class Translator {
                 // (a single animation: dropped too, even one THUG2 has - it may be in a set the level doesn't load,
                 // e.g. THPS6_human_unloadable, and playing an animation that isn't loaded crashes: 0x00482BA0 on a
                 // null, seen with THUG1 Hawaii's peds)
-                if (!this.thug2.globals.has(v) && !this.thug2.scripts.has(v) && !this.where.has(v)) {
+                if (!this.thug2.startUpDefines(v) && !this.where.has(v)) {
                     this.note(
                         (this.globals.has(v) ? "anim list not in THUG2: " : "anim parameter dropped: ") + this.text(v),
                     );
@@ -3511,6 +3552,15 @@ export class Translator {
             }
             // (a global THUG2 has too, by name: the game's own copy - scopeOf - with the source's value)
             const scoped = this.scopeOf(value);
+            // (round STARTNAMES) never a name the game's start-up files define - a script or a global, THUG2's or the
+            // overlay's (Thug2.startUpDefines) -, whichever path made it a used global: the level file would replace
+            // the start file's while it is loaded and take it away on unload. The reference reads the start file's -
+            // for the overlay's, the port's own definition of the source's name (THUG1's level_NJ is the level list's
+            // level_nj).
+            if (scoped === null && this.thug2.startUpDefines(value)) {
+                this.startUpKept.add(value);
+                continue;
+            }
             try {
                 lines.push(`${qb.nameText(scoped ?? value, this.names)} = ${qb.toNs(v, this.names)}`);
             } catch (e) {

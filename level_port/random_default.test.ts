@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checksum, tokens } from "./qb.ts";
-import { NONE, Source, type Thug2, Translator } from "./script_port.ts";
+import { NONE, Source, Thug2, Translator } from "./script_port.ts";
 
 const u32 = (v: number): Buffer => Buffer.from(Uint32Array.of(v >>> 0).buffer);
 const name = (s: string): Buffer => Buffer.concat([Buffer.from([0x16]), u32(checksum(s))]);
@@ -34,6 +34,9 @@ test("a default value's Random is re-encoded with THUG2's weights", () => {
         scriptBody: () => undefined,
         scriptName: () => undefined,
         skatingStates: () => new Set<number>(),
+        startScripts: new Set<number>(),
+        startGlobals: new Set<number>(),
+        startUpDefines: Thug2.prototype.startUpDefines,
     } as unknown as Thug2;
     const out = new Translator([source], stub, () => true, [], [], new Map(), { full: true }).run([
         [checksum("s"), NONE],

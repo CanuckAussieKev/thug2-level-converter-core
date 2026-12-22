@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checksum, tokens } from "./qb.ts";
-import { NONE, Source, type Thug2, Tok, Translator } from "./script_port.ts";
+import { NONE, Source, Thug2, Tok, Translator } from "./script_port.ts";
 
 const u32 = (v: number): Buffer => Buffer.from(Uint32Array.of(v >>> 0).buffer);
 const none = Buffer.alloc(0);
@@ -23,6 +23,9 @@ const stub = {
     scriptBody: () => undefined,
     scriptName: () => undefined,
     skatingStates: () => new Set<number>(),
+    startScripts: new Set<number>(),
+    startGlobals: new Set<number>(),
+    startUpDefines: Thug2.prototype.startUpDefines,
 } as unknown as Thug2;
 
 // The script as the converters hand it over (the source's own jumps: a case's jump one byte before the next case -

@@ -43,6 +43,12 @@ test("contexts: the skater has its whole set, every name a THUG2 component's", (
 
 const tok = (t: number, p: Buffer = Buffer.alloc(0)): sp.Tok => new sp.Tok(t, p, 0);
 const name = (n: string): sp.Tok => sp.nameTok(checksum(n), 0);
+// A Thug2 with nothing read (the tests set what they need): the overlay's start-up names empty.
+const fakeThug2 = (): sp.Thug2 =>
+    Object.assign(Object.create(sp.Thug2.prototype) as sp.Thug2, {
+        startScripts: new Set<number>(),
+        startGlobals: new Set<number>(),
+    });
 const ints = (toks: readonly sp.Tok[]): (number | string)[] =>
     toks.slice(1).map((t) => (t.t === 0x17 ? t.p.readInt32LE(0) : t.t === 0x05 ? "[" : t.t === 0x06 ? "]" : "?"));
 
@@ -112,7 +118,7 @@ const t2 = (...items: (string | number)[]): [number, Buffer][] =>
 const EOL = 0x01;
 
 test("scriptNeeds: commands only, GotParam branches only when passed", () => {
-    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    const thug2 = fakeThug2();
     const [members] = sp.Thug2.memberTable();
     Object.assign(thug2, {
         members,
@@ -238,7 +244,7 @@ test("guardCondition: an object made at run time (root_window:) by ObjectExists 
 // A Translator over no scripts, objects-mode (THPS4's), with THUG2's member table and `scripts` as THUG2's scripts.
 function memberTranslator(scripts: string[] = []): sp.Translator {
     const [members, tableMembers] = sp.Thug2.memberTable();
-    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    const thug2 = fakeThug2();
     Object.assign(thug2, {
         cfuncs: new Set(CFUNC_NAMES.map(checksum)),
         members,
@@ -385,7 +391,7 @@ test("THUG2's C functions are data (no exe needed); the list is the exe's table 
 });
 
 test("Thug2: the names a global's value uses (a goal type's generic params: its default node names)", () => {
-    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    const thug2 = fakeThug2();
     Object.assign(thug2, {
         scripts: new Set(),
         globals: new Set(),
@@ -501,7 +507,7 @@ function scopingTranslator(
     scope: string | null = "thps4",
     thug2Scripts: string[] = [],
 ): sp.Translator {
-    const thug2Globals = Object.assign(Object.create(sp.Thug2.prototype) as sp.Thug2, {
+    const thug2Globals = Object.assign(fakeThug2(), {
         globals: new Set(Object.keys(thug2).map(checksum)),
         scripts: new Set<number>(thug2Scripts.map(checksum)),
         scriptNeeds: () => new Set<string>(),
@@ -615,6 +621,57 @@ test("a script's default parameters naming a source global THUG2 hasn't: declare
     assert.match(tr.globalsNs(), /^DefaultGoalParams = 1\n$/);
 });
 
+test("a name the overlay's start-up files define is never declared by a level, whichever path names it (round STARTNAMES)", () => {
+    // (THUG1's `script Get_Skaterlight_direction_levelsq {level_struct = level_NJ ...}`: level_NJ is the checksum of
+    // the overlay's level list's level_nj - the level must not redefine it)
+    const tr = scopingTranslator({ level_NJ: 1, own_cams: 2, panel_message_goal: 3 }, {}, [], null, [
+        "panel_message_goal",
+    ]);
+    tr.thug2.startUpLevel({ level: "nj" });
+    assert.ok(tr.thug2.startUpDefines(checksum("level_NJ")));
+    assert.ok(tr.thug2.startUpDefines(checksum("Load_nj")));
+    assert.ok(tr.provided.size === 0); // (the translator was made before: only a later one takes them as provided)
+    const script = checksum("Get_Skaterlight_direction_levelsq");
+    const body = [name("level_struct"), tok(0x07), name("level_NJ"), name("own_cams"), tok(EOL), tok(EOL)];
+    const source = Object.assign(Object.create(sp.Source.prototype) as sp.Source, {
+        label: "skater_lights.qb",
+        names: new Map<number, string>(),
+        scripts: new Map<number, sp.Tok[]>([[script, body]]),
+        globals: new Map(),
+    });
+    tr.where.set(script, source);
+    tr.contexts.set(script, new Set());
+    tr.translate(script, false);
+    assert.deepEqual([...tr.usedGlobals], [checksum("own_cams")]);
+    // (a converter's own path into the used globals - THUG2's script name and the start-up global alike: left out)
+    tr.usedGlobals.add(checksum("level_NJ"));
+    tr.usedGlobals.add(checksum("panel_message_goal"));
+    assert.match(tr.globalsNs(), /^own_cams = 2\n$/);
+    assert.deepEqual([...tr.startUpKept].sort(), [checksum("level_NJ"), checksum("panel_message_goal")].sort());
+});
+
+test("Thug2.startUpFile: a start file's scripts and globals; a translator takes its scripts as provided (round STARTNAMES)", () => {
+    const thug2 = fakeThug2();
+    const data = Buffer.concat([
+        nameTok("CarSetup"),
+        EQ,
+        Buffer.from([0x17]),
+        pack("<i", 1),
+        END,
+        Buffer.from([0x23]),
+        nameTok("DriveScript"),
+        END,
+        Buffer.from([0x24]),
+        END,
+        Buffer.from([0x00]),
+    ]);
+    thug2.startUpFile(data, "car_scripts.qb");
+    assert.ok(thug2.startGlobals.has(checksum("CarSetup")));
+    assert.ok(thug2.startScripts.has(checksum("DriveScript")));
+    const tr = new sp.Translator([], thug2, () => true, [], [], new Map(), {});
+    assert.ok(tr.provided.has(checksum("DriveScript")));
+});
+
 test("assignedGlobals: a source global THUG2 hasn't read on an assignment's right side is declared (round T1STORY)", () => {
     const tr = scopingTranslator({ table: 1, other: 2 }, {});
     tr.assignedGlobals([tok(0x0e), name("table"), tok(0x0f)]); // (`x = (table)`: read)
@@ -694,7 +751,7 @@ test("startupValues: a global takes the value the start-up script leaves on the 
         tok(0x28),
         tok(EOL),
     ];
-    const thug2Globals = Object.assign(Object.create(sp.Thug2.prototype) as sp.Thug2, {
+    const thug2Globals = Object.assign(fakeThug2(), {
         globals: new Set<number>(),
         scripts: new Set<number>(),
         globalValue: (): string | undefined => undefined,
@@ -730,7 +787,7 @@ test("animationKeys: a value under Anim, or a parameter passed on as Anim, is an
         globals: new Map(),
     });
     const [members, tableMembers] = sp.Thug2.memberTable();
-    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    const thug2 = fakeThug2();
     Object.assign(thug2, {
         cfuncs: new Set(CFUNC_NAMES.map(checksum)),
         members,
@@ -758,7 +815,7 @@ test("animationKeys: a value under Anim, or a parameter passed on as Anim, is an
 
 test("objectExceptions: an engine whose objects had the exception commands as members gets the decomp's members", () => {
     const tr = (objectExceptions: boolean): sp.Translator =>
-        new sp.Translator([], Object.create(sp.Thug2.prototype) as sp.Thug2, () => true, [], [], new Map(), {
+        new sp.Translator([], fakeThug2(), () => true, [], [], new Map(), {
             objectExceptions,
         });
     const on = tr(true);
@@ -773,7 +830,7 @@ test("objectExceptions: an engine whose objects had the exception commands as me
 test("FLAG_RENAMES: THPS4's / THUG1's NoRotation is the decomp's lock flag no_rotate, in every translation", () => {
     // (the flag the decomp's lock component reads - src/engine/objects/lock_obj.cpp kKeepOrientation 0xD74A6981)
     assert.equal(checksum(sp.FLAG_RENAMES.NoRotation!), 0xd74a6981);
-    const tr = new sp.Translator([], Object.create(sp.Thug2.prototype) as sp.Thug2, () => true, [], [], new Map(), {});
+    const tr = new sp.Translator([], fakeThug2(), () => true, [], [], new Map(), {});
     assert.equal(tr.renames.get(checksum("NoRotation")), 0xd74a6981);
 });
 
@@ -812,7 +869,7 @@ test("MakeSkaterGoto to a skater-file state THUG2 lacks: brought with its closur
         ["Ped_Other", [name("OtherSkaterScript"), EOL_TOK, name("SetTrickName")]],
     ]);
     const [members, tableMembers] = sp.Thug2.memberTable();
-    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    const thug2 = fakeThug2();
     Object.assign(thug2, {
         cfuncs: new Set(CFUNC_NAMES.map(checksum)),
         members,
@@ -870,7 +927,7 @@ test("MakeSkaterGoto to a skater-file state THUG2 lacks: brought with its closur
 test("scriptNeeds: an `if (<ObjType> = <type>)` branch counts only for an object of that type (round PUSHPED)", () => {
     // (THUG2's bails.qb GeneralBail: `Obj_GetType  if (<ObjType> = OBJECT_TYPE_PED)  goto Ped_Skater_BeginBail  endif`
     // - the ped branch made every bail need the ped logic, so the skater's own bail states were refused to it)
-    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    const thug2 = fakeThug2();
     const [members] = sp.Thug2.memberTable();
     Object.assign(thug2, {
         members,
@@ -919,7 +976,7 @@ test("a brought skater state's clips are THUG2's skater's by kind; a clip THUG2'
         globals: new Map(),
     });
     Object.assign(tricks, { label: "tricks.qb", names: new Map(), scripts: new Map(), globals: new Map() });
-    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    const thug2 = fakeThug2();
     Object.assign(thug2, {
         scripts: new Set(["animload_THPS6_human", "animload_THPS6_human_0"].map(checksum)),
         bodies: new Map([[checksum("animload_THPS6_human"), new Set([checksum("animload_THPS6_human_0")])]]),
@@ -1010,7 +1067,7 @@ test("a career's skater layer keeps a brought state's own clips (round GOALSWEEP
         globals: new Map(),
     });
     const [members, tableMembers] = sp.Thug2.memberTable();
-    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    const thug2 = fakeThug2();
     Object.assign(thug2, {
         cfuncs: new Set(CFUNC_NAMES.map(checksum)),
         members,
@@ -1062,7 +1119,7 @@ test("FREEANIMS2: a state a brought skater state goes to that THUG2 has differen
         ]),
         globals: new Map(),
     });
-    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    const thug2 = fakeThug2();
     Object.assign(thug2, {
         scripts: new Set(["FlailHitWall", "Baildone"].map(checksum)),
         cfuncs: new Set(),
@@ -1165,7 +1222,7 @@ test("FREEANIMS3: THUG2's skating move set stays THUG2's; the source's bails and
         ["GeneralBail", body(line("InBail"), line("LaunchStateChangeEvent", "State", tok(0x07), "Skater_InBail"))],
         ["SkaterInit", body(line("ClearAllExceptionGroups"), line("goto", "Switch_OnGroundAi"))],
     ];
-    const thug2 = Object.create(sp.Thug2.prototype) as sp.Thug2;
+    const thug2 = fakeThug2();
     Object.assign(thug2, {
         scripts: new Set(thug2Bodies.map(([n]) => checksum(n))),
         cfuncs: new Set(),

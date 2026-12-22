@@ -167,12 +167,17 @@ export function loadManifest(game: string): Manifest | null {
     return levels.length ? { levels } : null;
 }
 
-export function structName(entry: LevelEntry): string {
+export function structName(entry: Pick<LevelEntry, "level" | "load">): string {
     return `Level_${loadOf(entry)}`;
 }
 
+// (round STARTNAMES) The level's load script, Load_<load> - the overlay's Levels.qb defines it with its structure.
+export function loadScriptName(entry: Pick<LevelEntry, "level" | "load">): string {
+    return `Load_${loadOf(entry)}`;
+}
+
 // The name after Load_ / Level_: the entry's `load`, or its level's.
-export function loadOf(entry: LevelEntry): string {
+export function loadOf(entry: Pick<LevelEntry, "level" | "load">): string {
     return entry.load ?? entry.level;
 }
 
@@ -194,7 +199,7 @@ export function levelsQbText(manifest: Manifest): string {
     const parts: string[] = [];
     for (const entry of manifest.levels) {
         const s = structName(entry);
-        const load = `Load_${loadOf(entry)}`;
+        const load = loadScriptName(entry);
         const lines = [
             `script ${load} {`,
             `    load_level ${s} `,

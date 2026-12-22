@@ -699,9 +699,17 @@ test("convertNodes keeps the node flags and keys THUG2 reads: rail flags, Occlud
 test("Translator ownKills: a script no node triggers keeps its own skater kill, no other script does (round FIX)", () => {
     // THUG1's SE.pre SE_scripts.qb SE_SqushPlayer (NeverScript): `while { wait 15 frames; if obj_objectinrect {...}
     // { skater:sk3_killskater nodename=TRG_02 } }` - spawned by SE_QP_Move, triggered by no node.
-    const tr = new Translator([], {} as Thug2, () => false, [], [], new Map(), {
-        ownKills: [checksum("SE_SqushPlayer")],
-    });
+    const tr = new Translator(
+        [],
+        { startScripts: new Set<number>() } as unknown as Thug2,
+        () => false,
+        [],
+        [],
+        new Map(),
+        {
+            ownKills: [checksum("SE_SqushPlayer")],
+        },
+    );
     tr.translating = checksum("SE_SqushPlayer");
     assert.equal(tr.isLeftOut("sk3_killskater"), false);
     assert.equal(tr.isLeftOut("killskater"), false);

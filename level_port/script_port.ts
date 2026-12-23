@@ -2818,14 +2818,15 @@ export class Translator {
             } else if (
                 text === "spawnskaterscript" &&
                 runner === SKATER &&
-                !this.skaterLayer &&
                 this.isThps3Script(value.name()!) &&
                 this.inSkaterFile(value.name()!)
             ) {
                 // (round T3TUT3) a script of the source game's skater files THUG2 hasn't, spawned on the skater (THPS3's
-                // tutorials: `SpawnSkaterScript Remap_Trickslot Params={...}`, protricks.qb) is brought along as the
-                // skater's states are - run by the skater, as the source's ran it. Before, the statement was left out
-                // ("script not available"). (The career's skater layer has its game's skater scripts by name.)
+                // tutorials: `SpawnSkaterScript Remap_Trickslot Params={...}`, protricks.qb; its peds' CheckFor_PedProps:
+                // `SpawnSkaterScript PedProps`, skater_misc.qb) is the skater's as MakeSkaterGoto's states are: the
+                // career's skater layer's, by name, or brought along - run by the skater, as the source's ran it.
+                // Before, the statement was left out ("script not available").
+                if (this.skaterLayer) continue;
                 this.skaterStates.add(value.name()!);
             } else if (
                 text === "makeskatergoto" &&

@@ -1112,10 +1112,14 @@ test("FREEANIMS2: a state a brought skater state goes to that THUG2 has differen
     const same = [EOL_TOK, name("ClearExceptions"), EOL_TOK];
     Object.assign(tricks, {
         label: "tricks.qb",
-        names: new Map([[checksum("FlailHitWall"), "FlailHitWall"]]),
+        names: new Map([
+            [checksum("FlailHitWall"), "FlailHitWall"],
+            [checksum("PushPedHelper"), "PushPedHelper"],
+        ]),
         scripts: new Map([
             [checksum("FlailHitWall"), flail],
             [checksum("Baildone"), same],
+            [checksum("PushPedHelper"), same],
         ]),
         globals: new Map(),
     });
@@ -1182,6 +1186,18 @@ test("FREEANIMS2: a state a brought skater state goes to that THUG2 has differen
         checksum("Baildone"),
     ]);
     assert.deepEqual(ids(tr.sourceStates([name("FlailHitWall")], false)), [checksum("FlailHitWall")]);
+    // a script THUG2 hasn't that a port calls comes under the port's game name too (THPS4's SkaterBloodOn calling
+    // skutils.qb's VerifyParam, which another career's layer defines by its own name); outside a port, as it is
+    tr.translating = port;
+    const helper = checksum("thps4_PushPedHelper");
+    assert.deepEqual(ids(tr.sourceStates([name("PushPedHelper")], true)), [helper]);
+    assert.equal(
+        tr.where.get(helper)!.scripts.get(helper),
+        tr.where.get(checksum("PushPedHelper"))!.scripts.get(checksum("PushPedHelper")),
+    );
+    tr.translating = checksum("SkaterPushPed");
+    assert.deepEqual(ids(tr.sourceStates([name("PushPedHelper")], true)), [checksum("PushPedHelper")]);
+    tr.translating = null;
     // elsewhere only MakeSkaterGoto's
     assert.deepEqual(ids(tr.sourceStates([name("goto"), name("FlailHitWall")], false)), [
         checksum("goto"),

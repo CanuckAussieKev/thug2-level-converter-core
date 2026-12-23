@@ -1737,6 +1737,8 @@ export class Translator {
     readonly platformAnswers: ReadonlyMap<number, boolean>;
     // (the commands of its tests written as their answers - platformStatements)
     readonly platformCommands = new Set<number>();
+    // (round PLATFORMTESTS: ownCall's ports, by the source's name)
+    readonly ownCalls = new Map<number, number | null>();
     readonly safe: Record<Context, Set<string>>;
     readonly byName: Record<Context, Set<string>>;
     readonly animCheck: boolean;
@@ -2346,6 +2348,37 @@ export class Translator {
         return port;
     }
 
+    // (round PLATFORMTESTS, D-158) A script THUG2 hasn't that a port of ownState calls (THPS4's SkaterBloodOn -
+    // thps4_SkaterBloodOn - calls skutils.qb's VerifyParam): brought under the port's name too, `<game>_<name>`, as the
+    // rest of that closure - a source name of its own would be defined by each level that brings it, and the overlay's
+    // start-up files may define it for another game's career (THUG1's VerifyParam), which a level's unload would take
+    // away. Null where THUG2 or the level has it, or the source hasn't.
+    ownCall(name: number): number | null {
+        const known = this.ownCalls.get(name);
+        if (known !== undefined) return known;
+        let port: number | null = null;
+        const source = this.where.get(name);
+        if (source !== undefined && this.isThps3Script(name)) {
+            const own = this.names.get(name) ?? source.names.get(name) ?? this.text(name);
+            const text = `${this.scopeGame ?? "source"}_${own}`;
+            port = checksum(text);
+            this.names.set(port, text);
+            statePortNames.set(port, text);
+            const view = Object.create(source) as Source;
+            Object.defineProperty(view, "scripts", { value: new Map([[port, source.scripts.get(name)!]]) });
+            this.where.set(port, view);
+        }
+        this.ownCalls.set(name, port);
+        return port;
+    }
+
+    // Whether `name` is one of ownState's / ownCall's ports.
+    isOwnPort(name: number): boolean {
+        for (const p of this.ownStates.values()) if (p === name) return true;
+        for (const p of this.ownCalls.values()) if (p === name) return true;
+        return false;
+    }
+
     // (round FREEANIMS2, D-118) A statement with the states it sends the skater to made the source's own where ownState
     // brings it: in a brought skater state (`brought`) a script-running command's script (SCRIPT_COMMANDS: Goto,
     // MakeSkaterGoto, GotoRandomScript's list...) and a script parameter's (SCRIPT_KEYS: an exception's Scr=...); in any
@@ -2361,13 +2394,20 @@ export class Translator {
         // (round PLATFORMTESTS, D-158) and in a brought state the script it calls (the statement's command a script of
         // THUG2's name): the source's own where ownState brings it - THPS4's bails.qb BloodSmall / BloodTiny call
         // `BloodOn <...>`, THPS4's own script of the name (THPS3's BloodOn was its engine's: no script, THUG2's stays)
+        let call = -1;
         if (brought) {
             const head = toks.findIndex((t) => !EOL.includes(t.t));
             const first = toks[head];
-            if (first?.t === 0x16 && toks[head + 1]?.t !== 0x07 && this.thug2.scripts.has(first.name()!))
-                states.add(head);
+            if (first?.t === 0x16 && toks[head + 1]?.t !== 0x07) {
+                if (this.thug2.scripts.has(first.name()!)) states.add(head);
+                else if (this.translating !== null && this.isOwnPort(this.translating)) call = head;
+            }
         }
         return toks.map((t, k) => {
+            if (k === call) {
+                const port = this.ownCall(t.name()!);
+                return port === null ? t : nameTok(port, t.i);
+            }
             if (!states.has(k)) return t;
             const port = this.ownState(t.name()!);
             return port === null ? t : nameTok(port, t.i);

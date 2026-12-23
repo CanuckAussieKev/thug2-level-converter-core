@@ -152,6 +152,10 @@
       "types": "./level_port/skater_profile.ts",
       "default": "./level_port/skater_profile.js"
     },
+    "./level_port/level_pause.ts": {
+      "types": "./level_port/level_pause.ts",
+      "default": "./level_port/level_pause.js"
+    },
     "./level_port/ported_levels.ts": {
       "types": "./level_port/ported_levels.ts",
       "default": "./level_port/ported_levels.js"

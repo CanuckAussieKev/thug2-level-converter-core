@@ -852,6 +852,7 @@ export function convertNodes(
     asIs: Iterable<Struct> = [],
     scripts: { has(value: number): boolean } = new Set<number>(),
     player1First = true,
+    isStart?: (node: Struct) => boolean,
 ): [Struct[], Map<string, number>] {
     // kills: the kill scripts (a map or set of their checksums). extraKeys: more keys kept (THUG1's Pos). asIs: nodes
     // (the objects themselves - Python's id()s) already made THUG2's - kept whole, their Links renumbered (THPS3's game
@@ -937,12 +938,16 @@ export function convertNodes(
         out.push(fresh);
     }
     // The skater starts at the first node of the array that is a player restart (as make_menu_level.ts's skate
-    // shop): THPS4's Player1 restart is swapped with the first node, and the Links follow.
+    // shop): THPS4's Player1 restart is swapped with the first node, and the Links follow. `isStart`: the source game's
+    // own start, where its rule isn't the first Type Player1 restart (THPS3's: by restart_types - thps3_levels startRestart).
     const player1 = checksum("Player1");
-    const first = out.findIndex((n) => {
-        const type = n.get("Type");
-        return type instanceof Name && type.value === player1 && classOf(n, names) === "restart";
-    });
+    const first = out.findIndex(
+        isStart ??
+            ((n) => {
+                const type = n.get("Type");
+                return type instanceof Name && type.value === player1 && classOf(n, names) === "restart";
+            }),
+    );
     if (player1First && first > 0) {
         [out[0], out[first]] = [out[first]!, out[0]!];
         const swap = new Map([

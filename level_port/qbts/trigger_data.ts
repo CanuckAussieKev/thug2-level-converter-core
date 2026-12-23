@@ -278,6 +278,8 @@ export const ADDED_MEMBERS = [
     "ThawBmxSteerAnim",
     "LookaroundOnDPad_On",
     "LookaroundOnDPad_Off",
+    // (game/skate/ported_career.cpp: THPS3's SetSlotTrick by a trick structure's name - round T3TUT3)
+    "PortedSetSlotTrick",
 ];
 
 const C_FUNCTIONS = new Set([...CFUNC_NAMES, ...ADDED_C_FUNCTIONS].map(nameChecksum));

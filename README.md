@@ -123,6 +123,63 @@ Size: the compiler (`ts_parse`, `ts_to_ir`, `compile_qb`, `qb_writer`, `layout`,
 JavaScript; the whole folder with the reader, emitters and `../qb_data.ts` ~305 KB (~86 KB gzipped with THUG2's
 C-function and member tables). No runtime dependencies.
 
+### Keeping a folder's .qb and .ts in step
+
+`qbts/sync.ts` (`syncScripts(game, { folders, patches, triggers, localise, dryRun })`; `node level_port/qbts/sync.ts
+--game <folder> [--folder <overlay>]... [--patch <game name>=<bps>]... [--localise] [--dry-run]`) is the one way a
+game folder's scripts are brought into step - every tool that writes or edits a script runs it. For each `.qb` / `.ts`
+pair under the folders (Data and the `thug2-decomp-*` overlays, or those named):
+
+- neither changed since the `.ts` was made: nothing;
+- the `.qb` changed (its hash isn't the manifest's `qb`): the `.ts` and `.json` made again from it - each text keeping
+  the token the earlier `.ts` gave it, new text a new token in `Data\lang\en.json`;
+- the `.ts` or `.json` edited (their hash isn't the manifest's `made`): the `.qb` compiled from them, then the `.ts`
+  made again from that `.qb`;
+- both changed: an error naming the file, nothing written for it;
+- a `.qb` with no `.ts`: made; a `.ts` with no `.qb`: compiled;
+- a token's text edited by hand in `Data\lang\<language>.json` (against what the last whole sync saw of the tables,
+  `Data\lang\synced.json`): the files using it made again from their `.ts` with the new text - the `.qb` for English,
+  each language copy for its language (`report.retexted`).
+
+After writing scripts into a game, a tool runs `syncWritten(folder)`: when the folder is one of an unpacked game's
+script folders (an overlay, a converter's staging folder; the game root itself: its Data), it is synced alone; on a
+packed game, or a folder outside a game, nothing (`null`). `reportLines(report)` is the report as a tool prints it. The
+converters do it through `staging.ts finish(out)` (the lines to print when a convert is done, `installHint`'s last); the
+content pipeline's make_menu_level, its other writers into the data overlay and the level editor's import (which runs
+the converters and make_menu_level) through `syncWritten`.
+
+The manifest (`// qb-file {...}`) records what the `.ts` was made from: `from` (the bytes the game runs - a file it
+patches as it loads it, patched), `qb` (the `.qb`'s bytes on disk), `made` (a hash of the `.ts` above the manifest and
+the `.json`), `langs` (each language copy's hash) and, for a cutscene's script file, `cutscene` (its `.cut`: made
+again when the `.cut` changes; its `.ts` edited is compiled back into the `.cut` - `qbts/game_files.ts
+withCutsceneScript`: the script file replaced, the assets after it moved, each on 4 bytes as before). A Data script's language copies -
+`<name>.qb.fr` / `.de` beside it (`qbts/game_files.ts languageCopy`): what the French / German archive held where it
+isn't English's - are the source of a language's text when a `.ts` is first made (paired with it, `localize.ts`), and
+are made from the `.ts` and `Data\lang\<language>.json` whenever the pair changes afterwards, so a game reading the
+`.qb` files shows each language's text as one reading the `.ts` does; a copy edited by hand is an error. The trigger
+data (`trigger_data.ts`) is made against every version of the game's files (`qbts/game_files.ts qbVersions`), read only
+when a file is made. `qbts/game_files.ts` also has where a game's Data is (`gameRoot`), its script folders and a
+converter's staged source scripts left out of them, the bytes the game runs for a patched file (`scriptBytes`) and a
+cutscene's script file in its `.cut`.
+
+### Archives, packed or soft-deleted
+
+`archive_files.ts` reads a game's archive (`Data\pre\<name>.prx`, a `.prf` / `.prd`, or a patch `.ppf` / `.ppd`
+applied to the English one) whichever way it is there: the archive file, or - when an unpack soft-deleted it - its files
+loose in Data by the list left in `Data\pre\<archive>.files.json` (`archiveFileList`; format `archive-files 2`: the
+files in the archive's order, names as it spells them; a localised archive's files at `Data\<name>.<language>` where
+that is there, else English's at `Data\<name>`). `archiveEntries(game, archive, wanted?)` / `archiveFind` give the
+same files, in the same order, with the same bytes either way; `isUnpacked(game)` says which.
+
+Every read of an archive goes through it, by name or by path: `prx.entries(path)` / `prx.find(path, name)` read a
+path whose archive was soft-deleted from its list (the file's own error when there is neither); `findArchive(folder,
+...parts)` finds one without regard to case either way (findCaseless's twin), `archiveExists(path)` says whether it is
+there, `archivesIn(folder, ext?)` lists a `Data\pre` folder's archives either way and `archiveAt(path)` gives one as an
+`Archive`. No tool reads the unpack's backup (`<game>\thug2-decomp-backup`): only the unpack's own `--restore` /
+`--refresh` do. The decomp's `tools/archive_reads.test.ts` checks every repository for code that opens an archive's file
+itself or looks in the backup. Where an archive and a loose file of the same name differ, the archive's copy is the
+one the game runs, so it is the one a tool reads, packed or unpacked (an unpacked game has it at that path).
+
 ## Public API
 
 package.json's `exports` lists the modules other repositories may import (each `./<folder>/<module>.ts`: the `.ts`
@@ -197,7 +254,10 @@ GitHub Actions runs them on every push (`.github/workflows/ci.yml`).
 
 ## Versions
 
-Releases are tagged `v<major>.<minor>.<patch>`; this is `v5.13.0` (stream_pack.ts: a converter's streams as a pcm.wad + pcm.dat pack, installed by ported_levels.installFiles from `<staging>/streams/<game>/`; RENAMES: THPS4's AnySkaterInRadius, SkaterInAvoidRadius, SkaterOutOfAvoidRadius as THUG2's object proximity events); `v5.2.1` (ped_models.ts writeAdditions merges into an existing peds.json by profile name / CAS desc_id: a partial convert keeps the people of the levels it did not convert); `v5.2.0` (a kill call that runs only while a goal is on is left out by default, in `killCommands` and `killScripts` - every game; `{ skipGoalOnly: false }` counts them all); `v5.1.0` (level_port/nodes.ts: `killCommands(..., { skipGoalOnly })` - a kill call that runs only while a goal is on (`goalOnlyStatements`) is not a kill zone; off by default); `v5.0.0` (lib/py.ts split into numbers.ts, text.ts, json.ts and cli.ts with names for what they do (pyExit -> exitWith, SystemExit -> CliExit, pyJsonDumps -> jsonText, writeTextPy -> writeText, pyRepr -> valueText...); behaviour unchanged); `v4.0.0` (paths written with / or as path.join parts: pyJoin / ntJoin / posixJoin are gone (use node:path); install markers and archive names with /; checksum counts / as \ as the game's does); `v3.1.0` (Linux and macOS: paths joined with / there, THUG2's models and scripts found without regard to case, text written with CRLF everywhere - the same output on every system; other converters' output folders found by their levels.json (ported_levels.stagingFolders); CI on Windows, Linux and macOS); `v3.0.0`: NeverScript found without the decomp
+Releases are tagged `v<major>.<minor>.<patch>`; this is `v7.27.0` (archive_files: every archive read either way it is
+there - prx.entries / prx.find by its list when soft-deleted, findArchive, archiveExists, archivesIn, archiveAt; THUG2's
+install found by the list too; qbts/sync.ts syncWritten / reportLines, staging.ts finish - a writer keeps an unpacked
+game's scripts in step; a cutscene's .ts compiled back into its .cut; Data\lang hand edits tracked; qbts isScriptGlobals - a script's .json globals are no data file of a folder); `v5.13.0` (stream_pack.ts: a converter's streams as a pcm.wad + pcm.dat pack, installed by ported_levels.installFiles from `<staging>/streams/<game>/`; RENAMES: THPS4's AnySkaterInRadius, SkaterInAvoidRadius, SkaterOutOfAvoidRadius as THUG2's object proximity events); `v5.2.1` (ped_models.ts writeAdditions merges into an existing peds.json by profile name / CAS desc_id: a partial convert keeps the people of the levels it did not convert); `v5.2.0` (a kill call that runs only while a goal is on is left out by default, in `killCommands` and `killScripts` - every game; `{ skipGoalOnly: false }` counts them all); `v5.1.0` (level_port/nodes.ts: `killCommands(..., { skipGoalOnly })` - a kill call that runs only while a goal is on (`goalOnlyStatements`) is not a kill zone; off by default); `v5.0.0` (lib/py.ts split into numbers.ts, text.ts, json.ts and cli.ts with names for what they do (pyExit -> exitWith, SystemExit -> CliExit, pyJsonDumps -> jsonText, writeTextPy -> writeText, pyRepr -> valueText...); behaviour unchanged); `v4.0.0` (paths written with / or as path.join parts: pyJoin / ntJoin / posixJoin are gone (use node:path); install markers and archive names with /; checksum counts / as \ as the game's does); `v3.1.0` (Linux and macOS: paths joined with / there, THUG2's models and scripts found without regard to case, text written with CRLF everywhere - the same output on every system; other converters' output folders found by their levels.json (ported_levels.stagingFolders); CI on Windows, Linux and macOS); `v3.0.0`: NeverScript found without the decomp
 (`lib/neverscript.ts`, `npx thug2-neverscript fetch`; `common.NS` / `nsMissing` and `decomp.ts`'s `NS_DEFAULT` are
 gone), converters' output folders made safe (`level_port/staging.ts`), THUG2's C functions as data
 (`level_port/thug2_cfuncs.ts` - the converters read no exe). `v2.0.0`: the THUGPRO profile - its register and data,

@@ -61,6 +61,10 @@ export function sameCode(a: unknown, b: unknown): boolean {
 
 const latin1 = (bytes: number[]) => String.fromCharCode(...bytes);
 
+// A text and its translations as one key (the languages in their order by name).
+const signatureOf = (text: string, texts: Record<string, string>): string =>
+    JSON.stringify([text, Object.fromEntries(Object.entries(texts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))]);
+
 // The debug commands: their text is the log's, no player's.
 const DEBUG = new Set(["printf", "PrintStruct", "ScriptAssert", "script_assert"].map((n) => checksum(n)));
 
@@ -106,10 +110,34 @@ export class Localizer {
     // English text -> its translated token: "<file stem>|<text>" the file's first, "<text>" the only one (null: several)
     private readonly translated = new Map<string, string | null>();
 
+    // A Localizer that goes on from tables made before (Data\lang\<language>.json - an unpacked game's): their tokens
+    // known - a text and its translations take the token they have, a new one never takes a name in use.
+    static fromTables(tables: TextTables): Localizer {
+        const out = new Localizer();
+        for (const [language, table] of Object.entries(tables)) out.tables[language] = { ...table };
+        const en = out.tables.en!;
+        const others = Object.keys(out.tables).filter((l) => l !== "en");
+        for (const token of Object.keys(en).sort()) {
+            const text = en[token]!;
+            const texts: Record<string, string> = {};
+            for (const language of others) {
+                const t = out.tables[language]![token];
+                if (t !== undefined) texts[language] = t;
+            }
+            const signature = signatureOf(text, texts);
+            out.owner.set(token, signature);
+            if (!out.bySignature.has(signature)) out.bySignature.set(signature, token);
+            if (Object.values(texts).some((t) => t !== text))
+                out.noteTranslated(token.replace(/\..*$/, ""), text, token);
+        }
+        return out;
+    }
+
     // `english`'s literals given tokens (the IR changed in place); `languages`: each language's version of the file
     // (none: a file only English has - ours, a ported level's). `unpatched`: the English file before the binary
     // patch the game applies to it (keyboard.qb, PartyMod's): the languages are paired with it, and the patched
-    // file's literals take its tokens by their text. The number of tokens.
+    // file's literals take its tokens by their text. A literal with a token already (given by the caller - the
+    // token a file's earlier translation had for its text) keeps it. The number of tokens.
     localize(file: string, english: ModuleIR, languages: Record<string, ModuleIR>, unpatched?: ModuleIR): number {
         const paired = unpatched ?? english;
         const own = stringLiterals(paired);
@@ -120,6 +148,10 @@ export class Localizer {
         }
         let tokens = 0;
         own.forEach(({ literal, call }, i) => {
+            if (literal.token !== undefined) {
+                tokens++;
+                return;
+            }
             const text = latin1(literal.bytes);
             const texts = Object.fromEntries(
                 theirs.map(([language, list]) => [language, latin1(list[i]!.literal.bytes)]),
@@ -143,6 +175,7 @@ export class Localizer {
                     );
                 }
             for (const { literal, call } of stringLiterals(english)) {
+                if (literal.token !== undefined) continue;
                 const text = latin1(literal.bytes);
                 const token = byText.get(text) ?? (playerText(text, call) ? this.token(file, text, {}) : undefined);
                 if (token) literal.token = token;
@@ -162,7 +195,7 @@ export class Localizer {
 
     // The token for a text and its translations - one for them in this file or another.
     private token(file: string, text: string, texts: Record<string, string>): string {
-        const signature = JSON.stringify([text, texts]);
+        const signature = signatureOf(text, texts);
         const known = this.bySignature.get(signature);
         if (known) return known;
         const base = tokenName(file, text);
@@ -170,12 +203,7 @@ export class Localizer {
         for (let n = 2; this.owner.has(token); n++) token = `${base}_${n}`;
         this.owner.set(token, signature);
         this.bySignature.set(signature, token);
-        if (Object.values(texts).some((t) => t !== text)) {
-            const stem = `${fileStem(file)}|${text}`;
-            if (!this.translated.has(stem)) this.translated.set(stem, token);
-            // (one translation of the text across files - by its signature: the same texts share one token)
-            this.translated.set(text, this.translated.has(text) ? null : token);
-        }
+        if (Object.values(texts).some((t) => t !== text)) this.noteTranslated(fileStem(file), text, token);
         this.tables.en![token] = text;
         for (const [language, t] of Object.entries(texts)) {
             const table = this.tables[language] ?? {};
@@ -183,6 +211,14 @@ export class Localizer {
             this.tables[language] = table;
         }
         return token;
+    }
+
+    // A token that translates `text` (some language's text isn't English's), made for a file of that stem.
+    private noteTranslated(stem: string, text: string, token: string): void {
+        const own = `${stem}|${text}`;
+        if (!this.translated.has(own)) this.translated.set(own, token);
+        // (one translation of the text across files - by its signature: the same texts share one token)
+        this.translated.set(text, this.translated.has(text) ? null : token);
     }
 
     // Each table as its file's text (the tokens sorted).

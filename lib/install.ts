@@ -19,8 +19,16 @@ export interface InstallKind {
 }
 
 export const INSTALLS: Readonly<Record<InstallGame, InstallKind>> = {
-    // the exe (THUG2.exe, or local.json's exeNames - lib/decomp.ts), or the data alone (the converters only read it)
-    thug2: { title: "THUG2", markers: [...GAME_EXE_NAMES.map((n) => [n]), ["Data/pre/qb_scripts.prx"]] },
+    // the exe (THUG2.exe, or local.json's exeNames - lib/decomp.ts), or the data alone (the converters only read it):
+    // its scripts' archive, or the list an unpack left in its place (level_port/archive_files.ts)
+    thug2: {
+        title: "THUG2",
+        markers: [
+            ...GAME_EXE_NAMES.map((n) => [n]),
+            ["Data/pre/qb_scripts.prx"],
+            ["Data/pre/qb_scripts.prx.files.json"],
+        ],
+    },
     thps3: { title: "THPS3", markers: [["Data/Levels"]] },
     // (skeletons: THPS3 has a Data\Levels too, but no skeletons)
     thps4: { title: "THPS4", markers: [["data/levels", "data/skeletons"]] },

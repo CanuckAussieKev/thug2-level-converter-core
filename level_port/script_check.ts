@@ -22,7 +22,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { helpFromHeader, isMain, print, runMain } from "../lib/cli.ts";
-import { findCaseless, resolveInstall } from "../lib/install.ts";
+import { resolveInstall } from "../lib/install.ts";
+import { findArchive } from "./archive_files.ts";
 import * as prx from "./prx.ts";
 import { checksum, Name, nameText, QbFile, type QbValue, Struct, tokens } from "./qb.ts";
 
@@ -184,7 +185,7 @@ export interface Thug2Names {
 }
 export function thug2Names(game: string): Thug2Names {
     const out: Thug2Names = { scripts: new Set(), globals: new Set() };
-    const prxFile = findCaseless(resolveInstall(game, "thug2"), "Data", "pre", "qb_scripts.prx");
+    const prxFile = findArchive(resolveInstall(game, "thug2"), "Data", "pre", "qb_scripts.prx");
     if (prxFile === null) throw new Error(`no Data\\pre\\qb_scripts.prx in ${game}`);
     for (const [file, data] of prx.entries(prxFile)) {
         if (!file.toLowerCase().endsWith(".qb")) continue;

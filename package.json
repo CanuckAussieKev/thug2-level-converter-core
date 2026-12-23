@@ -1,6 +1,6 @@
 {
   "name": "thug2-level-converter-core",
-  "version": "7.31.0",
+  "version": "7.32.0",
   "private": true,
   "type": "module",
   "description": "THUG2 Level Converter Core: THUG2's formats and what the THUG2 level converters share (TypeScript, Node 24).",
@@ -19,6 +19,10 @@
     "./compat/compat.ts": {
       "types": "./compat/compat.ts",
       "default": "./compat/compat.js"
+    },
+    "./level_port/archive_files.ts": {
+      "types": "./level_port/archive_files.ts",
+      "default": "./level_port/archive_files.js"
     },
     "./level_port/binio.ts": {
       "types": "./level_port/binio.ts",
@@ -187,6 +191,14 @@
     "./level_port/qbts/emit_ts.ts": {
       "types": "./level_port/qbts/emit_ts.ts",
       "default": "./level_port/qbts/emit_ts.js"
+    },
+    "./level_port/qbts/game_files.ts": {
+      "types": "./level_port/qbts/game_files.ts",
+      "default": "./level_port/qbts/game_files.js"
+    },
+    "./level_port/qbts/sync.ts": {
+      "types": "./level_port/qbts/sync.ts",
+      "default": "./level_port/qbts/sync.js"
     },
     "./level_port/qbts/file_hash.ts": {
       "types": "./level_port/qbts/file_hash.ts",
@@ -425,7 +437,8 @@
     "level_port/qbts/emit_ts.ts",
     "level_port/qbts/qb_to_ts.ts",
     "level_port/qbts/reader.ts",
-    "level_port/qbts/roundtrip.ts"
+    "level_port/qbts/roundtrip.ts",
+    "level_port/qbts/sync.ts"
   ],
   "scripts": {
     "prepare": "tsc -p tsconfig.build.json",

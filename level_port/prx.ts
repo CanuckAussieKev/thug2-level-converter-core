@@ -6,6 +6,7 @@
 import * as fs from "node:fs";
 import { unpackNumbers } from "../lib/struct.ts";
 import { decodeAsciiReplace } from "../lib/text.ts";
+import { looseEntriesAt } from "./archive_files.ts";
 import { checksum } from "./qb.ts";
 
 export function lzssDecode(data: Uint8Array, size: number): Buffer {
@@ -48,7 +49,17 @@ export function lzssDecode(data: Uint8Array, size: number): Buffer {
 
 // [name, data] for each file of the archive (or only those for which wanted(name) is true: the others aren't
 // decompressed).
+//
+// `path` is read either way the archive is there (archive_files): the file, or - soft-deleted by an unpack - its
+// files loose in Data by the list it left in its place.
 export function* entries(path: string, wanted?: (name: string) => boolean): Generator<[string, Buffer]> {
+    if (!(fs.existsSync(path) && fs.statSync(path).isFile())) {
+        const loose = looseEntriesAt(path, wanted);
+        if (loose !== null) {
+            yield* loose;
+            return;
+        }
+    }
     const data = fs.readFileSync(path);
     const count = unpackNumbers("<iii", data, 0)[2]!;
     let offset = 12;

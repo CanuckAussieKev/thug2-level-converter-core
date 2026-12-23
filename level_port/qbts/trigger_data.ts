@@ -903,7 +903,8 @@ export class TextTokens {
         return values.map(([n, v]) => [n, walk(v)]);
     }
 }
-const textKey = (type: number, bytes: number[]) => `${type}:${bytes.join(",")}`;
+// A string's key in TextTokens (its type and bytes).
+export const textKey = (type: number, bytes: number[]) => `${type}:${bytes.join(",")}`;
 
 // One version of a .qb file the game may load: its game path (lower case, "levels\\x\\x.qb"), where it comes from (a
 // data overlay's folder - "thug2-decomp-data" the data overlay -, a Data\\pre archive's file name, or "Data"; a version

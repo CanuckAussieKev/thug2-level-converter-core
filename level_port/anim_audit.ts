@@ -21,6 +21,7 @@ import * as path from "node:path";
 import { helpFromHeader, isMain, print, runMain } from "../lib/cli.ts";
 import { pathRunners } from "./path_spawns.ts";
 import { checksum, Name, type QbValue, Struct } from "./qb.ts";
+import { isScriptGlobals } from "./qbts/game_files.ts";
 import * as sp from "./script_port.ts";
 import { SOURCE_CLIP_KINDS, THUG2_CLIPS } from "./skater_clips.ts";
 
@@ -528,7 +529,7 @@ function main(argv: string[]): number {
     const careerClips = game === null ? null : new Set([...game, ...skaterClips(sourceFolder("anims"))]);
     const careers = path.join(out, "careers");
     for (const f of fs.existsSync(careers) ? fs.readdirSync(careers) : [])
-        if (f.endsWith(".json") && careerClips !== null)
+        if (f.endsWith(".json") && !isScriptGlobals(path.join(careers, f)) && careerClips !== null)
             for (const clip of JSON.parse(fs.readFileSync(path.join(careers, f), "utf8")).skater_anims ?? [])
                 careerClips.add(checksum(clip));
     let bad = 0;

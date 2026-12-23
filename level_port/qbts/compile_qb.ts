@@ -37,6 +37,14 @@ export type Manifest = {
     globals?: number;
     triggers?: number;
     names?: (number | string)[];
+    // (sync.ts) the hash of the .qb's bytes on disk (`from` is the bytes the game runs: patched, for a file the game
+    // patches as it loads it); a hash of the .ts above this line and the .json as they were made (an edit
+    // since: the .qb is compiled from them); each language copy's hash (<name>.qb.fr...: made from this .ts and the
+    // language's table); a cutscene's .cut (its script file is inside it)
+    qb?: string;
+    made?: string;
+    langs?: Record<string, string>;
+    cutscene?: string;
 };
 
 export const fingerprint = (bytes: Uint8Array): string => createHash("sha1").update(bytes).digest("hex").slice(0, 12);

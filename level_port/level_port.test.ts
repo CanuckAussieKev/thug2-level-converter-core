@@ -992,3 +992,17 @@ test("levelsQbText: a level's extranetanimsscript in its level structure (round 
     assert.match(text, /^ {4}extranetanimsscript=kon_net_anims $/m);
     assert.doesNotMatch(levelsQbText({ levels: [entry] }), /extranetanimsscript/);
 });
+
+test("levelsQbText: a level's source game in its level structure (round ENGINEPARTICLES)", async () => {
+    const { levelsQbText } = await import("./ported_levels.ts");
+    const entry = {
+        level: "nj",
+        display: "THUG1 NEW JERSEY",
+        name: "New Jersey",
+        level_num: 1,
+        default_stats: 6,
+        lighting: {},
+    };
+    assert.match(levelsQbText({ levels: [{ ...entry, game: "THUG1" }] }), /^ {4}source_game="thug1" $/m);
+    assert.doesNotMatch(levelsQbText({ levels: [entry] }), /source_game/);
+});

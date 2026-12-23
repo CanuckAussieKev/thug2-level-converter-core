@@ -3,12 +3,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+    ENGINE_PARTICLE_TEXTURES,
     ownParticleTexture,
+    ownParticleTextureFiles,
     ownParticleTextureNames,
     ownParticleTextureRenames,
     particlePicture,
     particleTextureLoads,
     particleTextureReferences,
+    particleTextureStrings,
 } from "./particle_textures.ts";
 import { checksum, Name, Struct } from "./qb.ts";
 import { renamedValue } from "./script_port.ts";
@@ -101,4 +104,57 @@ test("a brought global's names renamed, its keys kept (script_port renamedValue)
     assert.equal((out.entries[0]![1] as Name).value, checksum("thug1_particle_test02"));
     assert.equal(out.entries[1]![0]!.value, checksum("particle_test02"));
     assert.equal(((out.entries[1]![1] as unknown[])[0] as Name).value, checksum("thug1_particle_test02"));
+});
+
+// (round ENGINEPARTICLES, D-155)
+test("a string given as a texture names one: TextureSplat's name=, a texture= string", () => {
+    const splat = [nameTok("TextureSplat"), nameTok("name"), eq, strTok("blood_01"), eol];
+    const trail = [nameTok("TextureSplat"), nameTok("Name"), eq, strTok("SkidTrail"), eol];
+    const text = [nameTok("CreateScreenElement"), nameTok("text"), eq, strTok("snow"), eol];
+    const node = new Struct([[new Name(checksum("texture")), "particles\\water_spray"]]);
+    const source = {
+        scripts: new Map([
+            [1, splat],
+            [2, trail],
+            [3, text],
+        ]),
+        globals: new Map([[4, node]]),
+    };
+    const refs = particleTextureReferences([source]);
+    assert.equal(refs.textures.get(checksum("blood_01")), 1);
+    assert.equal(refs.textures.get(checksum("skidtrail")), 1);
+    assert.equal(refs.textures.get(checksum("water_spray")), 1);
+    assert.equal(refs.textures.has(checksum("snow")), false);
+    assert.deepEqual(ownParticleTextureNames(["bits\\blood_01", "bits\\skidtrail", "bits\\snow"], [source]), [
+        "blood_01",
+        "skidtrail",
+    ]);
+});
+
+test("the renames carry their textures for strings, unseen by the record's entries", () => {
+    const renames = ownParticleTextureRenames("thug1", ["blood_01"]);
+    assert.deepEqual(Object.entries(renames), [["blood_01", "thug1_blood_01"]]);
+    assert.deepEqual([...particleTextureStrings(renames)], [["blood_01", "thug1_blood_01"]]);
+    assert.equal(particleTextureStrings({ blood_01: "thug1_blood_01" }).size, 0);
+    assert.equal(particleTextureStrings(null).size, 0);
+});
+
+test("a structure's texture string renamed, other strings kept (renamedValue)", () => {
+    const strings = particleTextureStrings(ownParticleTextureRenames("thps4", ["blood_01"]));
+    const v = new Struct([
+        [new Name(checksum("name")), "Blood_01"],
+        [new Name(checksum("text")), "blood_01"],
+    ]);
+    const out = renamedValue(v, new Map(), strings) as Struct;
+    assert.equal(out.entries[0]![1], "thps4_blood_01");
+    assert.equal(out.entries[1]![1], "blood_01");
+});
+
+test("the files a port writes: its own textures and the engine's of its loads, once", () => {
+    assert.deepEqual(ENGINE_PARTICLE_TEXTURES, ["snow", "splash"]);
+    assert.deepEqual(
+        ownParticleTextureFiles(["bits\\snow", "particles\\fire", "bits\\splash", "bits\\snow"], ["fire"]),
+        ["fire", "snow", "splash"],
+    );
+    assert.deepEqual(ownParticleTextureFiles(["particles\\fire"], ["fire"]), ["fire"]);
 });

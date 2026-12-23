@@ -38,6 +38,7 @@ import { pack, unpackNumbers } from "../lib/struct.ts";
 import { decodeLatin1, encodeLatin1, hex8 } from "../lib/text.ts";
 import { ADDED_MEMBERS } from "./added_members.ts";
 import { recordDrops } from "./drop_audit.ts";
+import { particleTextureStrings, renamedTextureString, TEXTURE_STRING_KEYS } from "./particle_textures.ts";
 import { type LevelEntry, loadScriptName, structName } from "./ported_levels.ts";
 import * as prx from "./prx.ts";
 import * as qb from "./qb.ts";
@@ -1789,6 +1790,8 @@ export class Translator {
     readonly components: Map<number, string>;
     protected callArgs: number[] | null = null;
     readonly renames: Map<number, number>;
+    // (round ENGINEPARTICLES) the renames' particle textures, renamed in a string given as a texture too
+    readonly textureStrings: Map<string, string>;
     readonly scopeGame: string | null;
     private scopeMemo = new Map<number, number | null>();
     private changedMemo: Set<number> | null = null;
@@ -1865,6 +1868,7 @@ export class Translator {
             ...(options.renames ?? {}),
         };
         this.renames = new Map(Object.entries(allRenames).map(([a, b]) => [checksum(a), checksum(b)]));
+        this.textureStrings = particleTextureStrings(options.renames);
         const setDefault = (text: string): void => {
             if (!this.names.has(checksum(text))) this.names.set(checksum(text), text);
         };
@@ -2538,9 +2542,7 @@ export class Translator {
                     }
                 }
             }
-            return toks.map((t) =>
-                t.t === 0x16 && this.renames.has(t.name()!) ? nameTok(this.renames.get(t.name()!)!, t.i) : t,
-            );
+            return toks.map((_t, k) => this.renamedTok(toks, k));
         }
         const name = first.name()!;
         const text = this.text(name).toLowerCase();
@@ -2749,9 +2751,7 @@ export class Translator {
             }
         }
         // names THUG2 calls otherwise
-        const out = toks.map((tok) =>
-            tok.t === 0x16 && this.renames.has(tok.name()!) ? nameTok(this.renames.get(tok.name()!)!, tok.i) : tok,
-        );
+        const out = toks.map((_tok, k) => this.renamedTok(toks, k));
         if (this.inheritParams && toks.length === 1 && this.isThps3Script(name))
             out.push(new Tok(0x2c, Buffer.alloc(0), first.i));
         return out;
@@ -3586,20 +3586,46 @@ export class Translator {
 
     // A global's value with the renames made to its names (renamedValue).
     renamedValue(v: qb.QbValue): qb.QbValue {
-        return renamedValue(v, this.renames);
+        return renamedValue(v, this.renames, this.textureStrings);
+    }
+
+    // A statement's token `k` with the renames made: a name renamed, and (round ENGINEPARTICLES, D-155) a string given
+    // as a texture (TEXTURE_STRING_KEYS: `name="blood_01"`) naming one of the renames' particle textures.
+    private renamedTok(toks: readonly Tok[], k: number): Tok {
+        const tok = toks[k]!;
+        if (tok.t === 0x16) return this.renames.has(tok.name()!) ? nameTok(this.renames.get(tok.name()!)!, tok.i) : tok;
+        if ((tok.t !== 0x1b && tok.t !== 0x1c) || this.textureStrings.size === 0) return tok;
+        const key = toks[k - 2];
+        if (toks[k - 1]?.t !== 0x07 || key?.t !== 0x16 || !TEXTURE_STRING_KEYS.has(key.name()!)) return tok;
+        const to = renamedTextureString(decodeLatin1(qb.rstripNul(tok.p)), this.textureStrings);
+        return to === null ? tok : new Tok(tok.t, Buffer.concat([encodeLatin1(to), Buffer.from([0])]), tok.i);
     }
 }
 
 // (round OWNPARTICLES) A value with renames (by checksum) made to the names it holds - keys stay: a key names a
 // parameter, not a thing. What the translator does to the globals it brings, for a caller that brings a source's
 // globals itself (the content pipeline's career layers).
-export function renamedValue(v: qb.QbValue, renames: ReadonlyMap<number, number>): qb.QbValue {
+// (round ENGINEPARTICLES) `strings` (particleTextureStrings): a structure's string given as a texture
+// (TEXTURE_STRING_KEYS) naming one of them renamed too.
+export function renamedValue(
+    v: qb.QbValue,
+    renames: ReadonlyMap<number, number>,
+    strings: ReadonlyMap<string, string> = new Map(),
+): qb.QbValue {
     if (v instanceof qb.Name) {
         const to = renames.get(v.value);
         return to === undefined ? v : new qb.Name(to);
     }
-    if (v instanceof qb.Struct) return new qb.Struct(v.entries.map(([k, x]) => [k, renamedValue(x, renames)]));
-    if (Array.isArray(v)) return v.map((x) => renamedValue(x, renames));
+    if (v instanceof qb.Struct)
+        return new qb.Struct(
+            v.entries.map(([k, x]) => [
+                k,
+                typeof x === "string" && k !== null && TEXTURE_STRING_KEYS.has(k.value)
+                    ? (renamedTextureString(x, strings) ?? x)
+                    : renamedValue(x, renames, strings),
+            ]),
+        );
+    if (Array.isArray(v)) return v.map((x) => renamedValue(x, renames, strings));
     return v;
 }
 

@@ -11,6 +11,7 @@ import {
     particleTextureReferences,
 } from "./particle_textures.ts";
 import { checksum, Name, Struct } from "./qb.ts";
+import { renamedValue } from "./script_port.ts";
 
 test("a source game's particle texture is named after its game", () => {
     assert.equal(ownParticleTexture("THPS4", "particle_test02"), "thps4_particle_test02");
@@ -88,4 +89,16 @@ test("a picture is THUG2's: its header, its rows (flipped when asked), swizzled"
     // 4 x 2: the swizzled index of (x, y) is x0 y0 x1 -> stored 0 1 4 5 2 3 6 7
     const wide = Buffer.from(Array.from({ length: 32 }, (_, i) => i >> 2));
     assert.deepEqual(at(particlePicture(4, 2, wide)), [0, 1, 4, 5, 2, 3, 6, 7]);
+});
+
+test("a brought global's names renamed, its keys kept (script_port renamedValue)", () => {
+    const renames = new Map([[checksum("particle_test02"), checksum("thug1_particle_test02")]]);
+    const v = new Struct([
+        [new Name(checksum("texture")), new Name(checksum("particle_test02"))],
+        [new Name(checksum("particle_test02")), [new Name(checksum("particle_test02")), 3]],
+    ]);
+    const out = renamedValue(v, renames) as Struct;
+    assert.equal((out.entries[0]![1] as Name).value, checksum("thug1_particle_test02"));
+    assert.equal(out.entries[1]![0]!.value, checksum("particle_test02"));
+    assert.equal(((out.entries[1]![1] as unknown[])[0] as Name).value, checksum("thug1_particle_test02"));
 });

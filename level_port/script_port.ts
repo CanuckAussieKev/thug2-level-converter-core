@@ -3584,16 +3584,23 @@ export class Translator {
         return lines.join("\n") + (lines.length ? "\n" : "");
     }
 
-    // A global's value with the renames made to its names (keys stay: a key names a parameter, not a thing).
+    // A global's value with the renames made to its names (renamedValue).
     renamedValue(v: qb.QbValue): qb.QbValue {
-        if (v instanceof qb.Name) {
-            const to = this.renames.get(v.value);
-            return to === undefined ? v : new qb.Name(to);
-        }
-        if (v instanceof qb.Struct) return new qb.Struct(v.entries.map(([k, x]) => [k, this.renamedValue(x)]));
-        if (Array.isArray(v)) return v.map((x) => this.renamedValue(x));
-        return v;
+        return renamedValue(v, this.renames);
     }
+}
+
+// (round OWNPARTICLES) A value with renames (by checksum) made to the names it holds - keys stay: a key names a
+// parameter, not a thing. What the translator does to the globals it brings, for a caller that brings a source's
+// globals itself (the content pipeline's career layers).
+export function renamedValue(v: qb.QbValue, renames: ReadonlyMap<number, number>): qb.QbValue {
+    if (v instanceof qb.Name) {
+        const to = renames.get(v.value);
+        return to === undefined ? v : new qb.Name(to);
+    }
+    if (v instanceof qb.Struct) return new qb.Struct(v.entries.map(([k, x]) => [k, renamedValue(x, renames)]));
+    if (Array.isArray(v)) return v.map((x) => renamedValue(x, renames));
+    return v;
 }
 
 function hasLocal(value: qb.QbValue): boolean {

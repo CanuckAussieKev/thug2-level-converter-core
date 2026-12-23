@@ -185,6 +185,8 @@ export interface Refs {
     names: number[];
     prefixes: [string, string][]; // [text, key]
     maybe: string[];
+    // (round TWIN7) the whole format texts of its built names (FormatText ChecksumName=...): builtNamePattern
+    built: string[];
 }
 
 // (a branch another level takes: `if <command> <name>` where `skip(command, name)` - THPS3's `if CareerLevelIs
@@ -195,14 +197,18 @@ const ELSES = new Set([0x26, 0x27, 0x48]);
 const ENDIF = 0x28;
 
 export function bodyRefs(body: readonly TokLike[], names: ReadonlyMap<number, string>, skipBranch?: BranchSkip): Refs {
-    const out: Refs = { names: [], prefixes: [], maybe: [] };
+    const out: Refs = { names: [], prefixes: [], maybe: [], built: [] };
     let depth = 0;
     let skipping = -1; // (the depth of the branch being left out)
     let formatText = false;
     let checksumName = false;
     let formats: string[] = [];
     const endStatement = (): void => {
-        if (formatText && checksumName) for (const f of formats) out.maybe.push(constantPart(f));
+        if (formatText && checksumName)
+            for (const f of formats) {
+                out.maybe.push(constantPart(f));
+                out.built.push(f);
+            }
         formatText = false;
         checksumName = false;
         formats = [];
@@ -259,6 +265,14 @@ export function bodyRefs(body: readonly TokLike[], names: ReadonlyMap<number, st
     return out;
 }
 
+// (round TWIN7) The names a format text can build (FormatText ChecksumName=), case ignored as checksums ignore it: its
+// text with each %-field (a %-sign and the field's letter) any text - THUG1's car_begin_driving_run builds
+// "%l_KillVehicles" with l=<level_prefix> (GoalManager_GetLevelPrefix), New Jersey's NJ_KillVehicles.
+export function builtNamePattern(format: string): RegExp {
+    const parts = format.split(/%[A-Za-z0-9]/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    return new RegExp(`^${parts.join(".*")}$`, "i");
+}
+
 // A format text's part before its first %-field (FormatText's): what every name it builds starts with.
 export const constantPart = (format: string): string => format.split("%")[0]!.toLowerCase();
 
@@ -274,6 +288,7 @@ export function valueRefs(v: QbValue, names: ReadonlyMap<number, string>, out: R
         out.names.push(...r.names);
         out.prefixes.push(...r.prefixes);
         out.maybe.push(...r.maybe);
+        out.built.push(...r.built);
     } else if (v instanceof Struct) {
         for (const [key, x] of v.entries) {
             const keyText = key === null ? "" : (names.get(key.value) ?? "");
@@ -291,7 +306,7 @@ export function valueRefs(v: QbValue, names: ReadonlyMap<number, string>, out: R
     return out;
 }
 
-const emptyRefs = (): Refs => ({ names: [], prefixes: [], maybe: [] });
+const emptyRefs = (): Refs => ({ names: [], prefixes: [], maybe: [], built: [] });
 
 // A node's references: its fields' (not its own name, class or type), and its Links (indices: `links`).
 export function nodeRefs(n: NodeEntry, names: ReadonlyMap<number, string>): Refs & { links: number[] } {

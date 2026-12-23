@@ -2916,6 +2916,14 @@ export class Translator {
         return [...toks.slice(0, 2), ...kept];
     }
 
+    // (round TWIN7, D-50) Whether a `key=<global>` animation parameter naming one of the source game's own lists (its
+    // value a global THUG2 hasn't) is kept as it is: a port that knows who runs the statement and what each can play
+    // (THUG1's: its own people's animations) says yes when every one of them plays every animation the list names -
+    // the level then loads them. Here: no port knows, so the parameter goes (THUG2's scripts use their default).
+    animListKept(_key: number, _list: number): boolean {
+        return false;
+    }
+
     checkedAnims(toks: Tok[]): Tok[] {
         // (animCheck) the statement without its key=<the other game's anim list> parameters, or none when it names
         // an animation THUG2 doesn't load.
@@ -2935,6 +2943,14 @@ export class Translator {
                 // e.g. THPS6_human_unloadable, and playing an animation that isn't loaded crashes: 0x00482BA0 on a
                 // null, seen with THUG1 Hawaii's peds)
                 if (!this.thug2.startUpDefines(v) && !this.where.has(v)) {
+                    // (round TWIN7, D-50: a list of the source game's own, kept - and brought, argumentGlobals - where
+                    // the port knows every object running the statement plays each animation it names: animListKept)
+                    if (this.globals.has(v) && this.animListKept(t.name()!, v)) {
+                        this.note(`anim list kept: ${this.text(v)}`);
+                        out.push(t, toks[k + 1]!, toks[k + 2]!);
+                        k += 3;
+                        continue;
+                    }
                     this.note(
                         (this.globals.has(v) ? "anim list not in THUG2: " : "anim parameter dropped: ") + this.text(v),
                     );

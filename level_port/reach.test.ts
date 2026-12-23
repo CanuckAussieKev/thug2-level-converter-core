@@ -260,3 +260,16 @@ test("a gate takes THUG2's scripts archive either way it is there: packed, or an
         fs.rmSync(game, { recursive: true, force: true });
     }
 });
+
+// (round TWIN7) a name built at run time: FormatText ChecksumName's whole format text, and the names it can build
+test("bodyRefs: FormatText ChecksumName's whole format texts", () => {
+    const n = (text: string): TokLike => ({ t: 0x16, p: Buffer.from(new Uint32Array([checksum(text)]).buffer) });
+    const key: TokLike = { t: 0x07, p: new Uint8Array() };
+    const str = (text: string): TokLike => ({ t: 0x1b, p: Buffer.from(`${text}\0`, "latin1") });
+    const r = bodyRefs(
+        [n("FormatText"), n("ChecksumName"), key, n("ReadyLevelScript"), str("%l_KillVehicles")],
+        new Map(),
+    );
+    assert.deepEqual(r.built, ["%l_KillVehicles"]);
+    assert.deepEqual(r.maybe, [""]);
+});

@@ -1656,3 +1656,80 @@ test("text: every string the translation writes in THUG2's writing - its scripts
     const plain = new sp.Translator([], fakeThug2(), () => true, [], [], new Map(), {});
     assert.ok(plain.textTok(str("hi")).p.equals(str("hi").p));
 });
+
+test("a trick handed on by name is the source's, its animations the source skater's under trickClip's names (round T3TUT3)", () => {
+    // (THPS3's tutorials: `SpawnSkaterScript Remap_Trickslot Params={Slot=SpAir_L_R_Circle Trick=Trick_ChristAir}` -
+    // THUG2's Trick_ChristAir is an array of extra grabs, THPS3's a GrabTrick)
+    const struct = (...entries: [string | null, qb.QbValue][]): qb.Struct =>
+        new qb.Struct(entries.map(([k, v]) => [k === null ? null : new qb.Name(checksum(k)), v]));
+    const christ = struct(
+        ["Scr", new qb.Name(checksum("GrabTrick"))],
+        [
+            "Params",
+            struct(
+                ["name", "Christ Air"],
+                ["Anim", new qb.Name(checksum("ChristAir_Init"))],
+                ["Idle", new qb.Name(checksum("ChristAir_Range"))],
+                [null, new qb.Name(checksum("IsSpecial"))],
+            ),
+        ],
+    );
+    const anims = [name("PlayAnim"), name("Anim"), tok(0x07), tok(0x2d), name("Idle"), tok(EOL)];
+    const src = Object.assign(Object.create(sp.Source.prototype) as sp.Source, {
+        label: "airtricks.qb",
+        names: new Map<number, string>(),
+        scripts: new Map<number, sp.Tok[]>([[checksum("GrabTrick"), anims]]),
+        globals: new Map<number, qb.QbValue>([[checksum("Trick_ChristAir"), christ]]),
+    });
+    const thug2 = Object.assign(fakeThug2(), {
+        globals: new Set<number>([checksum("Trick_ChristAir")]),
+        scripts: new Set<number>(),
+        globalValue: (n: number): string | undefined => (n === checksum("Trick_ChristAir") ? "[...]" : undefined),
+    });
+    const words = new Map(
+        ["Trick_ChristAir", "ChristAir_Init", "ChristAir_Range", "Trick", "Slot", "Params"].map((w) => [
+            checksum(w),
+            w,
+        ]),
+    );
+    const make = (trickClip?: (clip: string) => string): sp.Translator =>
+        new sp.Translator([src], thug2, () => true, [], [], new Map(words), {
+            scopeGlobals: "thps3",
+            ...(trickClip === undefined ? {} : { trickClip }),
+        });
+    const tr = make((clip) => `thps3_freeskate_${clip}`);
+    assert.equal(tr.isTrickGlobal(checksum("Trick_ChristAir")), true);
+    // `Params={Slot=SpAir_L_R_Circle Trick=Trick_ChristAir}`: the trick's name the game's own copy's
+    const items = sp.Translator.tokenItems([
+        name("SpawnSkaterScript"),
+        name("Remap_Trickslot"),
+        name("Params"),
+        tok(0x07),
+        tok(0x03),
+        name("Slot"),
+        tok(0x07),
+        name("SpAir_L_R_Circle"),
+        name("Trick"),
+        tok(0x07),
+        name("Trick_ChristAir"),
+        tok(0x04),
+        tok(EOL),
+    ]);
+    const scoped = checksum("thps3_global_Trick_ChristAir");
+    const named = (out: ReturnType<sp.Translator["scopeReferences"]>): number[] =>
+        out.flatMap((i) => (i.kind === "tok" && i.tok.t === 0x16 ? [i.tok.name()!] : []));
+    assert.ok(named(tr.scopeReferences(items)).includes(scoped));
+    // its definition: THPS3's, playing the clips under trickClip's names (each one listed)
+    const ns = tr.globalsNs();
+    assert.match(ns, /^thps3_global_Trick_ChristAir = \{\n/);
+    assert.match(ns, /=thps3_freeskate_ChristAir_Init\n {8}\S+=thps3_freeskate_ChristAir_Range\n/);
+    assert.deepEqual(
+        [...tr.trickClips],
+        [
+            ["ChristAir_Init", "thps3_freeskate_ChristAir_Init"],
+            ["ChristAir_Range", "thps3_freeskate_ChristAir_Range"],
+        ],
+    );
+    // (without trickClip - a career, whose trick set is the source's - the name stays)
+    assert.ok(!named(make().scopeReferences(items)).includes(scoped));
+});

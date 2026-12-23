@@ -1695,6 +1695,12 @@ export interface TranslatorOptions {
     // of the globals they bring (THPS3's font's button glyphs - its bytes 0xA1-0xAC... - as THUG2's button tags, the
     // THPS3 converter's buttonText). Without it the strings stay as the source has them.
     text?: (text: string) => string;
+    // (round T3TUT3) a trick of the source game's handed to a brought skater script by name (THPS3's tutorials:
+    // `SpawnSkaterScript Remap_Trickslot Params={Slot=SpAir_L_R_Circle Trick=Trick_ChristAir}`) is the source's trick -
+    // its global under the game's own name (scopeGlobals) - and plays the source skater's animations: the name each is
+    // loaded under on THUG2's skater (the content pipeline retargets them: the clips `trickClips` lists). Without it a
+    // trick handed on by name stays the name THUG2 reads (a career: its trick set is the source's while it runs).
+    trickClip?: (clip: string) => string;
 }
 
 // THUG2's commands that take the running script's object as the skater without checking it: kept only where the skater
@@ -1818,6 +1824,9 @@ export class Translator {
     // (round ENGINEPARTICLES) the renames' particle textures, renamed in a string given as a texture too
     readonly textureStrings: Map<string, string>;
     readonly sourceText: ((text: string) => string) | null; // (round T3TUT3) TranslatorOptions.text
+    readonly trickClip: ((clip: string) => string) | null; // (round T3TUT3) TranslatorOptions.trickClip
+    // (round T3TUT3) the source skater's clips the brought tricks play: {the source's name: the name loaded under}
+    readonly trickClips = new Map<string, string>();
     private readonly textureNames: Set<number>;
     readonly scopeGame: string | null;
     private scopeMemo = new Map<number, number | null>();
@@ -1902,6 +1911,7 @@ export class Translator {
         this.renames = new Map(Object.entries(allRenames).map(([a, b]) => [checksum(a), checksum(b)]));
         this.textureStrings = particleTextureStrings(options.renames);
         this.sourceText = options.text ?? null;
+        this.trickClip = options.trickClip ?? null;
         this.textureNames = new Set([...this.textureStrings.keys()].map((n) => checksum(n)));
         const setDefault = (text: string): void => {
             if (!this.names.has(checksum(text))) this.names.set(checksum(text), text);
@@ -2186,6 +2196,34 @@ export class Translator {
             this.shadowed.set(v, "global");
     }
 
+    // (round T3TUT3) Whether the source's global `name` is a trick: a structure whose Params say what it is and whose
+    // Scr / Scripts / Template says what runs (the content pipeline's trick shape - career_tricks.ts).
+    isTrickGlobal(name: number): boolean {
+        const value = this.globals.get(name);
+        return value instanceof qb.Struct && isTrick(value);
+    }
+
+    // (round T3TUT3) A brought trick's value with its animations - the values under animation keys in its Params - the
+    // names trickClip loads them under (each one noted in trickClips).
+    trickClipsValue(value: qb.QbValue): qb.QbValue {
+        if (this.trickClip === null || !(value instanceof qb.Struct) || !isTrick(value)) return value;
+        const keys = this.animationKeys();
+        const params = (v: qb.QbValue): qb.QbValue => {
+            if (!(v instanceof qb.Struct)) return v;
+            return new qb.Struct(
+                v.entries.map(([k, x]) => {
+                    if (k === null || !keys.has(k.value) || !(x instanceof qb.Name)) return [k, x];
+                    const source = this.text(x.value);
+                    const ours = this.trickClip!(source);
+                    this.trickClips.set(source, ours);
+                    this.names.set(checksum(ours), ours);
+                    return [k, new qb.Name(checksum(ours))];
+                }),
+            );
+        };
+        return new qb.Struct(value.entries.map(([k, x]) => [k, k?.value === TRICK_PARAMS ? params(x) : x]));
+    }
+
     // The references to scoped globals in a script's items renamed, each one a used global (declared by globalsNs). A
     // bare name is a global's value only in an expression (parse_expression: an `if` condition, parentheses, the
     // right side of `change name =` / `name =`), where it is not a command's argument (after another name) nor a
@@ -2229,7 +2267,9 @@ export class Translator {
                 const scoped = this.scopeOf(name);
                 const expression = inIf || rightSide || depth > 0;
                 const argument = before?.t === 0x16 || before?.t === 0x2d || before?.t === 0x42 || next?.t === 0x42;
-                if (scoped !== null && (key || (expression && !argument))) {
+                // (round T3TUT3: a trick handed on by name - `Trick=Trick_ChristAir` - is the source's: trickClip)
+                const handed = this.trickClip !== null && before?.t === 0x07 && !assignment && this.isTrickGlobal(name);
+                if (scoped !== null && (key || handed || (expression && !argument))) {
                     this.usedGlobals.add(name);
                     out[k] = { ...item, tok: nameTok(scoped, tok.i) };
                 }
@@ -2765,6 +2805,18 @@ export class Translator {
                 // (round PUSHPED, D-108: a state of the source game's skater files THUG2's skater lacks - the career's
                 // skater layer's, by name, or brought along as the skater's state: skaterGotoRewrite's comment)
                 if (this.skaterLayer) continue;
+                this.skaterStates.add(value.name()!);
+            } else if (
+                text === "spawnskaterscript" &&
+                runner === SKATER &&
+                !this.skaterLayer &&
+                this.isThps3Script(value.name()!) &&
+                this.inSkaterFile(value.name()!)
+            ) {
+                // (round T3TUT3) a script of the source game's skater files THUG2 hasn't, spawned on the skater (THPS3's
+                // tutorials: `SpawnSkaterScript Remap_Trickslot Params={...}`, protricks.qb) is brought along as the
+                // skater's states are - run by the skater, as the source's ran it. Before, the statement was left out
+                // ("script not available"). (The career's skater layer has its game's skater scripts by name.)
                 this.skaterStates.add(value.name()!);
             } else if (
                 text === "makeskatergoto" &&
@@ -3787,8 +3839,10 @@ export class Translator {
             try {
                 // (round OWNPARTICLES: the renames reach the globals' names too - a particle structure's Texture, THAW's
                 // particle_data.qb, names its game's own texture: particle_textures.ts)
+                // (round T3TUT3: a brought trick of the source's plays its skater's animations - trickClipsValue)
+                const made = scoped !== null ? this.trickClipsValue(v) : v;
                 lines.push(
-                    `${qb.nameText(scoped ?? value, this.names)} = ${qb.toNs(this.renamedValue(v), this.names)}`,
+                    `${qb.nameText(scoped ?? value, this.names)} = ${qb.toNs(this.renamedValue(made), this.names)}`,
                 );
             } catch (e) {
                 if (e instanceof TypeError) continue;
@@ -3870,6 +3924,14 @@ export function textValue(v: qb.QbValue, text: (text: string) => string): qb.QbV
     if (v instanceof qb.Struct) return new qb.Struct(v.entries.map(([k, x]) => [k, textValue(x, text)]));
     if (Array.isArray(v)) return v.map((x) => textValue(x, text));
     return v;
+}
+
+// (round T3TUT3) A trick structure (Translator.isTrickGlobal).
+const TRICK_PARAMS = checksum("Params");
+const TRICK_RUNS = ["Scr", "Scripts", "Template"].map(checksum);
+function isTrick(value: qb.Struct): boolean {
+    const keys = new Set(value.entries.map(([k]) => k?.value));
+    return keys.has(TRICK_PARAMS) && TRICK_RUNS.some((k) => keys.has(k));
 }
 
 function hasLocal(value: qb.QbValue): boolean {

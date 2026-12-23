@@ -156,6 +156,10 @@
       "types": "./level_port/level_pause.ts",
       "default": "./level_port/level_pause.js"
     },
+    "./level_port/trick_clips.ts": {
+      "types": "./level_port/trick_clips.ts",
+      "default": "./level_port/trick_clips.js"
+    },
     "./level_port/ported_levels.ts": {
       "types": "./level_port/ported_levels.ts",
       "default": "./level_port/ported_levels.js"

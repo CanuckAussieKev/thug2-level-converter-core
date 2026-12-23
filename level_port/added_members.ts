@@ -32,4 +32,8 @@ export const ADDED_MEMBERS: readonly (readonly [string, readonly string[]])[] = 
     ["Obj_SetObjectException", ["object"]],
     ["Obj_ClearObjectException", ["object"]],
     ["Obj_ClearObjectExceptions", ["object"]],
+    // (round T3TUT3) THPS3's SetSlotTrick: a slot of the skater's trick mappings given a trick structure by name (the
+    // decomp's src/game/rider/trick_member_functions.cpp; THPS3.exe's skater member 0x004AEAE0, the case at 0x004B0D19).
+    // THUG2's SetSlotTrick maps a slot to a created trick's index; the THPS3 converter writes this one for THPS3's.
+    ["PortedSetSlotTrick", ["trick"]],
 ];

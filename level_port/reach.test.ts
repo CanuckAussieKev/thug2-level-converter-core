@@ -12,6 +12,7 @@ import {
     compare,
     type Definition,
     gate,
+    listKept,
     nodeEntries,
     type Side,
     type TokLike,
@@ -143,6 +144,50 @@ test("the walk reaches by name, link, field, prefix and the engine's classes; th
         gate(c.findings, { entries: allow.entries.map((e) => ({ ...e, reason: "by design" })) }, ["lvl"]).length,
         4,
     );
+});
+
+// (round TRIGGERONLY) a list the source keeps and never runs (THPS3 / THPS4 / THUG1's TriggerScripts): not an entry
+// point - what only it names is a leftover; one the port doesn't define is still a finding
+test("kept definitions: leftovers when brought, findings when not; never walked from", () => {
+    const nodes = [
+        { name: "Start", cls: "Restart", trigger: "StartScript" },
+        { name: "Box01", cls: "GameObject", trigger: "BoxScript" },
+        { name: "Box02", cls: "GameObject", trigger: "Box2Script" },
+    ];
+    const scripts = { StartScript: "wait", BoxScript: "create Box02", Box2Script: "wait" };
+    const source = side("src", scripts, nodes, []);
+    const list = ["StartScript", "BoxScript", "Box2Script"].map((t) => new Name(checksum(t)));
+    const LIST = checksum("TriggerScripts");
+    source.kept = listKept(new Map([[LIST, list]]), [{ key: LIST, why: "the list" }]);
+    assert.equal(source.kept.size, 4); // (the list and its three names)
+    source.defs.set(LIST, { kind: "global", file: "src.qb", value: list });
+    source.names.set(LIST, "TriggerScripts");
+    const s = walk(source);
+    assert.ok(s.defs.has(checksum("StartScript"))); // (its node is the engine's)
+    assert.ok(!s.defs.has(checksum("BoxScript")) && !s.defs.has(checksum("Box2Script"))); // (kept, not walked)
+    assert.ok(![...s.nodes.keys()].some((i) => source.nodes[i]!.name === "Box02")); // (BoxScript's create)
+    const port = side("port", { StartScript: "wait", BoxScript: "create Box02" }, nodes, []);
+    const c = compare(
+        s,
+        [walk(port)],
+        (t) => [t],
+        (d) => d.file === "src.qb",
+    );
+    assert.deepEqual(c.findings.map((f) => `${f.kind} ${f.name} ${f.why} ${f.kept === true}`).sort(), [
+        "lost global TriggerScripts the list true",
+        "lost script Box2Script the list true",
+    ]);
+    assert.deepEqual(
+        c.leftovers.filter((l) => l.kind === "script").map((l) => `${l.name} ${l.note}`),
+        ["BoxScript the list"],
+    );
+    // (a script mentioning the list - THUG2's load_level frees it, CleanUpAndRemoveSymbol TriggerScripts - reaches the
+    // list, not its names)
+    const freeing = side("port", { StartScript: "CleanUpAndRemoveSymbol TriggerScripts" }, nodes, []);
+    freeing.defs.set(LIST, { kind: "global", file: "port.qb", value: list });
+    freeing.kept = source.kept;
+    const f = walk(freeing);
+    assert.ok(f.defs.has(LIST) && !f.defs.has(checksum("BoxScript")));
 });
 
 // (round REACH-T1SCRIPTS) a gap's GapID is an id, not a mention of a script of that name

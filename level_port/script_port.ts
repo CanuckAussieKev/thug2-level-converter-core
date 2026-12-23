@@ -74,6 +74,9 @@ export type Context =
     | typeof ANY_OBJECT;
 const CONTEXTS: Context[] = [OBJECT, SKATER, NONE, PED, VEHICLE, BOUNCY, ANY_OBJECT];
 
+// (round TRIGGERONLY) A source level's list of every TriggerScript its node array names - Translator.keptRoots
+export const TRIGGER_SCRIPTS = qb.checksum("TriggerScripts");
+
 // What each context's objects have: the names of THUG2's components (level_port/thug2_members.ts, generated
 // from the exe by tools/extract_members.ts) and two names of the objects themselves - "object" (every object: CObject's
 // own members, Die, Obj_GetId... and the table 0x57525413) and "skater" (the skater object, CSkater's
@@ -1789,6 +1792,14 @@ export class Translator {
     readonly contexts = new Map<number, Set<Context>>(); // script -> its contexts
     leftOut = new Map<string, number>(); // reason -> count
     usedGlobals = new Set<number>();
+    // (round TRIGGERONLY) the list globals the source keeps, which globalsNs writes whatever uses them - keptRoots
+    readonly keptLists = new Set<number>();
+    // (while run brings the kept scripts: the scripts the roots brought)
+    private reachedByRoots: Set<number> | null = null;
+    // (the contexts the kept scripts' pass added - taken off when run runs again)
+    private readonly keptContexts = new Map<number, Set<Context>>();
+    // (round TRIGGERONLY) the scripts only the kept pass brought: brought, never run (runContexts leaves them out)
+    readonly keptOnly = new Set<number>();
     // (round STARTNAMES) the used globals globalsNs left to the game's start-up files (Thug2.startUpDefines): for the
     // report
     readonly startUpKept = new Set<number>();
@@ -2508,6 +2519,7 @@ export class Translator {
             return this.thug2ScriptOk(name, [context]);
         }
         if (!this.canBring(name)) return false;
+        if (this.reachedByRoots?.has(name)) return true; // (brought for the roots: a kept script's call adds no context)
         let have = this.contexts.get(name);
         if (have === undefined) {
             have = new Set();
@@ -2516,6 +2528,11 @@ export class Translator {
         if (!have.has(context)) {
             have.add(context);
             this.todo.push(name);
+            if (this.reachedByRoots !== null) {
+                const added = this.keptContexts.get(name) ?? new Set<Context>();
+                added.add(context);
+                this.keptContexts.set(name, added);
+            }
         }
         return true;
     }
@@ -3179,14 +3196,35 @@ export class Translator {
 
     // -- whole scripts --
 
-    run(roots: Iterable<[number, Context]>): Map<number, Buffer> {
+    run(roots: Iterable<[number, Context]>, kept: Iterable<[number, Context]> = []): Map<number, Buffer> {
         // roots: (script, context) - the node scripts. Finds every script to bring along and its contexts.
+        // kept: (round TRIGGERONLY) the scripts the source keeps and never runs (keptRoots) - brought after the roots'
+        // scripts, never adding a context to one of those (a context more takes members off a script that runs:
+        // translate keeps a member only when every context has it)
         this.todo = [];
+        this.reachedByRoots = null;
+        // (a run again - THUG1's, to a fixed point: the kept scripts' contexts are made again after the roots')
+        for (const [name, added] of this.keptContexts) {
+            const have = this.contexts.get(name);
+            if (have === undefined) continue;
+            for (const c of added) have.delete(c);
+            if (!have.size) this.contexts.delete(name);
+        }
+        this.keptContexts.clear();
         for (const [name, context] of roots) this.require(name, context);
         while (this.todo.length) {
             const name = this.todo.pop()!;
             this.translate(name, true);
         }
+        this.reachedByRoots = new Set(this.contexts.keys());
+        for (const [name, context] of kept) if (!this.reachedByRoots.has(name)) this.require(name, context);
+        while (this.todo.length) {
+            const name = this.todo.pop()!;
+            this.translate(name, true);
+        }
+        this.keptOnly.clear();
+        for (const name of this.contexts.keys()) if (!this.reachedByRoots.has(name)) this.keptOnly.add(name);
+        this.reachedByRoots = null;
         this.leftOut = new Map();
         this.usedGlobals = new Set();
         const out = new Map<number, Buffer>();
@@ -3660,10 +3698,40 @@ export class Translator {
         return Buffer.concat(out);
     }
 
+    // (round TRIGGERONLY) A list global the source keeps - a level's TriggerScripts, every TriggerScript of its node
+    // array - brought whole, run or not (a port drops nothing): the list written by globalsNs, and the roots of every
+    // script in it (run's `kept`), in its node's context (`contexts`: the made nodes' triggers) or any object's. The
+    // source engines run none of the list (THPS3's only unloads the scripts by it at a level change, THPS4's and
+    // THUG1's never read it - the converters' reach audits, TRIGGER_SCRIPTS), so the scripts nothing else reaches are
+    // brought and never run, as there. No global of the name: no roots.
+    // `elsewhere`: the scripts the level writes by other means (a car's own trigger script, peds_cars): not brought
+    // here - a second definition would take the place of that one.
+    keptRoots(
+        list: number,
+        contexts: ReadonlyMap<number, Context> = new Map(),
+        elsewhere: ReadonlySet<number> = new Set(),
+    ): [number, Context][] {
+        const value = this.globals.get(list);
+        if (!Array.isArray(value)) return [];
+        this.keptLists.add(list);
+        const out: [number, Context][] = [];
+        for (const v of value) {
+            if (!(v instanceof qb.Name) || elsewhere.has(v.value) || !this.canBring(v.value)) continue;
+            out.push([v.value, contexts.get(v.value) ?? ANY_OBJECT]);
+        }
+        return out;
+    }
+
+    // (round TRIGGERONLY) Who runs each brought script: `contexts` without the scripts only the kept pass brought
+    // (keptOnly) - what a career translating the level's scripts again "in the contexts the level runs them in" reads.
+    runContexts(): Map<number, ReadonlySet<Context>> {
+        return new Map([...this.contexts].filter(([name]) => !this.keptOnly.has(name)));
+    }
+
     globalsNs(): string {
         // The THPS3 globals the scripts use (THUG2 hasn't them), as NeverScript text.
         const lines: string[] = [];
-        for (const value of sortedNumbers(this.usedGlobals)) {
+        for (const value of sortedNumbers(new Set([...this.usedGlobals, ...this.keptLists]))) {
             const v = this.globals.get(value)!;
             if (hasLocal(v)) {
                 // (NeverScript doesn't read 'local strings': THPS4's trick structures' names)

@@ -1529,3 +1529,61 @@ test("command: a statement with a `=` where a value should be is left out - the 
     assert.equal(tr.command(empty, new Set([sp.NONE]), false), null);
     assert.ok([...tr.leftOut.keys()].some((r) => r.includes('"=" where a value should be')));
 });
+
+// (round TRIGGERONLY) A kept list (a level's TriggerScripts): its scripts brought after the roots', in their nodes'
+// contexts, never adding one to a script the roots brought; the list itself written; a run again makes them again
+test("keptRoots: the list's scripts brought, a root's script left its own contexts, the list written", () => {
+    const body = (...calls: string[]): sp.Tok[] => [tok(EOL), ...calls.flatMap((c) => [name(c), tok(EOL)])];
+    const LIST = sp.TRIGGER_SCRIPTS;
+    const src = Object.assign(Object.create(sp.Source.prototype) as sp.Source, {
+        label: "lvl.qb",
+        names: new Map<number, string>(),
+        scripts: new Map<number, sp.Tok[]>([
+            [checksum("RootScript"), body("Shared")],
+            [checksum("KeptScript"), body("Shared", "KeptOnly")],
+            [checksum("KeptOnly"), body()],
+            [checksum("Shared"), body()],
+        ]),
+        globals: new Map<number, qb.QbValue>([
+            [LIST, [new qb.Name(checksum("RootScript")), new qb.Name(checksum("KeptScript"))]],
+        ]),
+    });
+    const thug2 = Object.assign(fakeThug2(), {
+        cfuncs: new Set<number>(),
+        members: new Set<number>(),
+        tableMembers: new Set<number>(),
+        scripts: new Set<number>(),
+        globals: new Set<number>(),
+        uses: new Map(),
+        needs: new Map(),
+        scriptNeeds: () => new Set<string>(),
+    });
+    const names = new Map<number, string>(
+        ["RootScript", "KeptScript", "KeptOnly", "Shared", "TriggerScripts"].map((n) => [checksum(n), n]),
+    );
+    const tr = new sp.Translator([src], thug2, () => true, [], [], names, {});
+    const kept = tr.keptRoots(LIST, new Map([[checksum("KeptScript"), sp.PED]]));
+    assert.deepEqual(kept, [
+        [checksum("RootScript"), sp.ANY_OBJECT],
+        [checksum("KeptScript"), sp.PED],
+    ]);
+    const check = (): void => {
+        const out = tr.run([[checksum("RootScript"), sp.SKATER]], kept);
+        assert.deepEqual(
+            [...out.keys()].sort(),
+            ["RootScript", "KeptScript", "KeptOnly", "Shared"].map(checksum).sort(),
+        );
+        assert.deepEqual([...tr.contexts.get(checksum("Shared"))!], [sp.SKATER]); // (not the kept script's ped)
+        assert.deepEqual([...tr.contexts.get(checksum("RootScript"))!], [sp.SKATER]);
+        assert.deepEqual([...tr.contexts.get(checksum("KeptOnly"))!], [sp.PED]);
+        assert.deepEqual([...tr.keptOnly].sort(), ["KeptScript", "KeptOnly"].map(checksum).sort());
+        assert.deepEqual([...tr.runContexts().keys()].sort(), ["RootScript", "Shared"].map(checksum).sort());
+    };
+    check();
+    check(); // (run again: the kept scripts' contexts made again, none left over)
+    assert.match(tr.globalsNs(), /^TriggerScripts = \[/m);
+    // (a script the level writes by other means - a car's own: not brought again)
+    assert.deepEqual(tr.keptRoots(LIST, new Map(), new Set([checksum("KeptScript")])), [
+        [checksum("RootScript"), sp.ANY_OBJECT],
+    ]);
+});

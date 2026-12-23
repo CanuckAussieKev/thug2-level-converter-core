@@ -33,6 +33,7 @@ import {
     gate,
     type Leftover,
     leftoversTsv,
+    listKept,
     type NodeEntry,
     nodeEntries,
     type Root,
@@ -252,6 +253,9 @@ export interface PortOptions {
     thug2: string; // THUG2's game folder (its qb_scripts.prx: the host's definitions)
     career?: string; // the career's id (careers/<id>.json)
     engine?: Root[]; // the scripts THUG2's engine starts (engineStartedScripts)
+    // (round TRIGGERONLY) the source's kept lists (SourceOptions.keptLists): the port's copy kept the same - reached, its
+    // names not followed
+    keptLists?: readonly Root[];
 }
 
 // The port's sides of a level: its free skate and, when it has a career .qb, its career.
@@ -304,6 +308,7 @@ export function portSides(o: PortOptions): Side[] {
             entries: roots,
             engineNode,
             rule,
+            ...(o.keptLists?.length ? { kept: listKept(d.globals, o.keptLists) } : {}),
         };
     };
     return fs.existsSync(careerQb) ? [make(false), make(true)] : [make(false)];
@@ -327,6 +332,8 @@ export interface SourceOptions {
     thug2?: string;
     own?: (label: string) => boolean;
     skipBranch?: BranchSkip;
+    // (round TRIGGERONLY) list globals whose names the source's engine keeps and never runs (Side.kept - listKept)
+    keptLists?: readonly Root[];
 }
 
 // A source game's side of a level.
@@ -343,6 +350,7 @@ export function sourceSide(o: SourceOptions): Side {
         engineNode,
         rule: o.rule,
         ...(o.skipBranch !== undefined ? { skipBranch: o.skipBranch } : {}),
+        ...(o.keptLists?.length ? { kept: listKept(d.globals, o.keptLists) } : {}),
         ...(o.thug2 !== undefined
             ? {
                   stop: (k: number, def: Definition): boolean =>

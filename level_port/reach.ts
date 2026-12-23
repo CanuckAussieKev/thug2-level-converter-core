@@ -74,6 +74,11 @@ export interface Side {
     // files - the port runs THUG2's of them (the engine's level loading, tricks, menus, the goal system...): the
     // boundary is listed ("thug2 stands in"), what the source's body reaches beyond it is not THUG2's port's to keep
     stop?: (key: number, d: Definition) => boolean;
+    // (round TRIGGERONLY) definitions the source's engine keeps but never runs - a list global it reads only to unload
+    // or not at all (THPS3 / THPS4 / THUG1's TriggerScripts: listKept) and the names in it -> why. Not entry points:
+    // reached by nothing else they are the source's leftovers; but a port drops nothing, so one the port doesn't
+    // define is a finding (`kept`)
+    kept?: ReadonlyMap<number, string>;
 }
 
 export interface PrefixUse {
@@ -356,6 +361,9 @@ export function walk(side: Side): Reach {
             if (r.defs.has(k)) return;
             r.defs.set(k, why);
             if (side.stop?.(k, own)) return;
+            // (round TRIGGERONLY: a kept list mentioned is no run of its names - THUG2's load_level frees a level's
+            // TriggerScripts list, `CleanUpAndRemoveSymbol TriggerScripts`, which named every script of it reached)
+            if (own.kind === "global" && side.kept?.has(k)) return;
             todo.push(() => reachDef(k, own));
             return;
         }
@@ -430,6 +438,7 @@ export interface Finding {
     // each - "lost", "unreached" or "reached" (the first's)
     owner?: { cls: string; port: "lost" | "unreached" | "reached" };
     constant?: boolean; // a global whose value is a number (a flag's or a setting's value)
+    kept?: boolean; // (a definition the source keeps and never runs - Side.kept -, the port lacks: `why` says by what)
     mechanism: string; // (the converter's classify fills it)
 }
 
@@ -440,6 +449,21 @@ export interface Leftover {
     name: string;
     what: string;
     maybe: boolean;
+    note?: string; // (a kept definition's: what keeps it - Side.kept)
+}
+
+// The source's kept definitions (Side.kept) from list globals - each a global whose value is a list of names the
+// source's engine keeps and never runs: the global itself and every name in it, with the list's why.
+export function listKept(globals: ReadonlyMap<number, QbValue>, lists: readonly Root[]): Map<number, string> {
+    const out = new Map<number, string>();
+    for (const l of lists) {
+        const value = globals.get(l.key);
+        if (value === undefined) continue;
+        out.set(l.key, l.why);
+        if (!Array.isArray(value)) continue;
+        for (const v of value) if (v instanceof Name && !out.has(v.value)) out.set(v.value, l.why);
+    }
+    return out;
 }
 
 // How a source name may be spelt in the port (the converter's renames: THPS4's `thps4_<x>` career copies, scoped
@@ -548,6 +572,30 @@ export function compare(
         const why = source.defs.get(k);
         const name = nameText(src.names, k);
         if (why === undefined) {
+            // (round TRIGGERONLY: kept, never run - a leftover of the source the port still brings; not brought, a finding)
+            const kept = src.kept?.get(k);
+            if (kept !== undefined) {
+                const ks = candidates(k);
+                const brought = ports.some((r) =>
+                    ks.some((c) => r.side.defs.has(c) || r.side.layer?.(c) !== undefined),
+                );
+                if (brought) {
+                    const maybe = source.maybeDefs.has(k);
+                    leftovers.push({ level, kind: d.kind, name, what: d.file, maybe, note: kept });
+                } else {
+                    const f = finding(
+                        level,
+                        d.kind === "script" ? "lost script" : "lost global",
+                        name,
+                        d.file,
+                        kept,
+                        "absent",
+                    );
+                    f.kept = true;
+                    findings.push(f);
+                }
+                continue;
+            }
             if (own(d)) leftovers.push({ level, kind: d.kind, name, what: d.file, maybe: source.maybeDefs.has(k) });
             continue;
         }
@@ -636,7 +684,7 @@ function finding(level: string, kind: FindingKind, name: string, what: string, w
 // --- reports and the gate ---------------------------------------------------------------------------------------
 
 export const TSV_HEADER = ["level", "kind", "name", "what", "mechanism", "source reach", "port", "maybe"];
-export const LEFTOVER_HEADER = ["level", "kind", "name", "what", "maybe"];
+export const LEFTOVER_HEADER = ["level", "kind", "name", "what", "maybe", "kept by"];
 
 const cell = (s: string): string => s.replace(/[\t\r\n]+/g, " ");
 
@@ -648,7 +696,9 @@ export function findingsTsv(findings: readonly Finding[]): string {
 }
 
 export function leftoversTsv(leftovers: readonly Leftover[]): string {
-    const rows = leftovers.map((l) => [l.level, l.kind, l.name, l.what, l.maybe ? "maybe" : ""].map(cell).join("\t"));
+    const rows = leftovers.map((l) =>
+        [l.level, l.kind, l.name, l.what, l.maybe ? "maybe" : "", l.note ?? ""].map(cell).join("\t"),
+    );
     return `${[LEFTOVER_HEADER.join("\t"), ...rows].join("\n")}\n`;
 }
 
@@ -765,8 +815,7 @@ export function defaultMechanism(f: Finding, levelFile: (label: string) => boole
             if (f.constant) return `${file}: a number constant the port names nowhere (its value written in, or lost)`;
             if (f.owner !== undefined && f.owner.port !== "reached")
                 return `${file}: script of a ${f.owner.cls} node the port ${f.owner.port === "lost" ? "lacks" : "never reaches"}`;
-            if (/^global TriggerScripts$/.test(f.why) && f.owner === undefined)
-                return `${file}: in the TriggerScripts list only (no reached node runs it)`;
+            if (f.kept) return `${file}: kept by the source, never run there - not brought (${f.why})`;
             return `${file} ${f.kind === "lost script" ? "script" : "global"} not brought`;
         case "thug2 stands in":
             return `${file}: THUG2's definition runs instead`;
@@ -774,8 +823,6 @@ export function defaultMechanism(f: Finding, levelFile: (label: string) => boole
         case "unreached global":
             if (f.owner !== undefined && f.owner.port !== "reached")
                 return `${file}: script of a ${f.owner.cls} node the port ${f.owner.port === "lost" ? "lacks" : "never reaches"}`;
-            if (/^global TriggerScripts$/.test(f.why) && f.owner === undefined)
-                return `${file}: in the TriggerScripts list only (no reached node runs it)`;
             if (f.port.startsWith("in the career's source layer"))
                 return `${file}: in the career's source scripts, nothing in the port reaches it`;
             return `${file}: defined in the port, nothing reaches it`;
@@ -792,8 +839,8 @@ export function defaultReason(kind: FindingKind, mechanism: string, game: string
     const src = game.toUpperCase();
     if (/a number constant/.test(mechanism))
         return `GAP: the translation writes the constant's value in (check), or brings ${src}'s global`;
-    if (/TriggerScripts list only/.test(mechanism))
-        return `GAP: bring the trigger scripts ${src}'s TriggerScripts list keeps (or show their nodes are reached by nothing in ${src} either)`;
+    if (/kept by the source, never run there/.test(mechanism))
+        return `GAP: bring what ${src} keeps (a port drops nothing, run or not)`;
     if (/script of a (\S+) node the port lacks/.test(mechanism))
         return `GAP: port the ${/script of a (\S+) node/.exec(mechanism)![1]} nodes ${src} reaches, with their scripts`;
     if (/script of a (\S+) node the port never reaches/.test(mechanism))

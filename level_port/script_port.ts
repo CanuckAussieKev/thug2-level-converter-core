@@ -1691,6 +1691,10 @@ export interface TranslatorOptions {
     // file for both - THPS4's models' scripts, vehicle_models.ts MODEL_SCRIPTS): the states they send the skater to stay
     // by name (sourceStates), as the career's skater layer has them
     sharedLabels?: Iterable<string>;
+    // (round T3TUT3) the source game's text written as THUG2's: applied to every string of the translated scripts and
+    // of the globals they bring (THPS3's font's button glyphs - its bytes 0xA1-0xAC... - as THUG2's button tags, the
+    // THPS3 converter's buttonText). Without it the strings stay as the source has them.
+    text?: (text: string) => string;
 }
 
 // THUG2's commands that take the running script's object as the skater without checking it: kept only where the skater
@@ -1813,6 +1817,7 @@ export class Translator {
     readonly renames: Map<number, number>;
     // (round ENGINEPARTICLES) the renames' particle textures, renamed in a string given as a texture too
     readonly textureStrings: Map<string, string>;
+    readonly sourceText: ((text: string) => string) | null; // (round T3TUT3) TranslatorOptions.text
     private readonly textureNames: Set<number>;
     readonly scopeGame: string | null;
     private scopeMemo = new Map<number, number | null>();
@@ -1896,6 +1901,7 @@ export class Translator {
         };
         this.renames = new Map(Object.entries(allRenames).map(([a, b]) => [checksum(a), checksum(b)]));
         this.textureStrings = particleTextureStrings(options.renames);
+        this.sourceText = options.text ?? null;
         this.textureNames = new Set([...this.textureStrings.keys()].map((n) => checksum(n)));
         const setDefault = (text: string): void => {
             if (!this.names.has(checksum(text))) this.names.set(checksum(text), text);
@@ -3630,7 +3636,9 @@ export class Translator {
     }
 
     assemble(name: number, unscoped: readonly Item[]): Buffer {
-        const items = this.scopeReferences(unscoped);
+        const items = this.scopeReferences(unscoped).map((item) =>
+            item.kind === "tok" ? { ...item, tok: this.textTok(item.tok) } : item,
+        );
         const head = Buffer.concat([Buffer.from([0x23, 0x16]), pack("<I", name)]);
         const size: Record<string, number> = {
             if: 3,
@@ -3790,9 +3798,19 @@ export class Translator {
         return lines.join("\n") + (lines.length ? "\n" : "");
     }
 
-    // A global's value with the renames made to its names (renamedValue).
+    // A global's value with the renames made to its names (renamedValue) - and (round T3TUT3) its strings in THUG2's
+    // writing (TranslatorOptions.text).
     renamedValue(v: qb.QbValue): qb.QbValue {
-        return renamedValue(v, this.renames, this.textureStrings);
+        const renamed = renamedValue(v, this.renames, this.textureStrings);
+        return this.sourceText === null ? renamed : textValue(renamed, this.sourceText);
+    }
+
+    // (round T3TUT3) A string token in THUG2's writing (TranslatorOptions.text); any other token as it is.
+    textTok(tok: Tok): Tok {
+        if (this.sourceText === null || (tok.t !== 0x1b && tok.t !== 0x1c)) return tok;
+        const was = decodeLatin1(qb.rstripNul(tok.p));
+        const now = this.sourceText(was);
+        return now === was ? tok : new Tok(tok.t, Buffer.concat([encodeLatin1(now), Buffer.from([0])]), tok.i);
     }
 
     // A default-parameters token `k` given to a texture key (TEXTURE_STRING_KEYS) with the renames of a particle texture
@@ -3843,6 +3861,14 @@ export function renamedValue(
             ]),
         );
     if (Array.isArray(v)) return v.map((x) => renamedValue(x, renames, strings));
+    return v;
+}
+
+// (round T3TUT3) A value with its strings rewritten by `text` (TranslatorOptions.text).
+export function textValue(v: qb.QbValue, text: (text: string) => string): qb.QbValue {
+    if (typeof v === "string") return text(v);
+    if (v instanceof qb.Struct) return new qb.Struct(v.entries.map(([k, x]) => [k, textValue(x, text)]));
+    if (Array.isArray(v)) return v.map((x) => textValue(x, text));
     return v;
 }
 

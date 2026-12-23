@@ -1631,3 +1631,28 @@ test("keptRoots: the list's scripts brought, a root's script left its own contex
         [checksum("RootScript"), sp.ANY_OBJECT],
     ]);
 });
+
+test("text: every string the translation writes in THUG2's writing - its scripts' and its globals' (round T3TUT3)", () => {
+    const upper = (s: string): string => s.toUpperCase();
+    const tr = new sp.Translator([], fakeThug2(), () => true, [], [], new Map(), { text: upper });
+    const str = (s: string): sp.Tok => tok(0x1b, Buffer.concat([Buffer.from(s, "latin1"), Buffer.from([0])]));
+    const code = tr.assemble(checksum("Speak"), sp.Translator.tokenItems([name("Say"), str("hi there"), tok(EOL)]));
+    assert.ok(code.includes(Buffer.from("HI THERE\0", "latin1")));
+    assert.ok(!code.includes(Buffer.from("hi there", "latin1")));
+    // (names and numbers as they are; a structure's and an array's strings too)
+    assert.ok(tr.textTok(name("Say")).p.equals(name("Say").p));
+    const value = new qb.Struct([
+        [new qb.Name(checksum("text")), ["a", "b"]],
+        [null, 3],
+    ]);
+    assert.deepEqual(
+        tr.renamedValue(value),
+        new qb.Struct([
+            [new qb.Name(checksum("text")), ["A", "B"]],
+            [null, 3],
+        ]),
+    );
+    // (without it the strings stay)
+    const plain = new sp.Translator([], fakeThug2(), () => true, [], [], new Map(), {});
+    assert.ok(plain.textTok(str("hi")).p.equals(str("hi").p));
+});

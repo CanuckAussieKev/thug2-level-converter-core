@@ -39,6 +39,7 @@ import { decodeLatin1, encodeLatin1, hex8 } from "../lib/text.ts";
 import { ADDED_MEMBERS } from "./added_members.ts";
 import { recordDrops } from "./drop_audit.ts";
 import { particleTextureStrings, renamedTextureString, TEXTURE_STRING_KEYS } from "./particle_textures.ts";
+import { type PlatformAnswers, platformConstants, platformRewrites } from "./platform_tests.ts";
 import { type LevelEntry, loadScriptName, structName } from "./ported_levels.ts";
 import * as prx from "./prx.ts";
 import * as qb from "./qb.ts";
@@ -904,8 +905,10 @@ function valueText(value: qb.QbValue): string {
 // A source game's own copy of a global the game and THUG2 both have (under one name): `<game>_global_<name>`. The
 // source's scripts read and change this one, never THUG2's (as per the original: each game had only its own).
 // (round CORE75) The script the engine runs at start-up (THUG2's, THPS4's startup.qb; THPS3's data has none), and the
-// engine's conditions at the retail PC build: a CD (retail) build, not the Bootstrap demo, not the demo, not a
-// console. What a source game's start-up script leaves its globals at on this path: Translator.startupValues.
+// engine's conditions at the retail PC build: a CD (retail) build, not the Bootstrap demo, not the demo. What a source
+// game's start-up script leaves its globals at on this path: Translator.startupValues. (round PLATFORMTESTS, D-157: the
+// platform tests are the source game's own PC answers - TranslatorOptions.platform, platform_tests.ts; they were
+// "not a console" here, but THPS4's and THUG1's IsXBOX answer true on PC, as THUG2's)
 const STARTUP_SCRIPT = "default_system_startup";
 const RETAIL_PATH = new Map<number, boolean>(
     Object.entries({
@@ -913,10 +916,6 @@ const RETAIL_PATH = new Map<number, boolean>(
         NotCD: false,
         Bootstrap: false,
         IsDemo: false,
-        IsPS2: false,
-        isXbox: false,
-        IsNgc: false,
-        IsGameCube: false,
     }).map(([name, holds]) => [checksum(name), holds]),
 );
 
@@ -1671,6 +1670,11 @@ export interface TranslatorOptions {
     // (round T4GOALS5) the source game's exception commands were its objects' members (OBJECT_EXCEPTION_RENAMES -
     // THPS3's, THPS4's)
     objectExceptions?: boolean;
+    // (round PLATFORMTESTS, D-157) the source game's PC answers to its platform tests (its converter's fact table): a
+    // test answered otherwise than THUG2's command of the name - or of a command THUG2 hasn't - is written as the
+    // answer (platform_tests.ts platformRewrites; `IsTrue 0|1`, `AddParams platform=<name>`), and the start-up walk
+    // decides them so. Without it the tests stay THUG2's commands (and the walk leaves them undecided).
+    platform?: PlatformAnswers;
     // (round NODROP) what this translation is, for the drop audit (drop_audit.ts): "free skate", "career", "model"...
     auditPart?: string;
     // sector name prefixes (any case) that must stay drawn: Invisible / Kill with a prefix= overlapping one are left
@@ -1729,6 +1733,8 @@ export class Translator {
     readonly objectStates: boolean;
     readonly full: boolean;
     readonly rewrites: ReadonlyMap<number, (toks: Tok[]) => Tok[] | null>;
+    // (round PLATFORMTESTS) the source's constant platform answers (TranslatorOptions.platform), for the start-up walk
+    readonly platformAnswers: ReadonlyMap<number, boolean>;
     readonly safe: Record<Context, Set<string>>;
     readonly byName: Record<Context, Set<string>>;
     readonly animCheck: boolean;
@@ -1823,7 +1829,6 @@ export class Translator {
         this.objects = new Map(options.objects ?? []);
         this.objectStates = [...this.objects.values()].some((v) => Array.isArray(v)); // THPS4's form
         this.full = options.full ?? false;
-        this.rewrites = options.rewrites ?? new Map();
         const components = options.components ?? {};
         const byName = options.byName ?? {};
         this.safe = Object.fromEntries(
@@ -1851,6 +1856,9 @@ export class Translator {
         for (const n of options.created?.names ?? []) this.created.add(n);
         for (const p of options.created?.prefixes ?? []) this.createdPrefixes.add(p.toLowerCase());
         this.names = names;
+        // (round PLATFORMTESTS: after the names - the rewrites name what they write)
+        this.platformAnswers = platformConstants(options.platform ?? {});
+        this.rewrites = new Map([...this.platformStatements(options.platform ?? {}), ...(options.rewrites ?? new Map())]);
         for (const s of sources) {
             for (const name of s.scripts.keys()) this.where.set(name, s);
             for (const [k, v] of s.globals) this.globals.set(k, v);
@@ -2051,7 +2059,7 @@ export class Translator {
         const head = rest[0]?.name();
         if (head === null || head === undefined) return null;
         let holds: boolean | null = null;
-        if (rest.length === 1) holds = RETAIL_PATH.get(head) ?? null;
+        if (rest.length === 1) holds = this.platformAnswers.get(head) ?? RETAIL_PATH.get(head) ?? null;
         else if (rest.length === 2 && head === checksum("IsTrue") && rest[1]!.t === 0x16) {
             const v = values.get(rest[1]!.name()!);
             holds = typeof v === "number" ? v !== 0 : null;
@@ -2345,6 +2353,15 @@ export class Translator {
         if (label !== undefined && this.sharedLabels.has(label)) return [...toks];
         if (!brought && statementCommand(toks) !== "makeskatergoto") return [...toks];
         const states = new Set(stateIndices(toks, true));
+        // (round PLATFORMTESTS, D-158) and in a brought state the script it calls (the statement's command a script of
+        // THUG2's name): the source's own where ownState brings it - THPS4's bails.qb BloodSmall / BloodTiny call
+        // `BloodOn <...>`, THPS4's own script of the name (THPS3's BloodOn was its engine's: no script, THUG2's stays)
+        if (brought) {
+            const head = toks.findIndex((t) => !EOL.includes(t.t));
+            const first = toks[head];
+            if (first?.t === 0x16 && toks[head + 1]?.t !== 0x07 && this.thug2.scripts.has(first.name()!))
+                states.add(head);
+        }
         return toks.map((t, k) => {
             if (!states.has(k)) return t;
             const port = this.ownState(t.name()!);
@@ -2546,7 +2563,8 @@ export class Translator {
             }
             return toks.map((_t, k) => this.renamedTok(toks, k));
         }
-        const name = first.name()!;
+        // (round PLATFORMTESTS: the command as now written - a rewrite's or sourceStates' head, D-157 / D-158)
+        const name = toks[0]!.t === 0x16 ? toks[0]!.name()! : first.name()!;
         const text = this.text(name).toLowerCase();
         if (toks.length > 1 && toks[1]!.t === 0x07) {
             // (`name = value`: sets a parameter of the running script; with `full` handled above)
@@ -3012,6 +3030,32 @@ export class Translator {
             }
         }
         return toks;
+    }
+
+    // (round PLATFORMTESTS, D-157) A statement calling one of the source's platform tests that THUG2 answers otherwise:
+    // the source's answer in its place - a test as `IsTrue 1` / `IsTrue 0` (its arguments, none in the games' scripts,
+    // dropped), GetPlatform as `AddParams platform=<name>`.
+    private platformStatements(answers: PlatformAnswers): Map<number, (toks: Tok[]) => Tok[] | null> {
+        const out = new Map<number, (toks: Tok[]) => Tok[] | null>();
+        for (const [command, answer] of platformRewrites(answers)) {
+            if (typeof answer === "boolean") {
+                const isTrue = checksum("IsTrue");
+                this.names.set(isTrue, "IsTrue");
+                out.set(command, (toks) => [nameTok(isTrue, toks[0]!.i), new Tok(0x17, pack("<i", answer ? 1 : 0), toks[0]!.i)]);
+            } else {
+                const add = checksum("AddParams");
+                const key = checksum("platform");
+                const value = checksum(answer.platform);
+                this.names.set(add, "AddParams");
+                this.names.set(key, "platform");
+                this.names.set(value, answer.platform);
+                out.set(command, (toks) => {
+                    const i = toks[0]!.i;
+                    return [nameTok(add, i), nameTok(key, i), new Tok(0x07, Buffer.alloc(0), i), nameTok(value, i)];
+                });
+            }
+        }
+        return out;
     }
 
     protected never(i: number): Tok[] {

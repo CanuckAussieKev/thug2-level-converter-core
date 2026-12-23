@@ -1173,6 +1173,15 @@ test("FREEANIMS2: a state a brought skater state goes to that THUG2 has differen
         ),
         [checksum("GotoRandomScript"), port, checksum("Baildone")],
     );
+    // (round PLATFORMTESTS, D-158) a call of a script in a brought state: the source's own where it differs (THPS4's
+    // BloodSmall calling `BloodOn <...>`), THUG2's where it's the same; not a `name = value`, not outside a brought state
+    assert.deepEqual(ids(tr.sourceStates([name("FlailHitWall"), tok(0x2c)], true)), [port]);
+    assert.deepEqual(ids(tr.sourceStates([name("Baildone")], true)), [checksum("Baildone")]);
+    assert.deepEqual(ids(tr.sourceStates([name("FlailHitWall"), tok(0x07), name("Baildone")], true)), [
+        checksum("FlailHitWall"),
+        checksum("Baildone"),
+    ]);
+    assert.deepEqual(ids(tr.sourceStates([name("FlailHitWall")], false)), [checksum("FlailHitWall")]);
     // elsewhere only MakeSkaterGoto's
     assert.deepEqual(ids(tr.sourceStates([name("goto"), name("FlailHitWall")], false)), [
         checksum("goto"),

@@ -108,6 +108,10 @@
       "types": "./level_port/particle_textures.ts",
       "default": "./level_port/particle_textures.js"
     },
+    "./level_port/platform_tests.ts": {
+      "types": "./level_port/platform_tests.ts",
+      "default": "./level_port/platform_tests.js"
+    },
     "./level_port/ped_ai.ts": {
       "types": "./level_port/ped_ai.ts",
       "default": "./level_port/ped_ai.js"

@@ -1272,7 +1272,10 @@ export const CFUNC_NAMES: readonly string[] = [
 // calls with the same parameters (THUG.exe 0x00521290 / 0x00521520 / 0x00521590). IntroScriptFinished (round T3TUT4):
 // THPS3's (0x00422BA0 -> 0x00437C10) - whether the level's intro script has ended; the engine runs none (the game flows'
 // SpawnLevelScript is left out), so true as THPS3's with none (game/skate/ported_career.cpp). Left out, it was NEVER and
-// THPS3's GameFlow_Startup waited on it for ever.
+// THPS3's GameFlow_Startup waited on it for ever. RunningReplay (round T3TUT4): THPS4's (0x0053C880: its replay module
+// playing back) and THUG1's (0x00526720: false always) - false, THUG2 plays no replays. Left out, `if NOT RunningReplay`
+// was decided false and THPS4's GameFlow_PlayRun never bound the pause key. AllowPause stays THUG1's / THPS4's stub
+// (THPS4.exe 0x0050E020 the same); THPS3's real one (0x00421740) is rewritten by the pipeline (career_tricks.ts).
 export const ENGINE_CFUNC_NAMES: readonly string[] = [
     "PauseClock",
     "UnPauseClock",
@@ -1283,4 +1286,5 @@ export const ENGINE_CFUNC_NAMES: readonly string[] = [
     "DestroyParticleSystem",
     "ParticleExists",
     "IntroScriptFinished",
+    "RunningReplay",
 ];

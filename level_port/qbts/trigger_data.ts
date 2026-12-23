@@ -60,6 +60,8 @@ export const CAMERA_FLAG = "keeps_editor_camera_out";
 export const ADDED_C_FUNCTIONS = [
     "AllowPause", // (round T1BRING2: THUG1's stub, true)
     "SwitchToReplayIdleMode",
+    "IntroScriptFinished", // (round T3TUT4: THPS3's - true, the engine runs no intro script)
+    "RunningReplay", // (round T3TUT4: THPS4's / THUG1's - false, THUG2 plays no replays)
     "Career100_Apply",
     "Career100_Available",
     "Career_Has",

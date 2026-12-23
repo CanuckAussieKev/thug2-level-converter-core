@@ -214,6 +214,9 @@ export function levelsQbText(manifest: Manifest): string {
             `    level_name="${entry.level}" `,
             `    level="${entry.level}" `,
         ];
+        // (round ENGINEPARTICLES, D-155: the game it comes from, lower case - the engine draws the particle textures it
+        // draws by name, the weather's, as that game's own: particle_textures.ts ENGINE_PARTICLE_TEXTURES)
+        if (entry.game !== undefined && entry.game !== "") lines.push(`    source_game="${entry.game.toLowerCase()}" `);
         if (truthy(entry.sky)) lines.push(`    sky="${entry.sky}" `);
         if (truthy(entry.startup_script)) {
             // (load_level runs it before the node array is parsed: THUG1's load its sounds there)

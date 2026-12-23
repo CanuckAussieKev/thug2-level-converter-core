@@ -185,7 +185,8 @@ export interface Refs {
     names: number[];
     prefixes: [string, string][]; // [text, key]
     maybe: string[];
-    // (round TWIN7) the whole format texts of its built names (FormatText ChecksumName=...): builtNamePattern
+    // (round TWIN7) the whole format texts of its built names (FormatText ChecksumName=...): THUG1's car_begin_driving_run
+    // builds "%l_KillVehicles" with the level's prefix
     built: string[];
 }
 
@@ -263,14 +264,6 @@ export function bodyRefs(body: readonly TokLike[], names: ReadonlyMap<number, st
     });
     endStatement();
     return out;
-}
-
-// (round TWIN7) The names a format text can build (FormatText ChecksumName=), case ignored as checksums ignore it: its
-// text with each %-field (a %-sign and the field's letter) any text - THUG1's car_begin_driving_run builds
-// "%l_KillVehicles" with l=<level_prefix> (GoalManager_GetLevelPrefix), New Jersey's NJ_KillVehicles.
-export function builtNamePattern(format: string): RegExp {
-    const parts = format.split(/%[A-Za-z0-9]/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    return new RegExp(`^${parts.join(".*")}$`, "i");
 }
 
 // A format text's part before its first %-field (FormatText's): what every name it builds starts with.

@@ -9,7 +9,6 @@ import { checksum, Name, Struct } from "./qb.ts";
 import {
     allowListOf,
     bodyRefs,
-    builtNamePattern,
     compare,
     type Definition,
     gate,
@@ -225,7 +224,7 @@ test("a gate takes THUG2's scripts archive either way it is there: packed, or an
 });
 
 // (round TWIN7) a name built at run time: FormatText ChecksumName's whole format text, and the names it can build
-test("bodyRefs: FormatText ChecksumName's format texts; builtNamePattern", () => {
+test("bodyRefs: FormatText ChecksumName's whole format texts", () => {
     const n = (text: string): TokLike => ({ t: 0x16, p: Buffer.from(new Uint32Array([checksum(text)]).buffer) });
     const key: TokLike = { t: 0x07, p: new Uint8Array() };
     const str = (text: string): TokLike => ({ t: 0x1b, p: Buffer.from(`${text}\0`, "latin1") });
@@ -235,9 +234,4 @@ test("bodyRefs: FormatText ChecksumName's format texts; builtNamePattern", () =>
     );
     assert.deepEqual(r.built, ["%l_KillVehicles"]);
     assert.deepEqual(r.maybe, [""]);
-    const p = builtNamePattern("%l_KillVehicles");
-    assert.ok(p.test("NJ_KillVehicles") && p.test("ru_killvehicles"));
-    assert.ok(!p.test("NJ_KillVehicles2") && !p.test("NJ_CreateVehicles"));
-    assert.ok(builtNamePattern("TRG_G_GAP%v_Pro").test("TRG_G_GAP3_Pro"));
-    assert.ok(builtNamePattern("a.b").test("a.b") && !builtNamePattern("a.b").test("axb"));
 });

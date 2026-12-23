@@ -3571,13 +3571,28 @@ export class Translator {
                 continue;
             }
             try {
-                lines.push(`${qb.nameText(scoped ?? value, this.names)} = ${qb.toNs(v, this.names)}`);
+                // (round OWNPARTICLES: the renames reach the globals' names too - a particle structure's Texture, THAW's
+                // particle_data.qb, names its game's own texture: particle_textures.ts)
+                lines.push(
+                    `${qb.nameText(scoped ?? value, this.names)} = ${qb.toNs(this.renamedValue(v), this.names)}`,
+                );
             } catch (e) {
                 if (e instanceof TypeError) continue;
                 throw e;
             }
         }
         return lines.join("\n") + (lines.length ? "\n" : "");
+    }
+
+    // A global's value with the renames made to its names (keys stay: a key names a parameter, not a thing).
+    renamedValue(v: qb.QbValue): qb.QbValue {
+        if (v instanceof qb.Name) {
+            const to = this.renames.get(v.value);
+            return to === undefined ? v : new qb.Name(to);
+        }
+        if (v instanceof qb.Struct) return new qb.Struct(v.entries.map(([k, x]) => [k, this.renamedValue(x)]));
+        if (Array.isArray(v)) return v.map((x) => this.renamedValue(x));
+        return v;
     }
 }
 

@@ -13,6 +13,8 @@
 // Texture - names it so. Nothing else of THUG2's or another game's is called that, so each game's statements draw its
 // own picture, and THUG2's own effects keep THUG2's.
 
+import { checksum, Name, type QbValue, Struct } from "./qb.ts";
+
 // The name a source game's own particle texture `name` (its file name, without folder or extension) is loaded and
 // referenced by.
 export function ownParticleTexture(game: string, name: string): string {
@@ -25,4 +27,98 @@ export function ownParticleTextureRenames(game: string, names: Iterable<string>)
     const out: Record<string, string> = {};
     for (const name of names) out[name] = ownParticleTexture(game, name);
     return out;
+}
+
+// --- what a source game loads and what names a texture (round OWNPARTICLES, D-153) ---------------------------------
+//
+// A game whose scripts load their own particle textures (THUG1, THAW, Project 8: LoadParticleTexture "<path>" - its
+// start-up's permanent list, each level's LoadAllParticleTextures) and name them as a `texture` value (a script's
+// `CreateParticleSystem texture=<name>`, a particle structure's Texture, a ParticleObject node's Texture). Its own
+// textures are the ones it loads that something names so (particleTextureRenames): a loaded picture nothing names - the
+// weather's snow and splash, the skid trails, drawn by the engine - has no reference to rename, and its name may well
+// mean something else in the scripts (THUG1's `snow` is a Create-a-Skater part's desc_id and a rain mode).
+
+// A source file as the converters read it (script_port Source, THAW's ThawSource): its scripts' tokens, its globals.
+export interface ParticleSource {
+    readonly scripts: ReadonlyMap<number, readonly { t: number; p: Uint8Array }[]>;
+    readonly globals: ReadonlyMap<number, QbValue>;
+}
+
+const NAME = 0x16;
+const EQUALS = 0x07;
+const STRING = 0x1b;
+const EOL = new Set([0x01, 0x02]);
+const LOAD = checksum("LoadParticleTexture");
+const TEXTURE = checksum("texture");
+
+const u32 = (p: Uint8Array): number => (p[0]! | (p[1]! << 8) | (p[2]! << 16) | (p[3]! << 24)) >>> 0;
+const text = (p: Uint8Array): string => Buffer.from(p).toString("latin1").replace(/\0.*$/s, "");
+
+// The paths every LoadParticleTexture of the scripts loads (its string: under images\, without extension - "particles\
+// dt_flametest01", "bits\particle_test02"), once each, in order (every branch of an `if`: what is loaded and named is
+// what counts - particleTextureRenames).
+export function particleTextureLoads(scripts: Iterable<readonly { t: number; p: Uint8Array }[]>): string[] {
+    const out = new Set<string>();
+    for (const body of scripts)
+        body.forEach(({ t, p }, k) => {
+            if (t !== NAME || u32(p) !== LOAD) return;
+            for (let j = k + 1; j < body.length && !EOL.has(body[j]!.t); j++)
+                if (body[j]!.t === STRING) {
+                    out.add(text(body[j]!.p));
+                    break;
+                }
+        });
+    return [...out];
+}
+
+// A load's texture name (the path's last part).
+export const loadName = (load: string): string => load.split(/[\\/]/).at(-1)!;
+
+// How often each name is given as a `texture` value, and how often it appears otherwise, in the sources: their scripts'
+// `texture = <name>` (a statement's parameter, an inline structure's entry) and their globals' (structures, node arrays)
+// Texture entries. `other` counts every other appearance of a name in `wanted` (null: none counted).
+export interface TextureReferences {
+    textures: Map<number, number>;
+    other: Map<number, number>;
+}
+export function particleTextureReferences(
+    sources: Iterable<ParticleSource>,
+    wanted: ReadonlySet<number> | null = null,
+): TextureReferences {
+    const textures = new Map<number, number>();
+    const other = new Map<number, number>();
+    const add = (m: Map<number, number>, k: number): void => {
+        m.set(k, (m.get(k) ?? 0) + 1);
+    };
+    const walk = (v: QbValue, key: number | null): void => {
+        if (v instanceof Name) {
+            if (key === TEXTURE) add(textures, v.value);
+            else if (wanted?.has(v.value)) add(other, v.value);
+        } else if (v instanceof Struct) for (const [k, x] of v.entries) walk(x, k?.value ?? null);
+        else if (Array.isArray(v)) for (const x of v) walk(x, key);
+    };
+    for (const s of sources) {
+        for (const v of s.globals.values()) walk(v, null);
+        for (const body of s.scripts.values())
+            body.forEach(({ t, p }, k) => {
+                if (t !== NAME || p.length < 4) return;
+                const before = body[k - 1];
+                const key = body[k - 2];
+                if (before?.t === EQUALS && key?.t === NAME && u32(key.p) === TEXTURE) add(textures, u32(p));
+                else if (wanted?.has(u32(p))) add(other, u32(p));
+            });
+    }
+    return { textures, other };
+}
+
+// A game's own particle textures: of the names it loads (`loads`: particleTextureLoads' paths), those its sources give
+// as a texture (particleTextureReferences) - by name as it loads it, lower case kept from the load.
+export function ownParticleTextureNames(loads: Iterable<string>, sources: Iterable<ParticleSource>): string[] {
+    const named = particleTextureReferences(sources).textures;
+    const out = new Map<number, string>();
+    for (const load of loads) {
+        const name = loadName(load);
+        if (named.has(checksum(name)) && !out.has(checksum(name))) out.set(checksum(name), name);
+    }
+    return [...out.values()];
 }

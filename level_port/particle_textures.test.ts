@@ -2,7 +2,14 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ownParticleTexture, ownParticleTextureRenames } from "./particle_textures.ts";
+import {
+    ownParticleTexture,
+    ownParticleTextureNames,
+    ownParticleTextureRenames,
+    particleTextureLoads,
+    particleTextureReferences,
+} from "./particle_textures.ts";
+import { checksum, Name, Struct } from "./qb.ts";
 
 test("a source game's particle texture is named after its game", () => {
     assert.equal(ownParticleTexture("THPS4", "particle_test02"), "thps4_particle_test02");
@@ -14,4 +21,53 @@ test("the renames cover every texture of the list", () => {
         water_spray: "thps4_water_spray",
         blood_01: "thps4_blood_01",
     });
+});
+
+const nameTok = (n: string): { t: number; p: Uint8Array } => {
+    const p = Buffer.alloc(4);
+    p.writeUInt32LE(checksum(n));
+    return { t: 0x16, p };
+};
+const strTok = (s: string): { t: number; p: Uint8Array } => ({ t: 0x1b, p: Buffer.from(`${s}\0`, "latin1") });
+const eq = { t: 0x07, p: Buffer.alloc(0) };
+const eol = { t: 0x01, p: Buffer.alloc(0) };
+
+test("the loads are every LoadParticleTexture's string, once", () => {
+    const body = [
+        nameTok("LoadParticleTexture"),
+        strTok("particles\\dt_flametest01"),
+        nameTok("perm"),
+        eol,
+        nameTok("LoadParticleTexture"),
+        strTok("bits\\snow"),
+        eol,
+        nameTok("LoadParticleTexture"),
+        strTok("particles\\dt_flametest01"),
+        eol,
+    ];
+    assert.deepEqual(particleTextureLoads([body]), ["particles\\dt_flametest01", "bits\\snow"]);
+});
+
+test("a game's own textures are those it loads and names as a texture", () => {
+    const script = [nameTok("CreateParticleSystem"), nameTok("texture"), eq, nameTok("dt_flametest01"), eol];
+    const other = [nameTok("GotParam"), nameTok("snow"), eol];
+    const node = new Struct([
+        [new Name(checksum("Class")), new Name(checksum("ParticleObject"))],
+        [new Name(checksum("Texture")), new Name(checksum("water_spray"))],
+    ]);
+    const source = {
+        scripts: new Map([
+            [1, script],
+            [2, other],
+        ]),
+        globals: new Map([[3, [node]]]),
+    };
+    const refs = particleTextureReferences([source], new Set([checksum("snow")]));
+    assert.equal(refs.textures.get(checksum("dt_flametest01")), 1);
+    assert.equal(refs.textures.get(checksum("water_spray")), 1);
+    assert.equal(refs.other.get(checksum("snow")), 1);
+    assert.deepEqual(
+        ownParticleTextureNames(["particles\\dt_flametest01", "bits\\snow", "particles\\water_spray"], [source]),
+        ["dt_flametest01", "water_spray"],
+    );
 });

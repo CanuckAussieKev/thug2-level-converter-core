@@ -1667,7 +1667,7 @@ test("a trick handed on by name is the source's, its animations the source skate
         [
             "Params",
             struct(
-                ["name", "Christ Air"],
+                ["name", new qb.Local("Christ Air")], // (THPS3's trick names are local strings)
                 ["Anim", new qb.Name(checksum("ChristAir_Init"))],
                 ["Idle", new qb.Name(checksum("ChristAir_Range"))],
                 [null, new qb.Name(checksum("IsSpecial"))],
@@ -1722,6 +1722,7 @@ test("a trick handed on by name is the source's, its animations the source skate
     // its definition: THPS3's, playing the clips under trickClip's names (each one listed)
     const ns = tr.globalsNs();
     assert.match(ns, /^thps3_global_Trick_ChristAir = \{\n/);
+    assert.match(ns, /="Christ Air"\n/);
     assert.match(ns, /=thps3_freeskate_ChristAir_Init\n {8}\S+=thps3_freeskate_ChristAir_Range\n/);
     assert.deepEqual(
         [...tr.trickClips],

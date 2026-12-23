@@ -2135,7 +2135,9 @@ export class Translator {
             theirs !== undefined &&
             !this.thug2.scripts.has(name) &&
             !this.where.has(name) &&
-            !hasLocal(value) &&
+            // (round T3TUT3: a trick a brought skater script is handed - trickClip - is written with its local strings
+            // plain: trickClipsValue)
+            (!hasLocal(value) || this.handedTrick(value)) &&
             valueText(value) !== "?" &&
             (valueText(value) !== theirs || this.changedGlobals().has(name))
         ) {
@@ -2203,10 +2205,17 @@ export class Translator {
         return value instanceof qb.Struct && isTrick(value);
     }
 
+    // (round T3TUT3) Whether `value` is a trick the translation hands on as the source's (TranslatorOptions.trickClip).
+    handedTrick(value: qb.QbValue): boolean {
+        return this.trickClip !== null && value instanceof qb.Struct && isTrick(value);
+    }
+
     // (round T3TUT3) A brought trick's value with its animations - the values under animation keys in its Params - the
-    // names trickClip loads them under (each one noted in trickClips).
+    // names trickClip loads them under (each one noted in trickClips), and its local strings plain ones (THPS3's trick
+    // names, name="Christ Air": THUG2 reads either kind as the text - Struct::fetch_text).
     trickClipsValue(value: qb.QbValue): qb.QbValue {
         if (this.trickClip === null || !(value instanceof qb.Struct) || !isTrick(value)) return value;
+        const plain = plainStrings(value) as qb.Struct;
         const keys = this.animationKeys();
         const params = (v: qb.QbValue): qb.QbValue => {
             if (!(v instanceof qb.Struct)) return v;
@@ -2221,7 +2230,7 @@ export class Translator {
                 }),
             );
         };
-        return new qb.Struct(value.entries.map(([k, x]) => [k, k?.value === TRICK_PARAMS ? params(x) : x]));
+        return new qb.Struct(plain.entries.map(([k, x]) => [k, k?.value === TRICK_PARAMS ? params(x) : x]));
     }
 
     // The references to scoped globals in a script's items renamed, each one a used global (declared by globalsNs). A
@@ -3820,7 +3829,9 @@ export class Translator {
         // The THPS3 globals the scripts use (THUG2 hasn't them), as NeverScript text.
         const lines: string[] = [];
         for (const value of sortedNumbers(new Set([...this.usedGlobals, ...this.keptLists]))) {
-            const v = this.globals.get(value)!;
+            const was = this.globals.get(value)!;
+            // (round T3TUT3: a brought trick of the source's plays its skater's animations, its text plain - trickClipsValue)
+            const v = this.handedTrick(was) && this.scopeOf(value) !== null ? this.trickClipsValue(was) : was;
             if (hasLocal(v)) {
                 // (NeverScript doesn't read 'local strings': THPS4's trick structures' names)
                 continue;
@@ -3839,10 +3850,8 @@ export class Translator {
             try {
                 // (round OWNPARTICLES: the renames reach the globals' names too - a particle structure's Texture, THAW's
                 // particle_data.qb, names its game's own texture: particle_textures.ts)
-                // (round T3TUT3: a brought trick of the source's plays its skater's animations - trickClipsValue)
-                const made = scoped !== null ? this.trickClipsValue(v) : v;
                 lines.push(
-                    `${qb.nameText(scoped ?? value, this.names)} = ${qb.toNs(this.renamedValue(made), this.names)}`,
+                    `${qb.nameText(scoped ?? value, this.names)} = ${qb.toNs(this.renamedValue(v), this.names)}`,
                 );
             } catch (e) {
                 if (e instanceof TypeError) continue;
@@ -3923,6 +3932,14 @@ export function textValue(v: qb.QbValue, text: (text: string) => string): qb.QbV
     if (typeof v === "string") return text(v);
     if (v instanceof qb.Struct) return new qb.Struct(v.entries.map(([k, x]) => [k, textValue(x, text)]));
     if (Array.isArray(v)) return v.map((x) => textValue(x, text));
+    return v;
+}
+
+// (round T3TUT3) A value with its local strings plain strings (Translator.trickClipsValue).
+function plainStrings(v: qb.QbValue): qb.QbValue {
+    if (v instanceof qb.Local) return v.text;
+    if (v instanceof qb.Struct) return new qb.Struct(v.entries.map(([k, x]) => [k, plainStrings(x)]));
+    if (Array.isArray(v)) return v.map(plainStrings);
     return v;
 }
 

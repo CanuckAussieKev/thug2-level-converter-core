@@ -53,6 +53,7 @@ export function platformRewrites(source: PlatformAnswers): Map<number, Exclude<P
 // The source's constant answers (true / false) by checksum: the tests a walk of its scripts can decide.
 export function platformConstants(source: PlatformAnswers): Map<number, boolean> {
     const out = new Map<number, boolean>();
-    for (const [name, answer] of Object.entries(source)) if (typeof answer === "boolean") out.set(checksum(name), answer);
+    for (const [name, answer] of Object.entries(source))
+        if (typeof answer === "boolean") out.set(checksum(name), answer);
     return out;
 }

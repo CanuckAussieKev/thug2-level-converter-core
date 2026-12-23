@@ -28,10 +28,13 @@ test("platformRewrites: only the answers THUG2's command of the name doesn't giv
     assert.equal(platformRewrites(THUG2_PLATFORM).size, 0);
     // (by checksum: the scripts' own spelling - THPS4's `isXbox`)
     assert.deepEqual([...platformRewrites({ isXbox: false })], [[checksum("IsXBOX"), false]]);
-    assert.deepEqual([...platformConstants(LIKE_THAW)], [
-        [checksum("IsXBOX"), false],
-        [checksum("IsPC"), true],
-    ]);
+    assert.deepEqual(
+        [...platformConstants(LIKE_THAW)],
+        [
+            [checksum("IsXBOX"), false],
+            [checksum("IsPC"), true],
+        ],
+    );
 });
 
 function translator(platform?: PlatformAnswers): sp.Translator {

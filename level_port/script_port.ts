@@ -1858,7 +1858,10 @@ export class Translator {
         this.names = names;
         // (round PLATFORMTESTS: after the names - the rewrites name what they write)
         this.platformAnswers = platformConstants(options.platform ?? {});
-        this.rewrites = new Map([...this.platformStatements(options.platform ?? {}), ...(options.rewrites ?? new Map())]);
+        this.rewrites = new Map([
+            ...this.platformStatements(options.platform ?? {}),
+            ...(options.rewrites ?? new Map()),
+        ]);
         for (const s of sources) {
             for (const name of s.scripts.keys()) this.where.set(name, s);
             for (const [k, v] of s.globals) this.globals.set(k, v);
@@ -3041,7 +3044,10 @@ export class Translator {
             if (typeof answer === "boolean") {
                 const isTrue = checksum("IsTrue");
                 this.names.set(isTrue, "IsTrue");
-                out.set(command, (toks) => [nameTok(isTrue, toks[0]!.i), new Tok(0x17, pack("<i", answer ? 1 : 0), toks[0]!.i)]);
+                out.set(command, (toks) => [
+                    nameTok(isTrue, toks[0]!.i),
+                    new Tok(0x17, pack("<i", answer ? 1 : 0), toks[0]!.i),
+                ]);
             } else {
                 const add = checksum("AddParams");
                 const key = checksum("platform");

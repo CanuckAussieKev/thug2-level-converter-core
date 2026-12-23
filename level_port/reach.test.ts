@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { test } from "node:test";
+import { FILE_LIST_SUFFIX } from "./archive_files.ts";
 import { startsWithRule, stringPrefixFinds, thug2Finds, thug2Prefixes, thug2Rule } from "./prefix_rule.ts";
 import { checksum, Name, Struct } from "./qb.ts";
 import {
@@ -155,4 +159,21 @@ test("(REACHGATES) a gate refuses to count without the inputs its allow-list's c
     assert.match(gateInputsProblem({ gate: true, engine: undefined, thug2: "nowhere" }) ?? "", /need --engine/);
     assert.match(gateInputsProblem({ gate: true, engine: `${here}.absent`, thug2: "nowhere" }) ?? "", /not found/);
     assert.match(gateInputsProblem({ gate: true, engine: here, thug2: "nowhere" }) ?? "", /qb_scripts\.prx/);
+});
+
+test("a gate takes THUG2's scripts archive either way it is there: packed, or an unpack's list of it", () => {
+    const here = import.meta.filename;
+    const game = fs.mkdtempSync(path.join(os.tmpdir(), "reach-gate-"));
+    try {
+        const pre = path.join(game, "Data", "pre");
+        fs.mkdirSync(pre, { recursive: true });
+        assert.match(gateInputsProblem({ gate: true, engine: here, thug2: game }) ?? "", /qb_scripts\.prx/);
+        fs.writeFileSync(path.join(pre, `qb_scripts.prx${FILE_LIST_SUFFIX}`), "{}");
+        assert.equal(gateInputsProblem({ gate: true, engine: here, thug2: game }), null);
+        fs.rmSync(path.join(pre, `qb_scripts.prx${FILE_LIST_SUFFIX}`));
+        fs.writeFileSync(path.join(pre, "QB_Scripts.prx"), Buffer.alloc(12));
+        assert.equal(gateInputsProblem({ gate: true, engine: here, thug2: game }), null);
+    } finally {
+        fs.rmSync(game, { recursive: true, force: true });
+    }
 });

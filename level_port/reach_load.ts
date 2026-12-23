@@ -14,6 +14,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { exitWith, parseCli, print } from "../lib/cli.ts";
+import { findArchive } from "./archive_files.ts";
 import { expandIncludes } from "./nodes.ts";
 import { type PrefixRule, stringPrefixesIn, thug2Rule } from "./prefix_rule.ts";
 import * as prx from "./prx.ts";
@@ -80,16 +81,18 @@ export class Definitions {
     }
 }
 
-// THUG2's own scripts and globals (its Data\pre\qb_scripts.prx), read once per folder.
+// THUG2's scripts archive in a game folder.
+const QB_SCRIPTS = ["Data", "pre", "qb_scripts.prx"];
+
+// THUG2's own scripts and globals (its Data\pre\qb_scripts.prx, packed or unpacked - findArchive), read once per folder.
 const HOSTS = new Map<string, Definitions>();
 export function thug2Definitions(thug2Dir: string): Definitions {
     const key = path.resolve(thug2Dir).toLowerCase();
     let d = HOSTS.get(key);
     if (d === undefined) {
         d = new Definitions();
-        for (const [file, data] of prx.entries(path.join(thug2Dir, "Data", "pre", "qb_scripts.prx"), (n) =>
-            n.toLowerCase().endsWith(".qb"),
-        )) {
+        const archive = findArchive(thug2Dir, ...QB_SCRIPTS) ?? path.join(thug2Dir, ...QB_SCRIPTS);
+        for (const [file, data] of prx.entries(archive, (n) => n.toLowerCase().endsWith(".qb"))) {
             try {
                 d.add(data, `thug2:${path.win32.basename(file).toLowerCase()}`, true);
             } catch {
@@ -418,9 +421,10 @@ export function gateInputsProblem(o: { gate: boolean; engine: string | undefined
     if (!o.engine)
         return "--gate / --write-allow need --engine <engine_started_scripts.json> (the allow-list's counts are taken with it)";
     if (!fs.existsSync(o.engine)) return `--engine ${o.engine}: not found`;
-    const prxFile = path.join(o.thug2, "Data", "pre", "qb_scripts.prx");
-    if (!fs.existsSync(prxFile))
-        return `--thug2 ${o.thug2}: no ${path.join("Data", "pre", "qb_scripts.prx")} (an unpacked install has none - give a packed THUG2 folder)`;
+    // (THUG2's scripts archive either way it is there: packed, or soft-deleted by an unpack and read by its list -
+    // archive_files findArchive; thug2Definitions reads it so)
+    if (findArchive(o.thug2, ...QB_SCRIPTS) === null)
+        return `--thug2 ${o.thug2}: no ${path.join(...QB_SCRIPTS)} (packed, or an unpack's list of it)`;
     return null;
 }
 

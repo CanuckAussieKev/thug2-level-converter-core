@@ -198,6 +198,44 @@ test("bodyRefs: GapID= names no script", () => {
     assert.deepEqual(r.names, [checksum("EndGap"), checksum("Other")]);
 });
 
+// (round T3NODES) GotParam's argument is a parameter's name; model= names a model - neither mentions a node or script
+test("bodyRefs / nodeRefs: GotParam <name> and model=<name> name no node", () => {
+    const n = (text: string): TokLike => ({ t: 0x16, p: Buffer.from(new Uint32Array([checksum(text)]).buffer) });
+    const key: TokLike = { t: 0x07, p: new Uint8Array() };
+    const ifTok: TokLike = { t: 0x25, p: new Uint8Array() };
+    const endif: TokLike = { t: 0x28, p: new Uint8Array() };
+    const r = bodyRefs(
+        [ifTok, n("GotParam"), n("Foundry"), n("Show"), endif, n("Create"), n("model"), key, n("Boat")],
+        new Map(),
+    );
+    assert.deepEqual(r.names, [checksum("GotParam"), checksum("Show"), checksum("Create")]);
+    const node = new Struct([
+        [new Name(checksum("Name")), new Name(checksum("TRG_Boat"))],
+        [new Name(checksum("Class")), new Name(checksum("GameObject"))],
+        [null, new Name(checksum("CreatedAtStart"))],
+        [new Name(checksum("model")), new Name(checksum("sgo_Boat"))],
+        [new Name(checksum("TriggerScript")), new Name(checksum("BoatScript"))],
+    ]);
+    const template = new Struct([
+        [new Name(checksum("Name")), new Name(checksum("sgo_Boat"))],
+        [new Name(checksum("Class")), new Name(checksum("GameObject"))],
+    ]);
+    const names = new Map(
+        [checksum("TRG_Boat"), checksum("sgo_Boat")].map((k, i) => [k, ["TRG_Boat", "sgo_Boat"][i]!]),
+    );
+    const s = walk({
+        game: "src",
+        level: "x",
+        names,
+        defs: new Map(),
+        nodes: nodeEntries([node, template], names, "level"),
+        entries: [],
+        engineNode: () => null,
+        rule: startsWithRule,
+    });
+    assert.deepEqual([...s.nodes.keys()], [0]);
+});
+
 test("(REACHGATES) a gate refuses to count without the inputs its allow-list's counts were taken with", () => {
     const here = import.meta.filename;
     assert.equal(gateInputsProblem({ gate: false, engine: undefined, thug2: "nowhere" }), null);

@@ -114,6 +114,15 @@ const TYPE_KEY = checksum("Type");
 // (StartGap / EndGap's id, THUG2's RiderGapTracker - src/game/rider/gap_entry.cpp - keeps it as the gap's key; THUG1
 // New Jersey's NJ_Gap_Rail2Rail05 ends gap NJ_Gap_Rail2Rail03, which is also the name of a script no node runs)
 const ID_KEYS: ReadonlySet<number> = new Set(["GapID"].map(checksum));
+// (round T3NODES) Keys whose name value is a model, never a node or a script: a game object's `model` - THPS3's object
+// setup (0x004FACF0) loads a text `model` as MODELS\<x>\<x>.dff and looks a checksum one up among the level scene's
+// models (0x004FB640 -> 0x004C3AE0), never in the NodeArray. THPS3's exporter writes a node of the model's name too (Cruise
+// Ship's sgo_Sailboat01 ... named by TRG_LeftAmb_Sailboat05's model=sgo_Sailboat01): nothing creates it.
+const MODEL_KEYS: ReadonlySet<number> = new Set(["model"].map(checksum));
+// (round T3NODES) Commands whose argument is a parameter's name, never a mention: `GotParam <name>` tests the script's
+// parameters (THPS3's levels.qb LevelLoadingScreens: `if GotParam Foundry` - and the skate shop has GameObject nodes
+// named foundry, canada...).
+const PARAM_NAME_COMMANDS: ReadonlySet<number> = new Set(["GotParam"].map(checksum));
 
 const u32 = (p: Uint8Array): number => (p[0]! | (p[1]! << 8) | (p[2]! << 16) | (p[3]! << 24)) >>> 0;
 const hex = (k: number): string => `#${k.toString(16).toUpperCase().padStart(8, "0")}`;
@@ -241,6 +250,8 @@ export function bodyRefs(body: readonly TokLike[], names: ReadonlyMap<number, st
             if (body[k + 1]?.t === KEY) return; // (a key)
             if (body[k - 1]?.t === PARAM) return; // (a parameter: <name>)
             if (body[k - 1]?.t === KEY && body[k - 2]?.t === NAME && ID_KEYS.has(u32(body[k - 2]!.p))) return; // (an id)
+            if (body[k - 1]?.t === KEY && body[k - 2]?.t === NAME && MODEL_KEYS.has(u32(body[k - 2]!.p))) return; // (a model)
+            if (body[k - 1]?.t === NAME && PARAM_NAME_COMMANDS.has(u32(body[k - 1]!.p))) return; // (a parameter's name)
             out.names.push(key);
             return;
         }
@@ -303,6 +314,7 @@ export function nodeRefs(n: NodeEntry, names: ReadonlyMap<number, string>): Refs
             continue;
         }
         if (key === null && v instanceof Name) continue; // (a flag: CreatedAtStart, TrickObject...)
+        if (key !== null && MODEL_KEYS.has(key.value) && v instanceof Name) continue; // (a model, not a node)
         const keyText = key === null ? "" : (names.get(key.value) ?? "");
         if (typeof v === "string" && v !== "" && isPrefixKey(keyText)) out.prefixes.push([v, keyText.toLowerCase()]);
         valueRefs(v, names, out);

@@ -1269,7 +1269,10 @@ export const CFUNC_NAMES: readonly string[] = [
 // AllowPause / SwitchToReplayIdleMode (round T1BRING2): THUG1's two stubs (THUG.exe 0x00521040 / 0x00529020 - they do nothing
 // and answer true; the engine's answer is the same). CreateParticleSystem / DestroyParticleSystem / ParticleExists
 // (round T1BRING2): THPS4's particle commands, which the engine has (game/skate/career_particles.cpp) and THUG1's career
-// calls with the same parameters (THUG.exe 0x00521290 / 0x00521520 / 0x00521590).
+// calls with the same parameters (THUG.exe 0x00521290 / 0x00521520 / 0x00521590). IntroScriptFinished (round T3TUT4):
+// THPS3's (0x00422BA0 -> 0x00437C10) - whether the level's intro script has ended; the engine runs none (the game flows'
+// SpawnLevelScript is left out), so true as THPS3's with none (game/skate/ported_career.cpp). Left out, it was NEVER and
+// THPS3's GameFlow_Startup waited on it for ever.
 export const ENGINE_CFUNC_NAMES: readonly string[] = [
     "PauseClock",
     "UnPauseClock",
@@ -1279,4 +1282,5 @@ export const ENGINE_CFUNC_NAMES: readonly string[] = [
     "CreateParticleSystem",
     "DestroyParticleSystem",
     "ParticleExists",
+    "IntroScriptFinished",
 ];

@@ -1734,3 +1734,19 @@ test("a trick handed on by name is the source's, its animations the source skate
     // (without trickClip - a career, whose trick set is the source's - the name stays)
     assert.ok(!named(make().scopeReferences(items)).includes(scoped));
 });
+
+test("condition: a source engine's negated test as THUG2's test negated (NEGATED_TESTS, round T3TUT4)", () => {
+    const tr = memberTranslator();
+    const args = [name("dist"), tok(0x07), tok(0x17, pack("<i", 50))];
+    const kept = tr.condition([name("Obj_ObjectNotInRect"), ...args], new Set([sp.OBJECT]), false);
+    assert.deepEqual(
+        kept.map((t) => (t.t === 0x16 ? t.name() : t.t)),
+        [0x39, checksum("Obj_ObjectInRect"), checksum("dist"), 0x07, 0x17],
+    );
+    // (`not Obj_ObjectNotInRect`: the test itself)
+    const twice = tr.condition([tok(0x39), name("Obj_ObjectNotInRect"), ...args], new Set([sp.OBJECT]), false);
+    assert.deepEqual(
+        twice.map((t) => (t.t === 0x16 ? t.name() : t.t)),
+        [checksum("Obj_ObjectInRect"), checksum("dist"), 0x07, 0x17],
+    );
+});

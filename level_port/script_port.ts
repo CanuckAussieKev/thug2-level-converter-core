@@ -518,6 +518,18 @@ export const OBJECT_EXCEPTION_RENAMES: Readonly<Record<string, string>> = {
 // tricks and Create-a-Skater).
 export const OBJECT_EXCEPTION_GAMES: ReadonlySet<string> = new Set(["thps3", "thps4"]);
 
+// (round T3TUT4) The source engines' tests that are another test negated, which THUG2 has without its negation: in a
+// condition, `<test> args` is translated `not <THUG2's test> args`. Read from the executables:
+// - Obj_ObjectNotInRect (0x3B6B66C3) - not Obj_ObjectInRect (0x6520B902), the same box test answered the other way:
+//   THPS3's object member dispatch 0x0048D9C0 (both call 0x0048CEC0, the first returns its negation), THPS4's 0x004A4620
+//   (0x004A522E / 0x004A5C41: the same box from the parameters, 0x004A4370, the first negated), THUG1's (THUG.exe)
+//   0x0050F0F0 (both 0x0050F0B0, the first negated). Left out, it was NEVER: THPS3's cars stopped behind another car or
+//   the bus (sk3_scripts.qb Car_StopForOtherCar01 / Car_StopForBus01: `while { ... if Obj_ObjectNotInRect ... {
+//   Car_StartForOtherCar01 break } wait 60 gameframes }`) waited there for ever - Burnside, Rio, Los Angeles.
+export const NEGATED_TESTS: Readonly<Record<string, string>> = {
+    Obj_ObjectNotInRect: "Obj_ObjectInRect",
+};
+
 // A condition that is always false (an `if` whose command is left out): GotParam of a name no script passes.
 export const NEVER = "thps3_port_never";
 // Markers a converter writes into the source game's scripts before translating them (THPS3's TP-41 edits -
@@ -3228,13 +3240,31 @@ export class Translator {
         return out;
     }
 
+    // (round T3TUT4) A condition whose test is a source engine's negation of THUG2's (NEGATED_TESTS) as `not <THUG2's
+    // test>` - its arguments kept; a test THUG2 has itself is left as it is.
+    private negatedTests(content: Tok[]): Tok[] {
+        let k = 0;
+        while (k < content.length && content[k]!.t === 0x39) k += 1;
+        const head = content[k];
+        if (head?.t !== 0x16 || content[k + 1]?.t === 0x42) return content;
+        const name = head.name()!;
+        const text = Object.keys(NEGATED_TESTS).find((n) => checksum(n) === name);
+        if (text === undefined) return content;
+        if (this.thug2.cfuncs.has(name) || this.thug2.members.has(name) || this.thug2.scripts.has(name)) return content;
+        const to = NEGATED_TESTS[text]!;
+        this.names.set(checksum(to), to);
+        // (the negations before it and its own as one: `not <test>` or the test alone)
+        const not = k % 2 === 0 ? [new Tok(0x39, Buffer.alloc(0), head.i)] : [];
+        return [...not, nameTok(checksum(to), head.i), ...content.slice(k + 1)];
+    }
+
     protected never(i: number): Tok[] {
         return [nameTok(checksum("GotParam"), i), nameTok(checksum(NEVER), i)];
     }
 
     condition(toks: readonly Tok[], contexts: ReadonlySet<Context>, discover: boolean): Tok[] {
         // An if's condition: kept, or always false (`not <condition>`, 0x39, too).
-        const content = toks.filter((t) => !EOL.includes(t.t));
+        const content = this.negatedTests(toks.filter((t) => !EOL.includes(t.t)));
         // (round T1BRING) The source's globals THUG2 hasn't that the condition's expression reads - `if (TOD_ENABLED)`,
         // `if (Fog_on)`: used globals too (assignedGlobals' rule), declared by globalsNs. Read only there they were never
         // declared and the condition was false - THUG1's script_change_tod never set the scene's colour, fog or weather.
@@ -4025,6 +4055,95 @@ export function doesSomething(code: Uint8Array): boolean {
         previous = t;
     }
     return false;
+}
+
+// (round T3TUT4) The loops of a translated script (Translator.run's bytes, THUG2 tokens) that can never end: a `while`
+// with no repeat count that has a way out - a break of its own or a return - only in branches the port made dead (an
+// `if` decided false, NEVER: `GotParam <never>`; the `else` of one decided true, `not GotParam <never>`). Such a loop was
+// meant to end and now waits for ever: THPS3's GameFlow_Startup, `while { if IntroScriptFinished {break} wait 1
+// gameframe }` with IntroScriptFinished left out, never ended - the game flow stopped there and Start never paused. A
+// loop with no way out at all (WaitFrameLoop's `while { wait 1 gameframe }`) is the source's own endless wait and is
+// not one. Returns, for each such loop, its index among the script's loops (0 the first).
+export function endlessLoops(code: Uint8Array): number[] {
+    return endlessLoopsIn(
+        [...qb.tokens(Buffer.concat([code.subarray(6), Buffer.from([0])]), true)]
+            .map(([, t, p]) => ({ t, p }))
+            .filter((x) => x.t !== 0x00),
+    );
+}
+// The same of a script's tokens (a Source's body: THUG2 tokens, or the source games' 0x25 / 0x26 if / else).
+export function endlessLoopsIn(toks: readonly { readonly t: number; readonly p: Buffer }[]): number[] {
+    const never = checksum(NEVER);
+    const gotParam = checksum("GotParam");
+    // the condition of the `if` at `k` (its tokens up to the line end): +1 decided true, -1 decided false, 0 kept
+    const decided = (k: number): number => {
+        let j = k + 1;
+        let negate = false;
+        while (toks[j]?.t === 0x39) {
+            negate = !negate;
+            j += 1;
+        }
+        const a = toks[j];
+        const b = toks[j + 1];
+        const end = toks[j + 2];
+        const isNever =
+            a?.t === 0x16 &&
+            a.p.readUInt32LE(0) === gotParam &&
+            b?.t === 0x16 &&
+            b.p.readUInt32LE(0) === never &&
+            (end === undefined || EOL.includes(end.t));
+        if (!isNever) return 0;
+        return negate ? 1 : -1;
+    };
+    interface Frame {
+        kind: "if" | "loop";
+        dead: boolean; // the branch being read can't run (this frame's or an outer one's)
+        cond?: number; // (an if) its decided condition
+        outerDead?: boolean;
+        exits?: number; // (a loop) its live ways out
+        planned?: number; // (a loop) its ways out, live or dead
+        index?: number;
+    }
+    const frames: Frame[] = [];
+    const out: number[] = [];
+    let loops = 0;
+    const deadNow = (): boolean => frames.length > 0 && frames[frames.length - 1]!.dead;
+    const loopFrames = (): Frame[] => frames.filter((f) => f.kind === "loop");
+    for (let k = 0; k < toks.length; k++) {
+        const { t } = toks[k]!;
+        if (t === 0x47 || t === 0x25) {
+            const cond = decided(k);
+            const outer = deadNow();
+            frames.push({ kind: "if", cond, outerDead: outer, dead: outer || cond === -1 });
+        } else if ((t === 0x48 || t === 0x26) && frames[frames.length - 1]?.kind === "if") {
+            const f = frames[frames.length - 1]!;
+            f.dead = f.outerDead! || f.cond === 1;
+        } else if (t === 0x28 && frames[frames.length - 1]?.kind === "if") {
+            frames.pop();
+        } else if (t === 0x20) {
+            frames.push({ kind: "loop", dead: deadNow(), exits: 0, planned: 0, index: loops });
+            loops += 1;
+        } else if (t === 0x21 && frames[frames.length - 1]?.kind === "loop") {
+            const f = frames.pop()!;
+            // (a repeat count after the loop's end: `while { ... } 120` - it ends)
+            const counted = toks[k + 1]?.t === 0x17 || toks[k + 1]?.t === 0x2d;
+            if (!counted && !f.dead && f.planned! > 0 && f.exits === 0) out.push(f.index!);
+        } else if (t === 0x22) {
+            const ls = loopFrames();
+            const f = ls[ls.length - 1];
+            if (f !== undefined) {
+                f.planned! += 1;
+                if (!deadNow()) f.exits! += 1;
+            }
+        } else if (t === 0x29) {
+            // (a return leaves every loop it is in)
+            for (const f of loopFrames()) {
+                f.planned! += 1;
+                if (!deadNow()) f.exits! += 1;
+            }
+        }
+    }
+    return out;
 }
 
 export function* plainTokens(code: Uint8Array): Generator<[number, Buffer]> {

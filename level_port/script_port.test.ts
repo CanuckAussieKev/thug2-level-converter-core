@@ -924,6 +924,50 @@ test("MakeSkaterGoto to a skater-file state THUG2 lacks: brought with its closur
     assert.notEqual(career.command([name("MakeSkaterGoto"), name("SkaterPushPed")], new Set([sp.PED]), false), null);
 });
 
+test("MakeSkaterGoto to a state of a file the translation brings: the skater's own state, LEFT_OUT's skater commands kept (round T3TUT)", () => {
+    // (THPS3's tutorials.qb Tut_Start_Node `MakeSkaterGoto SkaterWaitingForTurorial`: the state holds the skater while
+    // the chapter list is up - SetTrickName stands for its DisablePlayerInput / PlayAnim...; a script it only calls
+    // keeps the level's rule)
+    const EOL_TOK = tok(0x01);
+    const s = Object.create(sp.Source.prototype) as sp.Source;
+    Object.assign(s, {
+        label: "tutorials.qb",
+        names: new Map(),
+        scripts: new Map(
+            (
+                [
+                    ["Tut_Start_Node", [name("MakeSkaterGoto"), name("Waiting"), EOL_TOK, name("Helper")]],
+                    ["Waiting", [name("SetTrickName")]],
+                    ["Helper", [name("SetTrickName")]],
+                ] as [string, sp.Tok[]][]
+            ).map(([n, body]) => [checksum(n), [EOL_TOK, ...body, EOL_TOK]]),
+        ),
+        globals: new Map(),
+    });
+    const [members, tableMembers] = sp.Thug2.memberTable();
+    const thug2 = fakeThug2();
+    Object.assign(thug2, {
+        cfuncs: new Set(CFUNC_NAMES.map(checksum)),
+        members,
+        tableMembers,
+        scripts: new Set(),
+        globals: new Set(),
+        anims: new Set(),
+        uses: new Map(),
+        needs: new Map(),
+    });
+    const words = ["MakeSkaterGoto", "Waiting", "Helper", "SetTrickName", "Tut_Start_Node"];
+    const tr = new sp.Translator([s], thug2, () => true, [], [], new Map(words.map((w) => [checksum(w), w])), {
+        keptIn: ["MakeSkaterGoto"],
+        rewrites: new Map([[checksum("MakeSkaterGoto"), sp.skaterGotoRewrite(new Set(), new Set(), () => null)]]),
+    });
+    const out = tr.run([[checksum("Tut_Start_Node"), sp.NONE]]);
+    const has = (script: string, word: string): boolean =>
+        out.get(checksum(script))!.includes(Buffer.concat([Buffer.from([0x16]), pack("<I", checksum(word))]));
+    assert.equal(has("Waiting", "SetTrickName"), true);
+    assert.equal(has("Helper", "SetTrickName"), false);
+});
+
 test("scriptNeeds: an `if (<ObjType> = <type>)` branch counts only for an object of that type (round PUSHPED)", () => {
     // (THUG2's bails.qb GeneralBail: `Obj_GetType  if (<ObjType> = OBJECT_TYPE_PED)  goto Ped_Skater_BeginBail  endif`
     // - the ped branch made every bail need the ped logic, so the skater's own bail states were refused to it)

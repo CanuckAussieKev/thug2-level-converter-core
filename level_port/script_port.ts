@@ -2760,6 +2760,18 @@ export class Translator {
                 // skater layer's, by name, or brought along as the skater's state: skaterGotoRewrite's comment)
                 if (this.skaterLayer) continue;
                 this.skaterStates.add(value.name()!);
+            } else if (
+                text === "makeskatergoto" &&
+                this.isThps3Script(value.name()!) &&
+                this.translatable(this.where.get(value.name()!)!.label)
+            ) {
+                // (round T3TUT) a state of a file the translation brings (THPS3's tutorials.qb: SkaterWaitingForTurorial,
+                // StartSkatingTutorial, EndOfTutorial - the skater held while the chapter list is up and sent on by a
+                // chapter's start) is the skater's own state as well: run by the skater as its script, it does to the
+                // skater what LEFT_OUT keeps level scripts from doing (isLeftOut) - its pad, camera, friction and
+                // animations, as THPS3's skater runs it. Before, those statements were left out and the held skater
+                // rolled on under the menu.
+                this.skaterStates.add(value.name()!);
             }
             if (this.thug2.scripts.has(value.name()!) && this.isLeftOut(this.text(value.name()!).toLowerCase())) {
                 // (a THUG2 script left out as a command is left out as a script to run too - THPS4's

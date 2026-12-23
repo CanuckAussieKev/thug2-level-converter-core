@@ -1735,6 +1735,8 @@ export class Translator {
     readonly rewrites: ReadonlyMap<number, (toks: Tok[]) => Tok[] | null>;
     // (round PLATFORMTESTS) the source's constant platform answers (TranslatorOptions.platform), for the start-up walk
     readonly platformAnswers: ReadonlyMap<number, boolean>;
+    // (the commands of its tests written as their answers - platformStatements)
+    readonly platformCommands = new Set<number>();
     readonly safe: Record<Context, Set<string>>;
     readonly byName: Record<Context, Set<string>>;
     readonly animCheck: boolean;
@@ -2530,8 +2532,15 @@ export class Translator {
             this.note("left out by the converter's edit");
             return null;
         }
+        // (round PLATFORMTESTS) the command the checks below take: the source's, or what a platform test (D-157) or
+        // sourceStates (D-158) made of it - not another rewrite's (theirs are the converters' own calls, kept as checked
+        // under the source's name)
+        let head = first.name()!;
         const rewrite = this.rewrites.get(first.name()!);
-        if (rewrite !== undefined) {
+        if (this.platformCommands.has(head) && rewrite !== undefined) {
+            toks = rewrite(toks)!;
+            head = toks[0]!.name()!;
+        } else if (rewrite !== undefined) {
             const rewritten = rewrite(toks);
             if (rewritten === null) {
                 this.note(`left out (rewrite): ${this.text(first.name()!)}`);
@@ -2540,7 +2549,9 @@ export class Translator {
             toks = rewritten;
         }
         // (round FREEANIMS2, D-118: the states the statement sends the skater to, the source's own where they differ)
-        toks = this.sourceStates(toks, this.translating !== null && this.skaterStates.has(this.translating));
+        const stated = this.sourceStates(toks, this.translating !== null && this.skaterStates.has(this.translating));
+        if (stated[0] !== toks[0] && stated[0]!.t === 0x16) head = stated[0]!.name()!;
+        toks = stated;
         if (toks[0]!.t === 0x16 && toks[0]!.name() === TRIGGER_TYPE) {
             // (every game's TriggerType made THUG2's array - THUG2's reads through a null without one)
             const made = triggerType(toks, this.railTriggers);
@@ -2566,8 +2577,7 @@ export class Translator {
             }
             return toks.map((_t, k) => this.renamedTok(toks, k));
         }
-        // (round PLATFORMTESTS: the command as now written - a rewrite's or sourceStates' head, D-157 / D-158)
-        const name = toks[0]!.t === 0x16 ? toks[0]!.name()! : first.name()!;
+        const name = head;
         const text = this.text(name).toLowerCase();
         if (toks.length > 1 && toks[1]!.t === 0x07) {
             // (`name = value`: sets a parameter of the running script; with `full` handled above)
@@ -3041,6 +3051,7 @@ export class Translator {
     private platformStatements(answers: PlatformAnswers): Map<number, (toks: Tok[]) => Tok[] | null> {
         const out = new Map<number, (toks: Tok[]) => Tok[] | null>();
         for (const [command, answer] of platformRewrites(answers)) {
+            this.platformCommands.add(command);
             if (typeof answer === "boolean") {
                 const isTrue = checksum("IsTrue");
                 this.names.set(isTrue, "IsTrue");

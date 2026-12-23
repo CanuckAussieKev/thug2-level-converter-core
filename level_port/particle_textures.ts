@@ -58,6 +58,11 @@ export function particleTextureStrings(renames: object | null | undefined): Map<
 // `Name="skidtrail"`).
 export const TEXTURE_STRING_KEYS: ReadonlySet<number> = new Set([checksum("texture"), checksum("name")]);
 
+// Whether a string may be a texture's name: printable ASCII (a file name - not a screen text in another alphabet).
+export function textureName(text: string): boolean {
+    return /^[\x20-\x7e]+$/.test(text);
+}
+
 // A string given as a texture renamed (`strings`: particleTextureStrings), or null when it isn't one of them.
 export function renamedTextureString(text: string, strings: ReadonlyMap<string, string>): string | null {
     return strings.get(text.toLowerCase()) ?? null;
@@ -148,7 +153,7 @@ export function particleTextureReferences(
             else if (wanted?.has(v.value)) add(other, v.value);
         } else if (typeof v === "string") {
             // (round ENGINEPARTICLES: a string given as a texture - TEXTURE_STRING_KEYS)
-            if (key !== null && TEXTURE_STRING_KEYS.has(key)) add(textures, checksum(loadName(v)));
+            if (key !== null && TEXTURE_STRING_KEYS.has(key) && textureName(v)) add(textures, checksum(loadName(v)));
         } else if (v instanceof Struct) for (const [k, x] of v.entries) walk(x, k?.value ?? null);
         else if (Array.isArray(v)) for (const x of v) walk(x, key);
     };
@@ -160,7 +165,9 @@ export function particleTextureReferences(
                 const key = body[k - 2];
                 const given = before?.t === EQUALS && key?.t === NAME ? u32(key.p) : null;
                 if (t === STRING || t === LOCAL_STRING) {
-                    if (given !== null && TEXTURE_STRING_KEYS.has(given)) add(textures, checksum(loadName(text(p))));
+                    const named = text(p);
+                    if (given !== null && TEXTURE_STRING_KEYS.has(given) && textureName(named))
+                        add(textures, checksum(loadName(named)));
                     return;
                 }
                 if (t !== NAME || p.length < 4) return;

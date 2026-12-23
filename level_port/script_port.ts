@@ -1792,6 +1792,7 @@ export class Translator {
     readonly renames: Map<number, number>;
     // (round ENGINEPARTICLES) the renames' particle textures, renamed in a string given as a texture too
     readonly textureStrings: Map<string, string>;
+    private readonly textureNames: Set<number>;
     readonly scopeGame: string | null;
     private scopeMemo = new Map<number, number | null>();
     private changedMemo: Set<number> | null = null;
@@ -1869,6 +1870,7 @@ export class Translator {
         };
         this.renames = new Map(Object.entries(allRenames).map(([a, b]) => [checksum(a), checksum(b)]));
         this.textureStrings = particleTextureStrings(options.renames);
+        this.textureNames = new Set([...this.textureStrings.keys()].map((n) => checksum(n)));
         const setDefault = (text: string): void => {
             if (!this.names.has(checksum(text))) this.names.set(checksum(text), text);
         };
@@ -3125,7 +3127,14 @@ export class Translator {
                 // (the default-parameters line, or an empty line; round SRCDEFS: a random in a default value re-encoded as
                 // the others - THPS4's skutils ShatterAndDie's default `= Random(...)` kept the source's unweighted
                 // layout, a token THUG2's reader misreads)
-                for (const t of st) items.push({ kind: RANDOMS.includes(t.t) ? "random" : "tok", tok: t, orig: t.i });
+                // (round ENGINEPARTICLES: a default naming one of the renames' particle textures renamed - THPS4's and
+                // THUG1's `script BloodOn_Down {... name = "blood_01"}` - defaultTextureTok)
+                for (const [k, t] of st.entries())
+                    items.push({
+                        kind: RANDOMS.includes(t.t) ? "random" : "tok",
+                        tok: n === 0 ? this.defaultTextureTok(st, k) : t,
+                        orig: t.i,
+                    });
                 // (round REACH-T3GOALS2: the default parameters' globals - THPS3's `script GameStart DefaultGoalParams`,
                 // the goals' default texts and cameras: undeclared, EndGame's CameraLevelEnd named nothing and its end
                 // camera never played - the skater's camera below the level showed the sky)
@@ -3587,6 +3596,17 @@ export class Translator {
     // A global's value with the renames made to its names (renamedValue).
     renamedValue(v: qb.QbValue): qb.QbValue {
         return renamedValue(v, this.renames, this.textureStrings);
+    }
+
+    // A default-parameters token `k` given to a texture key (TEXTURE_STRING_KEYS) with the renames of a particle texture
+    // made - a string's, a name's - and any other as it is (the line's other names keep their source spelling).
+    private defaultTextureTok(toks: readonly Tok[], k: number): Tok {
+        const tok = toks[k]!;
+        const key = toks[k - 2];
+        if (this.textureStrings.size === 0 || toks[k - 1]?.t !== 0x07 || key?.t !== 0x16) return tok;
+        if (!TEXTURE_STRING_KEYS.has(key.name()!)) return tok;
+        if (tok.t === 0x16 && !this.textureNames.has(tok.name()!)) return tok;
+        return this.renamedTok(toks, k);
     }
 
     // A statement's token `k` with the renames made: a name renamed, and (round ENGINEPARTICLES, D-155) a string given

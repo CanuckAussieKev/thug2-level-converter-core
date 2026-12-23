@@ -6,6 +6,7 @@ import {
     ownParticleTexture,
     ownParticleTextureNames,
     ownParticleTextureRenames,
+    particlePicture,
     particleTextureLoads,
     particleTextureReferences,
 } from "./particle_textures.ts";
@@ -69,5 +70,26 @@ test("a game's own textures are those it loads and names as a texture", () => {
     assert.deepEqual(
         ownParticleTextureNames(["particles\\dt_flametest01", "bits\\snow", "particles\\water_spray"], [source]),
         ["dt_flametest01", "water_spray"],
+    );
+});
+
+test("a picture is THUG2's: its header, rows bottom-up, swizzled", () => {
+    // 2 x 2: texels 0 1 / 2 3 top-down -> rows bottom-up 2 3 0 1 -> swizzled (x bit first) 2 3 0 1
+    const bgra = Buffer.from([0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3]);
+    const out = particlePicture(2, 2, bgra);
+    assert.equal(out.length, 32 + 16);
+    assert.deepEqual(
+        [out.readUInt32LE(0), out.readUInt32LE(4), out.readUInt32LE(8), out.readUInt32LE(16)],
+        [2, 8, 2, 0],
+    );
+    assert.deepEqual(
+        [...out.subarray(32)].filter((_, i) => i % 4 === 0),
+        [2, 3, 0, 1],
+    );
+    // 4 x 2: rows bottom-up 4..7 0..3; swizzled index of (x, y) = x0 y0 x1 -> stored 4 5 0 1 6 7 2 3
+    const wide = Buffer.from(Array.from({ length: 32 }, (_, i) => i >> 2));
+    assert.deepEqual(
+        [...particlePicture(4, 2, wide).subarray(32)].filter((_, i) => i % 4 === 0),
+        [4, 5, 0, 1, 6, 7, 2, 3],
     );
 });

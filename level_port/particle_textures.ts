@@ -14,6 +14,7 @@
 // own picture, and THUG2's own effects keep THUG2's.
 
 import { checksum, Name, type QbValue, Struct } from "./qb.ts";
+import { unswizzleOrder } from "./tex.ts";
 
 // The name a source game's own particle texture `name` (its file name, without folder or extension) is loaded and
 // referenced by.
@@ -121,4 +122,31 @@ export function ownParticleTextureNames(loads: Iterable<string>, sources: Iterab
         if (named.has(checksum(name)) && !out.has(checksum(name))) out.set(checksum(name), name);
     }
     return [...out.values()];
+}
+
+// THUG2's picture file (<name>.img.xbx) of a texture's texels (`bgra`: width x height, rows top-down - as a DXT level
+// decodes, level_port/dxt.ts decode): THUG2's own particle pictures' header (u32 2, u32 8, width, height, format 0 =
+// 32-bit, u32 0, u16 width, u16 height, u32 0 palette), the rows bottom-up (the sprite's top samples v = 1), swizzled
+// when both sides are powers of two (unswizzleOrder - the game's loader: render_pc/texture_file.cpp read_texture_file).
+// THPS3's levels' own (thug2-thps3-level-converter thps3_particles.ts particleImage) are written the same way.
+export function particlePicture(width: number, height: number, bgra: Uint8Array): Buffer {
+    if (bgra.length < width * height * 4) throw new RangeError(`a ${width}x${height} picture of ${bgra.length} bytes`);
+    const head = Buffer.alloc(32);
+    head.writeUInt32LE(2, 0);
+    head.writeUInt32LE(8, 4);
+    head.writeUInt32LE(width, 8);
+    head.writeUInt32LE(height, 12);
+    head.writeUInt16LE(width, 24);
+    head.writeUInt16LE(height, 26);
+    const texels = Buffer.from(bgra.buffer, bgra.byteOffset, width * height * 4);
+    const rows = Buffer.alloc(width * height * 4);
+    for (let y = 0; y < height; y++)
+        texels.copy(rows, (height - 1 - y) * width * 4, y * width * 4, (y + 1) * width * 4);
+    const pow2 = (v: number): boolean => v > 0 && (v & (v - 1)) === 0;
+    if (!pow2(width) || !pow2(height)) return Buffer.concat([head, rows]);
+    const stored = Buffer.alloc(rows.length);
+    unswizzleOrder(width, height).forEach((at, k) => {
+        rows.copy(stored, at * 4, k * 4, k * 4 + 4);
+    });
+    return Buffer.concat([head, stored]);
 }

@@ -27,6 +27,10 @@
 //   once_on_startup / once_on_exit (optional) the level's intro scripts, scripts of its .qb the level structure names
 //                 under the same keys: the engine's SpawnLevelScript target=<key> spawns one on the skater (THPS3's game
 //                 flow: its levels.qb master_level_list entry's - src/game/skate/level_intro_script.h)
+//   source_career_level (optional) the source game's career level number its load script starts (THPS3's Load_<level>
+//                 `CareerStartLevel level=LevelNum_<x>`, which runs in every mode): written into the level structure under
+//                 the same key, the engine's THPS3 CareerStartLevel at the level's load - its CareerLevelIs answers by it
+//                 (src/game/skate/career_cheats.h)
 //   more_level_qbs (optional) the level structure's more_level_qbs: more .qb files the level loads (paths as the level
 //                 structure writes them, "levels\<level>\<level>_thugpro.qb")
 // and, at the top level next to `levels`, an optional `title`: the level select section's title for a converter this
@@ -73,6 +77,7 @@ export interface LevelEntry {
     extranetanimsscript?: string;
     once_on_startup?: string;
     once_on_exit?: string;
+    source_career_level?: number;
     more_level_qbs?: string[];
     staging?: string;
     [key: string]: unknown;
@@ -245,6 +250,9 @@ export function levelsQbText(manifest: Manifest): string {
             const script = entry[key];
             if (truthy(script)) lines.push(`    ${key}=${script} `);
         }
+        // (round T3INTRO2: the source's career level its load script starts - read by the engine's SetLevelStructureName)
+        if (typeof entry.source_career_level === "number" && Number.isInteger(entry.source_career_level))
+            lines.push(`    source_career_level=${entry.source_career_level} `);
         if (Array.isArray(entry.more_level_qbs) && entry.more_level_qbs.length > 0) {
             // (LoadQB'd by load_level after the level's own .qb: THUGPRO's level changes, nj_thugpro.qb)
             const paths = entry.more_level_qbs.map((q) => `"${q.replaceAll("\\", "\\\\")}"`);

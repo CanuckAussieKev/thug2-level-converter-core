@@ -178,6 +178,7 @@ export const ADDED_C_FUNCTIONS = [
     "PortedCareer_AllSkatersUnlocked",
     "PortedCareer_TryCheatString",
     "PortedCareer_CareerStartLevel",
+    "PortedCareer_CareerLevelIs", // (round T3INTRO2: THPS3's CareerLevelIs - its career module's level, set by every load)
     "PortedCareer_SetGoalBit",
     "PortedCareer_SetLevelFlagBit",
     "PortedCareer_UnSetGoal",

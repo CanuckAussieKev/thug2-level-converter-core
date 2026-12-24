@@ -40,11 +40,18 @@ test("levelsQbText - a level's intro scripts named in its level structure (round
     };
     const text = levelsQbText({
         levels: [
-            { ...entry, once_on_startup: "StartRunScript", once_on_exit: "EndRunScript" },
+            {
+                ...entry,
+                once_on_startup: "StartRunScript",
+                once_on_exit: "EndRunScript",
+                source_career_level: 1,
+            },
             { ...entry, level: "ware" },
         ],
     });
     const [foun, ware] = text.split("script Load_ware");
     assert.match(foun!, /\n {4}once_on_startup=StartRunScript \n {4}once_on_exit=EndRunScript \n/);
-    assert.doesNotMatch(ware!, /once_on_/);
+    // (round T3INTRO2: the source's career level its load script starts)
+    assert.match(foun!, /\n {4}source_career_level=1 \n/);
+    assert.doesNotMatch(ware!, /once_on_|source_career_level/);
 });

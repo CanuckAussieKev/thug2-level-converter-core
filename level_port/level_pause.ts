@@ -27,6 +27,14 @@ export const LEVEL_PAUSE_ITEM = "ported_level_pause_item";
 // written as LEVEL_PAUSE_LIST is; the pipeline's pause menu builds it once the run has been ended (the shared item
 // level_end_run - the pause menu with no way back into the run, as THUG2's classic end of run).
 export const LEVEL_END_RUN_LIST = "ported_level_end_run_list";
+// (round T3INTRO2) A source script's own "show that menu" of a menu the port has a list for - THPS3's `SwitchToMenu
+// menu=game_menu` (its pause menu, RefreshGameMenu's) and `menu=end_run_menu` (its end of a run's,
+// Refresh_EndofRunMenu's): THPS3's SwitchToMenu (THPS3.exe 0x00421A40) makes the menu the root and opens the front end
+// with the game paused (no DoNotPause / DontPauseWhenActive flag given). The port's: the pipeline's script of this name
+// (career_pause.ts levelPauseScripts) - the game paused as Start pauses it (outside a network game), then the pause menu
+// with the level's list, or with `end_run` its end-of-run list (the pause menu with no way back into the run). The new
+// front end draws it; no original screen is shown.
+export const LEVEL_SWITCH_TO_MENU = "ported_level_switch_to_menu";
 // (round T3TUT3) The items of ours a level's list carries, as every free-skate pause menu has them (the
 // career-menus-no-tools rule keeps tools out of careers only): YOUR OPTIONS (the shared hub, as the ported careers'
 // lists carry it) and the tools (the pipeline's one gate for them - DEMOS, PHOTO MODE, RIDE BMX, DEBUG OPTIONS -, in the

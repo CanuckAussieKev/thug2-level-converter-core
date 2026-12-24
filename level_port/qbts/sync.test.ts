@@ -332,6 +332,45 @@ test("Data\\lang edited by hand: the .qb (English) and the language copy using t
     }
 });
 
+test("tables made again without an overlay's tokens (an unpack redone after it): its .ts made again from its .qb", () => {
+    const root = game();
+    try {
+        const x = join(root, "thug2-decomp-test/levels/x/x_scripts");
+        mkdirSync(dirname(x), { recursive: true });
+        // (text only the overlay has: a token of its own in en.json)
+        writeFileSync(`${x}.qb`, module("x_scripts.qb", 2, "Ride the overlay rail"));
+        assert.deepEqual(syncScripts(root, { localise: true }).errors, []);
+        const tokenOf = () => /tr\("([^"]+)"\)/.exec(readFileSync(`${x}.ts`, "utf8"))![1]!;
+        const en = () => JSON.parse(readFileSync(join(root, "Data/lang/en.json"), "utf8")) as Record<string, string>;
+        assert.equal(en()[tokenOf()], "Ride the overlay rail");
+        // (unpack_game --refresh: the made files removed - the tables and Data's .ts -, the game's own made again; the
+        // overlay's .ts, in step with its .qb, kept)
+        rmSync(join(root, "Data/lang"), { recursive: true });
+        for (const f of ["Data/scripts/game/levels", "Data/levels/bo/bo_scripts"]) {
+            rmSync(join(root, `${f}.ts`));
+            if (existsSync(join(root, `${f}.json`))) rmSync(join(root, `${f}.json`));
+        }
+        const report = syncScripts(root, { localise: true });
+        assert.deepEqual(report.errors, []);
+        // (every token a script uses has its text; the overlay's made again from its .qb, its text unchanged)
+        assert.equal(en()[tokenOf()], "Ride the overlay rail");
+        assert.deepEqual(report.untexted, [join("thug2-decomp-test", "levels", "x", "x_scripts.ts")]);
+        assert.deepEqual(values(readFileSync(`${x}.qb`)), { count: 2, text: "Ride the overlay rail" });
+        assert.equal(syncScripts(root).unchanged, 3);
+
+        // (an edited .ts whose token has no text: refused - its .qb can't say what the text was meant to be)
+        const table = en();
+        delete table[tokenOf()];
+        writeFileSync(join(root, "Data/lang/en.json"), JSON.stringify(table));
+        writeFileSync(`${x}.ts`, readFileSync(`${x}.ts`, "utf8").replace("count: 2", "count: 5"));
+        const refused = syncScripts(root);
+        assert.equal(refused.errors.length, 1);
+        assert.match(refused.errors[0]!, /no text in Data\\lang\\en\.json/);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
 // A .cut with its script file and another asset after it: {version, count}, {offset, size, name, type} each, the
 // assets each on 4 bytes.
 function cut(script: Buffer, other: Buffer): Buffer {

@@ -10,7 +10,9 @@
 //   - the .ts or .json edited (their hash isn't the manifest's `made`): the .qb compiled from them (compile_qb.ts),
 //     then the .ts and .json made again from that .qb (the generated form, every record up to date);
 //   - both changed: an error naming the file - nothing written for it;
-//   - a .qb with no .ts: its .ts made; a .ts with no .qb: the .qb compiled.
+//   - a .qb with no .ts: its .ts made; a .ts with no .qb: the .qb compiled;
+//   - a .ts (or .json) using a token with no text in Data\lang (the tables made again without it since - an unpack
+//     redone after an overlay was made): made again from its .qb, its text new tokens; edited too: an error.
 // A Data script's language copies (<name>.qb.fr / .de: game_files.ts languageCopy - what the French / German archive
 // had) are made from the .ts and the language's table (Data\lang\<language>.json) whenever the pair changes, so the
 // QB interpreter reads the same text in each language as TypeScript does; one edited by hand is an error (its edit
@@ -202,6 +204,45 @@ function tokensOf(ts: string, json: string | null, file: string, text: (t: strin
     return out;
 }
 
+// The tokens a .ts and its .json use that have no text in the tables (`text`: English's): a file made against tables
+// that were made again without its tokens since (an unpack redone after an overlay's files were made - --refresh, or
+// --restore and an unpack - makes Data\lang from the game's own files; the overlay's, in step with their .qb, kept
+// their tokens). Read with every token's text known, so that a .ts reads whatever its tokens are - only when a quick
+// look at the text (tr("...") / {"$tr": "..."}, as the emitters write them) finds a token the tables lack.
+function untextedTokens(ts: string, json: string | null, file: string, text: (t: string) => string | undefined) {
+    // (a token written with an escape reads as missing here: the exact read below decides)
+    const written = (s: string, pattern: RegExp) => [...s.matchAll(pattern)].map((m) => m[1]!);
+    const candidates = [
+        ...written(ts, /\btr\(\s*"((?:[^"\\]|\\.)*)"\s*\)/g),
+        ...(json ? written(json, /"\$tr"\s*:\s*"((?:[^"\\]|\\.)*)"/g) : []),
+    ];
+    if (candidates.every((t) => text(t) !== undefined)) return [];
+    const used = new Set<string>();
+    const visit = (node: unknown): void => {
+        if (Array.isArray(node)) node.forEach(visit);
+        else if (node && typeof node === "object") {
+            const token = (node as { token?: unknown }).token;
+            if (typeof token === "string") used.add(token);
+            Object.values(node).forEach(visit);
+        }
+    };
+    const any = () => "";
+    try {
+        visit(readTs(ts, file, any).definitions);
+    } catch {
+        // (a .ts the compiler refuses: its error is the compile's)
+    }
+    if (json)
+        try {
+            const data = readQbData(json, any);
+            visit(data.globals);
+            visit(data.triggers);
+        } catch {
+            // (as above)
+        }
+    return [...used].filter((t) => text(t) === undefined).sort();
+}
+
 // --- the sync ----------------------------------------------------------------------------------------------------------
 
 export type SyncOptions = {
@@ -220,6 +261,7 @@ export type SyncReport = {
     translated: string[]; // .ts made from their .qb (the .qb's path)
     compiled: string[]; // .qb compiled from their .ts (the .ts's path)
     retexted: string[]; // .qb / language copies made again for a token's text edited in Data\lang (the .ts's path)
+    untexted: string[]; // .ts made again from their .qb: tokens with no text in Data\lang (the .ts's path; also in translated)
     sealed: string[]; // manifests given the records sync reads (made by an older tool), nothing else changed
     unchanged: number;
     errors: string[];
@@ -313,6 +355,7 @@ export function syncScripts(game: string, options: SyncOptions = {}): SyncReport
         translated: [],
         compiled: [],
         retexted: [],
+        untexted: [],
         sealed: [],
         unchanged: 0,
         errors: [],
@@ -438,6 +481,18 @@ export function syncScripts(game: string, options: SyncOptions = {}): SyncReport
                         : fileHash(scriptBytes(u.name, disk, patches)) !== m?.from);
                 const tsEdited = disk === null || (m?.made !== undefined && madeHash(ts, json) !== m.made);
                 const previous = tokensOf(ts, json, u.ts, en);
+                // (tokens with no text in the tables: the file is in step only with text for every token it uses - its
+                // .qb, the text itself, makes it again with tokens the tables have; an edited one can't be)
+                const untexted = localizer.tables.en !== undefined ? untextedTokens(ts, json, u.ts, en) : [];
+                if (untexted.length && tsEdited) {
+                    report.errors.push(
+                        `${rel(u.ts)}: no text in Data\\lang\\en.json for ${untexted.slice(0, 5).join(", ")}` +
+                            `${untexted.length > 5 ? ` (+${untexted.length - 5})` : ""} - give the tokens text there, ` +
+                            "or put the .ts back as it was (or remove it) to make it from the .qb",
+                    );
+                    continue;
+                }
+                if (untexted.length) report.untexted.push(rel(u.ts));
                 if (qbChanged && tsEdited) {
                     report.errors.push(
                         `${rel(u.ts)}: both it (or its .json) and ${rel(u.cut ?? u.qb)} changed since the .ts was ` +
@@ -466,7 +521,7 @@ export function syncScripts(game: string, options: SyncOptions = {}): SyncReport
                     });
                     continue;
                 }
-                if (qbChanged) {
+                if (qbChanged || untexted.length) {
                     const made = make(u, disk!, previous, false);
                     if (!made) {
                         report.failed.push(rel(u.cut ?? u.qb));
@@ -605,6 +660,7 @@ export function reportLines(report: SyncReport, dryRun = false): string[] {
         ...report.different.map((f) => `WARNING - its .ts doesn't compile back to its .qb's bytes: ${f}`),
         ...report.errors.map((e) => `ERROR - ${e}`),
         ...report.retexted.map((f) => `made again for its text (Data\\lang): ${f}`),
+        ...report.untexted.map((f) => `made again: tokens with no text in Data\\lang: ${f}`),
         `${dryRun ? "would be: " : ""}${report.translated.length} made from their .qb, ` +
             `${report.compiled.length} compiled from their .ts, ${report.retexted.length} made again for their text, ` +
             `${report.sealed.length} manifests brought up to date, ` +

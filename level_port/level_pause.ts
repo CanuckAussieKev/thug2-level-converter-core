@@ -382,3 +382,46 @@ export function pauseRoots(pause: LevelPause | null): number[] {
     if (pause === null) return [];
     return [...pause.entries, ...(pause.endRun ?? [])].flatMap((e) => ("own" in e ? [e.own.target] : []));
 }
+
+// (round FSPAUSE) A game whose free-skate pause menu is one script of item commands (THPS4's and THUG1's gamemenu.qb
+// create_pause_menu: make_sprite_menu_item id=...), as data: the file and script, the commands that add an item, its
+// items (shared / unmapped), the tests decided for free skate, the shared items that leave the list.
+export interface PauseMenuData {
+    source: string;
+    script: string;
+    itemCommands: readonly string[];
+    shared: ReadonlyMap<number, string>;
+    unmapped: ReadonlyMap<number, string>;
+    decided: ReadonlyMap<number, boolean>;
+    waysOut: ReadonlySet<string>;
+}
+
+// Such a game's free-skate pause list for its level `base` (the game's level name - its load script load_<base>, which
+// `LevelIs` tests), by commonTest's answers and `LevelIs`. Null: the game's file has no such script.
+export function freeSkatePause(
+    sources: readonly scriptPort.Source[],
+    data: PauseMenuData,
+    base: string,
+    nameText: (name: number) => string,
+): LevelPause | null {
+    const file = sources.find((s) => s.label === data.source);
+    const toks = file?.scripts.get(checksum(data.script));
+    if (toks === undefined) return null;
+    const common = commonTest(data.decided, freeSkateMode(sources), globalValueIn(sources), data.source);
+    const load = checksum(`load_${base}`);
+    const levelIs = checksum("LevelIs");
+    const got = evaluateMenu(
+        toks,
+        data.script,
+        {
+            source: data.source,
+            itemId: itemOf(new Set(data.itemCommands.map(checksum))),
+            shared: data.shared,
+            unmapped: data.unmapped,
+            // (LevelIs <load script>: whether the ported level is that level of the game's)
+            test: (line, k) => (line[k]?.name() === levelIs ? line[k + 1]?.name() === load : common(line, k)),
+        },
+        nameText,
+    );
+    return { entries: withOurItems(got.entries, data.waysOut), endRun: null, unmapped: got.unmapped };
+}

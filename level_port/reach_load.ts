@@ -147,8 +147,17 @@ export function levelEntryRoots(l: LevelJson, career: boolean): Root[] {
         if (career && k === "goals_script") continue;
         out.push({ key: checksum(v), why: `levels.json ${k}` });
     }
+    // (round T3INTRO) a level's intro scripts: the free-skate game flow's SpawnLevelScript target=once_on_startup /
+    // once_on_exit runs the one its level structure names (THPS3.exe 0x00422620; the engine's level_intro_script.h)
+    if (!career)
+        for (const k of LEVEL_INTRO_FIELDS) {
+            const v = (l as Record<string, unknown>)[k];
+            if (typeof v === "string" && IDENT.test(v)) out.push({ key: checksum(v), why: `levels.json ${k}` });
+        }
     return out;
 }
+
+const LEVEL_INTRO_FIELDS = ["once_on_startup", "once_on_exit"] as const;
 
 // The career's entry points per level (careers/<id>.json; lower-case level -> roots).
 export function careerRoots(staging: string, id: string): Map<string, Root[]> {

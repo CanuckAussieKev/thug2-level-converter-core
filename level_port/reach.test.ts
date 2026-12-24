@@ -18,7 +18,7 @@ import {
     type TokLike,
     walk,
 } from "./reach.ts";
-import { engineNode, gateInputsProblem } from "./reach_load.ts";
+import { engineNode, gateInputsProblem, levelEntryRoots } from "./reach_load.ts";
 
 test("THUG2's prefix rule: the parts before each '_' (not TRG alone) and before the closing digits", () => {
     assert.deepEqual([...thug2Prefixes("TRG_G_RACE3_Checkpoint_01")].sort(), [
@@ -272,4 +272,13 @@ test("bodyRefs: FormatText ChecksumName's whole format texts", () => {
     );
     assert.deepEqual(r.built, ["%l_KillVehicles"]);
     assert.deepEqual(r.maybe, [""]);
+});
+
+test("levelEntryRoots - a level's intro scripts are free-skate roots (round T3INTRO)", () => {
+    const entry = { level: "foun", once_on_startup: "StartRunScript", once_on_exit: "EndRunScript" };
+    const keys = (career: boolean): number[] => levelEntryRoots(entry, career).map((r) => r.key);
+    assert.ok(keys(false).includes(checksum("StartRunScript")));
+    assert.ok(keys(false).includes(checksum("EndRunScript")));
+    // (a career runs its own start-of-run script: careers/<id>.json)
+    assert.ok(!keys(true).includes(checksum("StartRunScript")));
 });

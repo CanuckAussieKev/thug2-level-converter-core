@@ -15,7 +15,13 @@
 //           line end too, then its statements; 3D <eol>
 //   begin <eol> ... repeat <fields> <eol>
 //   a Random: its table, then each branch, all but the last ending with 2E -> past the last branch
+import { CFUNC_NAMES } from "../thug2_cfuncs.ts";
+import { checksum } from "./checksum.ts";
 import type { Call, Definition, Expr, Field, Literal, ModuleIR, NameRef, Statement } from "./ir.ts";
+
+// The game's C functions: a name of one inside an expression is called there (push_name), and the arguments read after
+// it run up to the ')' - an operator after it would be taken for one and never passed (parse_arguments spins on it).
+const C_FUNCTIONS = new Set(CFUNC_NAMES.map((name) => checksum(name)));
 
 // A piece of the output: bytes, a label (where a jump lands) or a jump to one.
 type Label = { at: number };
@@ -249,13 +255,19 @@ function operand(w: Writer, x: Expr, parent: number, right: boolean): void {
             if (grouped) w.bytes(0x0f);
             return;
         }
-        case "global":
+        case "global": {
+            // (a C function's name as an operator's operand: in parentheses, as the game's own files write it -
+            // `(InNetGame) AND (...)`; bare, the game reads the operator as its argument and never gets past it)
+            const grouped = parent !== 0 && C_FUNCTIONS.has(x.name);
+            if (grouped) w.bytes(0x0e);
             w.name(x.name);
+            if (grouped) w.bytes(0x0f);
             return;
+        }
         case "functionCall": {
-            // (a call with arguments as an operator's operand: in parentheses - the reader takes the operator for
-            // another argument otherwise)
-            const grouped = parent !== 0 && x.fields.length > 0;
+            // (a call as an operator's operand: in parentheses - the reader takes the operator for another argument
+            // otherwise; one without arguments too, as the global case above)
+            const grouped = parent !== 0 && (x.fields.length > 0 || C_FUNCTIONS.has(x.name));
             if (grouped) w.bytes(0x0e);
             w.name(x.name);
             fields(w, x.fields, false);

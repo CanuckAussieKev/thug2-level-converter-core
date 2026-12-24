@@ -283,3 +283,60 @@ test("an installed THUG2's game scripts compile back byte for byte", { skip: !fi
         assert.ok(made.identical, `${file}: ${made.fault}`);
     }
 });
+
+test("a C function's name as an operator's operand is written in parentheses - the game reads no operator as its argument", () => {
+    // `if NOT ((InNetGame) AND (GetGlobalFlag flag=X))`, as the game's files write it: bare, the game's argument reader
+    // (parse_arguments after push_name) never gets past the AND - the game hangs
+    const bytes = Buffer.from([
+        0x23,
+        0x16,
+        ...u32(checksum("t")),
+        0x01,
+        0x47,
+        0x1b,
+        0x00,
+        0x39,
+        0x0e,
+        0x0e,
+        0x16,
+        ...u32(checksum("InNetGame")),
+        0x0f,
+        0x33,
+        0x0e,
+        0x16,
+        ...u32(checksum("GetGlobalFlag")),
+        0x16,
+        ...u32(checksum("flag")),
+        0x07,
+        0x16,
+        ...u32(checksum("X")),
+        0x0f,
+        0x0f,
+        0x01,
+        0x16,
+        ...u32(checksum("a")),
+        0x01,
+        0x28,
+        0x01,
+        0x24,
+        0x01,
+        0x00,
+    ]);
+    bytes.writeUInt16LE(bytes.lastIndexOf(0x28) + 1 - 8, 8); // (the if's distance: to the line end after the endif)
+    const written = writeModule(readIR(bytes, "t.qb"));
+    const name = Buffer.from([0x16, ...u32(checksum("InNetGame"))]);
+    const at = written.indexOf(name);
+    assert.ok(at > 0, "the call is there");
+    assert.equal(written[at - 1], 0x0e, "opened before the name");
+    assert.equal(written[at + 5], 0x0f, "closed after it, before the AND");
+    // a global that is no C function stays bare
+    const plain = Buffer.from(bytes);
+    plain.writeUInt32LE(checksum("some_global_value"), 14);
+    const out = writeModule(readIR(plain, "t.qb"));
+    const value = out.indexOf(Buffer.from([0x16, ...u32(checksum("some_global_value"))]));
+    assert.equal(out[value + 5], 0x33, "a value's name: no parentheses of its own");
+});
+
+function u32(value: number): number[] {
+    return [value & 0xff, (value >>> 8) & 0xff, (value >>> 16) & 0xff, (value >>> 24) & 0xff];
+}

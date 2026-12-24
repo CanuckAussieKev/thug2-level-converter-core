@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import { installFiles } from "./ported_levels.ts";
+import { installFiles, levelsQbText } from "./ported_levels.ts";
 
 test("installFiles - a staging's movies merged into the overlay's movies folder (round T3CHEATS3)", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "install-"));
@@ -27,4 +27,24 @@ test("installFiles - a staging's movies merged into the overlay's movies folder 
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test("levelsQbText - a level's intro scripts named in its level structure (round T3INTRO)", () => {
+    const entry = {
+        level: "foun",
+        display: "THPS3 FOUNDRY",
+        name: "Foundry",
+        level_num: 60,
+        default_stats: 6,
+        lighting: {},
+    };
+    const text = levelsQbText({
+        levels: [
+            { ...entry, once_on_startup: "StartRunScript", once_on_exit: "EndRunScript" },
+            { ...entry, level: "ware" },
+        ],
+    });
+    const [foun, ware] = text.split("script Load_ware");
+    assert.match(foun!, /\n {4}once_on_startup=StartRunScript \n {4}once_on_exit=EndRunScript \n/);
+    assert.doesNotMatch(ware!, /once_on_/);
 });

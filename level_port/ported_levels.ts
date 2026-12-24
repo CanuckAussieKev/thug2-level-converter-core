@@ -24,6 +24,9 @@
 //   extranetanimsscript (optional) the same for the level structure's extranetanimsscript, which THUG2's load_level runs
 //                 only in a network game (where it runs no load_level_anims): the animation sets of the peds a network
 //                 game makes there (THPS4's goal pros on THPS4's rig)
+//   once_on_startup / once_on_exit (optional) the level's intro scripts, scripts of its .qb the level structure names
+//                 under the same keys: the engine's SpawnLevelScript target=<key> spawns one on the skater (THPS3's game
+//                 flow: its levels.qb master_level_list entry's - src/game/skate/level_intro_script.h)
 //   more_level_qbs (optional) the level structure's more_level_qbs: more .qb files the level loads (paths as the level
 //                 structure writes them, "levels\<level>\<level>_thugpro.qb")
 // and, at the top level next to `levels`, an optional `title`: the level select section's title for a converter this
@@ -68,6 +71,8 @@ export interface LevelEntry {
     startup_script?: string;
     goals_script?: string;
     extranetanimsscript?: string;
+    once_on_startup?: string;
+    once_on_exit?: string;
     more_level_qbs?: string[];
     staging?: string;
     [key: string]: unknown;
@@ -234,6 +239,11 @@ export function levelsQbText(manifest: Manifest): string {
             // (load_level runs it only in a network game, after the particle textures - THUG2's own key, which none of
             // its levels uses: the animation sets a network game needs, load_level_anims running only outside one)
             lines.push(`    extranetanimsscript=${entry.extranetanimsscript} `);
+        }
+        // (round T3INTRO: the level's intro scripts - read by the engine's SpawnLevelScript, never by THUG2's load_level)
+        for (const key of ["once_on_startup", "once_on_exit"] as const) {
+            const script = entry[key];
+            if (truthy(script)) lines.push(`    ${key}=${script} `);
         }
         if (Array.isArray(entry.more_level_qbs) && entry.more_level_qbs.length > 0) {
             // (LoadQB'd by load_level after the level's own .qb: THUGPRO's level changes, nj_thugpro.qb)

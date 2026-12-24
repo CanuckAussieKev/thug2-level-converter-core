@@ -1269,10 +1269,12 @@ export const CFUNC_NAMES: readonly string[] = [
 // AllowPause / SwitchToReplayIdleMode (round T1BRING2): THUG1's two stubs (THUG.exe 0x00521040 / 0x00529020 - they do nothing
 // and answer true; the engine's answer is the same). CreateParticleSystem / DestroyParticleSystem / ParticleExists
 // (round T1BRING2): THPS4's particle commands, which the engine has (game/skate/career_particles.cpp) and THUG1's career
-// calls with the same parameters (THUG.exe 0x00521290 / 0x00521520 / 0x00521590). IntroScriptFinished (round T3TUT4):
-// THPS3's (0x00422BA0 -> 0x00437C10) - whether the level's intro script has ended; the engine runs none (the game flows'
-// SpawnLevelScript is left out), so true as THPS3's with none (game/skate/ported_career.cpp). Left out, it was NEVER and
-// THPS3's GameFlow_Startup waited on it for ever. RunningReplay (round T3TUT4): THPS4's (0x0053C880: its replay module
+// calls with the same parameters (THUG.exe 0x00521290 / 0x00521520 / 0x00521590). ShouldRunIntroScript /
+// SpawnLevelScript / IntroScriptFinished (rounds T3TUT4, T3INTRO): THPS3's level intro script (0x00422AD0, 0x00422620,
+// 0x00422BA0 -> 0x00437C10) - whether the level's intro is due (a level loaded that wasn't the last, once), the level
+// structure's once_on_startup / once_on_exit script spawned on the skater (ported_levels.ts writes them), and whether it
+// has ended, stepping it (game/skate/level_intro_script.h). Left out, IntroScriptFinished was NEVER and THPS3's
+// GameFlow_Startup waited on it for ever; T3TUT4's stand-in answered true with no intro ever run. RunningReplay (round T3TUT4): THPS4's (0x0053C880: its replay module
 // playing back) and THUG1's (0x00526720: false always) - false, THUG2 plays no replays. Left out, `if NOT RunningReplay`
 // was decided false and THPS4's GameFlow_PlayRun never bound the pause key. AllowPause stays THUG1's / THPS4's stub
 // (THPS4.exe 0x0050E020 the same); THPS3's real one (0x00421740) is rewritten by the pipeline (career_tricks.ts).
@@ -1285,6 +1287,8 @@ export const ENGINE_CFUNC_NAMES: readonly string[] = [
     "CreateParticleSystem",
     "DestroyParticleSystem",
     "ParticleExists",
+    "ShouldRunIntroScript",
+    "SpawnLevelScript",
     "IntroScriptFinished",
     "RunningReplay",
 ];

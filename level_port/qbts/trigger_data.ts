@@ -206,6 +206,8 @@ export const ADDED_C_FUNCTIONS = [
     "PortedCareer_JustGotGoal",
     "PortedCareer_JustGotFlag",
     "PortedCareer_JustGotLevelFlag",
+    "PortedCareer_JustGotLevelFlagBit", // (round T3CEND: THPS3's GameFlow_End's JustGotFlag of a level's flag bit)
+    "PortedCareer_RunStatistics", // (round T3CEND: the run's values and the level's records for THPS3's statistics_screen)
     "PortedCareer_SetScoreGoal",
     "PortedCareer_ClearScoreGoals",
     "PortedCareer_UnSetFlag",

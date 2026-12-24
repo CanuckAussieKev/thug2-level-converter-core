@@ -408,6 +408,16 @@ export function freeSkatePause(
     const toks = file?.scripts.get(checksum(data.script));
     if (toks === undefined) return null;
     const common = commonTest(data.decided, freeSkateMode(sources), globalValueIn(sources), data.source);
+    // (the ids by the source's own names, where the caller's names haven't them: the report names the items not made)
+    const named = (n: number): string => {
+        const text = nameText(n);
+        if (!text.startsWith("#")) return text;
+        for (const s of sources) {
+            const own = s.names.get(n);
+            if (own !== undefined) return own;
+        }
+        return text;
+    };
     const load = checksum(`load_${base}`);
     const levelIs = checksum("LevelIs");
     const got = evaluateMenu(
@@ -421,7 +431,7 @@ export function freeSkatePause(
             // (LevelIs <load script>: whether the ported level is that level of the game's)
             test: (line, k) => (line[k]?.name() === levelIs ? line[k + 1]?.name() === load : common(line, k)),
         },
-        nameText,
+        named,
     );
     return { entries: withOurItems(got.entries, data.waysOut), endRun: null, unmapped: got.unmapped };
 }

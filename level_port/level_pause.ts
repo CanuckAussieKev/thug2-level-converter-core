@@ -35,6 +35,29 @@ export const LEVEL_END_RUN_LIST = "ported_level_end_run_list";
 // with the level's list, or with `end_run` its end-of-run list (the pause menu with no way back into the run). The new
 // front end draws it; no original screen is shown.
 export const LEVEL_SWITCH_TO_MENU = "ported_level_switch_to_menu";
+// (round T3INTRO3) The rewrite of a source's `SwitchToMenu menu=<menu>` for the menus a level's lists are (`switched`:
+// the menu's name -> LEVEL_SWITCH_TO_MENU's flags - THPS3's thps3_pause.ts SWITCHED_MENUS): LEVEL_SWITCH_TO_MENU with
+// those flags. One rule for every script that shows them - the THPS3 converter's level and intro scripts, the
+// pipeline's THPS3 level layer (gameflow.qb GameFlow_End's `SwitchToMenu menu=end_run_menu`, the end of a run). Null (left
+// out, the convert report names it) for another menu or a statement with more than `menu=` (THPS3's DoNotPause /
+// DontPauseWhenActive...: a network game's).
+export function switchToMenuRewrite(
+    switched: ReadonlyMap<number, readonly string[]>,
+): (toks: readonly scriptPort.Tok[]) => scriptPort.Tok[] | null {
+    return (toks) => {
+        const words = toks.filter((t) => !scriptPort.EOL.includes(t.t));
+        const at = words.findIndex((t, k) => t.t === 0x16 && t.name() === checksum("menu") && words[k + 1]?.t === 0x07);
+        const menu = at < 0 ? undefined : words[at + 2];
+        const flags = menu?.t === 0x16 ? switched.get(menu.name()!) : undefined;
+        if (flags === undefined || words.length !== 4) return null;
+        const i = toks[0]!.i;
+        return [
+            scriptPort.nameTok(checksum(LEVEL_SWITCH_TO_MENU), i),
+            ...flags.map((f) => scriptPort.nameTok(checksum(f), i)),
+            ...toks.filter((t) => scriptPort.EOL.includes(t.t)),
+        ];
+    };
+}
 // (round T3TUT3) The items of ours a level's list carries, as every free-skate pause menu has them (the
 // career-menus-no-tools rule keeps tools out of careers only): YOUR OPTIONS (the shared hub, as the ported careers'
 // lists carry it) and the tools (the pipeline's one gate for them - DEMOS, PHOTO MODE, RIDE BMX, DEBUG OPTIONS -, in the

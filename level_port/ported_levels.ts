@@ -28,9 +28,10 @@
 //                 under the same keys: the engine's SpawnLevelScript target=<key> spawns one on the skater (THPS3's game
 //                 flow: its levels.qb master_level_list entry's - src/game/skate/level_intro_script.h)
 //   source_career_level (optional) the source game's career level number its load script starts (THPS3's Load_<level>
-//                 `CareerStartLevel level=LevelNum_<x>`, which runs in every mode): written into the level structure under
-//                 the same key, the engine's THPS3 CareerStartLevel at the level's load - its CareerLevelIs answers by it
-//                 (src/game/skate/career_cheats.h)
+//                 `CareerStartLevel level=LevelNum_<x>`; (round T3INTRO3) THPS4's and THUG1's load_level `CareerStartLevel
+//                 level=<level_number>` - the level structure's: each runs in every mode): written into the level
+//                 structure under the same key, the engine's source CareerStartLevel at the level's load - the source's
+//                 CareerLevelIs (SOURCE_CAREER_LEVEL_IS) answers by it (src/game/skate/career_cheats.h)
 //   more_level_qbs (optional) the level structure's more_level_qbs: more .qb files the level loads (paths as the level
 //                 structure writes them, "levels\<level>\<level>_thugpro.qb")
 // and, at the top level next to `levels`, an optional `title`: the level select section's title for a converter this
@@ -45,6 +46,7 @@ import { exitWith } from "../lib/cli.ts";
 import { jsonText, parseJson } from "../lib/json.ts";
 import { Float, floatText } from "../lib/numbers.ts";
 import { readText, valueText, writeText } from "../lib/text.ts";
+import { Name, type QbFile, type Struct } from "./qb.ts";
 
 export const MANIFEST = "levels.json";
 // The staging folders, in the order their levels are listed.
@@ -57,6 +59,25 @@ export const STAGINGS = [
     "thug2-decomp-thp8",
     "thug2-decomp-thpg",
 ] as const;
+
+// (round T3INTRO3) The command a source game's CareerLevelIs runs as in the port's free-skate scripts and layers
+// (THPS3.exe 0x00420720, THPS4.exe 0x0051AB20, THUG.exe 0x00534A80: each the career module's level, which its
+// CareerStartLevel sets - THPS3 0x004205E0, THPS4 0x0051AAF0, THUG1 0x00534A50 - from every load script, in every mode):
+// the engine's one state, set from the level structure's source_career_level as the level loads. THUG2's CareerLevelIs
+// answers THUG2's load_level's CareerStartLevel instead (a ported structure's level_number=LevelNum_Default).
+export const SOURCE_CAREER_LEVEL_IS = "PortedCareer_CareerLevelIs";
+// (round T3INTRO3) A source level structure's career level number - THPS4's and THUG1's load_level `CareerStartLevel
+// level=<level_number>`: its `level_number`, an integer or a global the source's Levels.qb (`levels`) defines as one
+// (LevelNum_Alc = 3). Null when it has none.
+export function structureCareerLevel(struct: Struct | undefined, levels: QbFile): number | null {
+    const value = struct?.get("level_number");
+    if (typeof value === "number" && Number.isInteger(value)) return value;
+    if (value instanceof Name) {
+        for (const [key, v] of levels.globals)
+            if (key.value === value.value && typeof v === "number" && Number.isInteger(v)) return v;
+    }
+    return null;
+}
 
 export interface LevelEntry {
     folder?: string;

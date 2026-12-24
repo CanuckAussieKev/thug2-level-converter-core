@@ -55,3 +55,16 @@ test("levelsQbText - a level's intro scripts named in its level structure (round
     assert.match(foun!, /\n {4}source_career_level=1 \n/);
     assert.doesNotMatch(ware!, /once_on_|source_career_level/);
 });
+
+test("(round T3INTRO3) a source structure's career level: its level_number, a number or a global of its Levels.qb", async () => {
+    const { structureCareerLevel } = await import("./ported_levels.ts");
+    const { Name, QbFile, Struct, checksum } = await import("./qb.ts");
+    const levels = Object.create(QbFile.prototype) as InstanceType<typeof QbFile>;
+    Object.defineProperty(levels, "globals", { value: [[new Name(checksum("LevelNum_Alc")), 3]] });
+    const struct = (v: unknown): InstanceType<typeof Struct> =>
+        new Struct([[new Name(checksum("level_number")), v as never]]);
+    assert.equal(structureCareerLevel(struct(new Name(checksum("LevelNum_Alc"))), levels), 3);
+    assert.equal(structureCareerLevel(struct(7), levels), 7);
+    assert.equal(structureCareerLevel(struct(new Name(checksum("LevelNum_None"))), levels), null);
+    assert.equal(structureCareerLevel(undefined, levels), null);
+});

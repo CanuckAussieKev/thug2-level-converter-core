@@ -163,3 +163,20 @@ test("the free-skate mode is the source's mode_freeskate structure; a global's s
     assert.deepEqual([...pause.freeSkateMode([src])], [[c("is_freeskate"), 1]]);
     assert.equal(pause.globalValueIn([src])(c("bootstrap_build")), 0);
 });
+
+test("(round T3INTRO3) SwitchToMenu of a level's list: LEVEL_SWITCH_TO_MENU with its flags; another menu or more flags left out", () => {
+    const rewrite = pause.switchToMenuRewrite(
+        new Map<number, readonly string[]>([
+            [c("game_menu"), []],
+            [c("end_run_menu"), ["end_run"]],
+        ]),
+    );
+    const words = (t: scriptPort.Tok[] | null): string =>
+        (t ?? []).map((k) => (k.t === 0x16 ? nameText(k.name()!) : ";")).join(" ");
+    NAMES.set(c(pause.LEVEL_SWITCH_TO_MENU), pause.LEVEL_SWITCH_TO_MENU);
+    NAMES.set(c("end_run"), "end_run");
+    assert.equal(words(rewrite(toks("SwitchToMenu menu = end_run_menu ;"))), `${pause.LEVEL_SWITCH_TO_MENU} end_run ;`);
+    assert.equal(words(rewrite(toks("SwitchToMenu menu = game_menu ;"))), `${pause.LEVEL_SWITCH_TO_MENU} ;`);
+    assert.equal(rewrite(toks("SwitchToMenu menu = stats_menu ;")), null);
+    assert.equal(rewrite(toks("SwitchToMenu menu = end_run_menu DontPauseWhenActive ;")), null);
+});

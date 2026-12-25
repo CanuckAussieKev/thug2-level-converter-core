@@ -1793,3 +1793,30 @@ test("(round DROPROWS) callsLeftOut: a parameter's value is data, never a call o
     // (a bare left-out name is still a call)
     assert.equal(tr.callsLeftOut([name("goal_cam_end")], 0), true);
 });
+
+test("(round DROPROWS) condition: the engine's build tests THUG2 hasn't (IsDemo) as the retail PC build answers them", () => {
+    const names = new Map<number, string>(["IsDemo", "GotParam"].map((w) => [checksum(w), w]));
+    const tr = Object.create(sp.Translator.prototype) as sp.Translator;
+    Object.assign(tr, {
+        names,
+        full: false,
+        strictConditions: false,
+        guard: null,
+        proximInside: false,
+        command: () => null,
+        assignedGlobals: () => undefined,
+        leftOut: new Map(),
+        negatedLeftOut: [],
+        translating: null,
+        thug2: { cfuncs: new Set(), members: new Map(), scripts: new Set() },
+    });
+    const words = (toks: sp.Tok[]): string[] => toks.map((t) => (t.t === 0x16 ? tr.text(t.name()!) : `<${t.t}>`));
+    // (`if NOT IsDemo`: true - the retail build is no demo; `if IsDemo`: false)
+    assert.deepEqual(words(tr.condition([tok(0x39), name("IsDemo")], new Set(), false)), [
+        "<57>",
+        "GotParam",
+        sp.NEVER,
+    ]);
+    assert.deepEqual(words(tr.condition([name("IsDemo")], new Set(), false)), ["GotParam", sp.NEVER]);
+    assert.deepEqual(tr.negatedLeftOut, []);
+});

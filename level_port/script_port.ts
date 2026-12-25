@@ -3273,13 +3273,31 @@ export class Translator {
             this.negatedLeftOut.push({ script: this.text(this.translating), command: this.text(command) });
     }
 
+    // (round DROPROWS) A condition whose test is one of the engine's build conditions THUG2 hasn't (RETAIL_PATH: THPS4's
+    // IsDemo) as the retail PC build answers it - the converter's decided marker (ALWAYS / NEVER), its negations kept.
+    // Left out, `if NOT IsDemo` was decided false: THPS4's level select, reset_career, its save's Load and the start-up's
+    // flags under it never ran.
+    private retailTests(content: Tok[]): Tok[] {
+        let k = 0;
+        while (k < content.length && content[k]!.t === 0x39) k += 1;
+        const head = content[k];
+        if (head?.t !== 0x16 || content[k + 1]?.t === 0x42) return content;
+        const name = head.name()!;
+        const holds = RETAIL_PATH.get(name);
+        if (holds === undefined) return content;
+        if (this.thug2.cfuncs.has(name) || this.thug2.members.has(name) || this.thug2.scripts.has(name)) return content;
+        const marker = holds ? ALWAYS : NEVER;
+        this.names.set(checksum(marker), marker);
+        return [...content.slice(0, k), nameTok(checksum(marker), head.i), ...content.slice(k + 1)];
+    }
+
     protected never(i: number): Tok[] {
         return [nameTok(checksum("GotParam"), i), nameTok(checksum(NEVER), i)];
     }
 
     condition(toks: readonly Tok[], contexts: ReadonlySet<Context>, discover: boolean): Tok[] {
         // An if's condition: kept, or always false (`not <condition>`, 0x39, too).
-        const content = this.negatedTests(toks.filter((t) => !EOL.includes(t.t)));
+        const content = this.retailTests(this.negatedTests(toks.filter((t) => !EOL.includes(t.t))));
         // (round T1BRING) The source's globals THUG2 hasn't that the condition's expression reads - `if (TOD_ENABLED)`,
         // `if (Fog_on)`: used globals too (assignedGlobals' rule), declared by globalsNs. Read only there they were never
         // declared and the condition was false - THUG1's script_change_tod never set the scene's colour, fog or weather.

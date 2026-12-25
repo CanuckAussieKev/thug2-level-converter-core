@@ -68,6 +68,10 @@
       "types": "./level_port/drop_audit.ts",
       "default": "./level_port/drop_audit.js"
     },
+    "./level_port/left_out_tests.ts": {
+      "types": "./level_port/left_out_tests.ts",
+      "default": "./level_port/left_out_tests.js"
+    },
     "./level_port/dxt.ts": {
       "types": "./level_port/dxt.ts",
       "default": "./level_port/dxt.js"

@@ -1750,3 +1750,46 @@ test("condition: a source engine's negated test as THUG2's test negated (NEGATED
         [checksum("Obj_ObjectInRect"), checksum("dist"), 0x07, 0x17],
     );
 });
+
+test("(round DROPROWS) condition: `if NOT <left out>` decided false and recorded by the final translation", () => {
+    const names = new Map<number, string>(
+        ["IntroScriptFinished", "GotParam", "Startup", sp.NEVER].map((w) => [checksum(w), w]),
+    );
+    const tr = Object.create(sp.Translator.prototype) as sp.Translator;
+    Object.assign(tr, {
+        names,
+        full: false,
+        strictConditions: false,
+        guard: null,
+        proximInside: false,
+        command: () => null, // (left out)
+        assignedGlobals: () => undefined,
+        leftOut: new Map(),
+        negatedLeftOut: [],
+        translating: checksum("Startup"),
+        thug2: { cfuncs: new Set(), members: new Map(), scripts: new Set() },
+    });
+    const words = (toks: sp.Tok[]): string[] => toks.map((t) => (t.t === 0x16 ? tr.text(t.name()!) : `<${t.t}>`));
+    // (the discovering pass notes it, only the final one records it)
+    assert.deepEqual(words(tr.condition([tok(0x39), name("IntroScriptFinished")], new Set(), true)), [
+        "GotParam",
+        sp.NEVER,
+    ]);
+    assert.deepEqual(tr.negatedLeftOut, []);
+    tr.condition([tok(0x39), name("IntroScriptFinished")], new Set(), false);
+    assert.deepEqual(tr.negatedLeftOut, [{ script: "Startup", command: "IntroScriptFinished" }]);
+    assert.equal(tr.leftOut.get("negated test of something left out: IntroScriptFinished"), 2);
+});
+
+test("(round DROPROWS) callsLeftOut: a parameter's value is data, never a call of a left-out command", () => {
+    const names = new Map<number, string>(["ScreenElementExists", "id", "goal_cam_end"].map((w) => [checksum(w), w]));
+    const tr = Object.create(sp.Translator.prototype) as sp.Translator;
+    Object.assign(tr, { names, isLeftOut: (text: string) => text.startsWith("goal_") });
+    const content = [name("ScreenElementExists"), name("id"), tok(0x07), name("goal_cam_end")];
+    assert.deepEqual(
+        content.map((_t, j) => tr.callsLeftOut(content, j)),
+        [false, false, false, false],
+    );
+    // (a bare left-out name is still a call)
+    assert.equal(tr.callsLeftOut([name("goal_cam_end")], 0), true);
+});

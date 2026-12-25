@@ -38,6 +38,7 @@ import { pack, unpackNumbers } from "../lib/struct.ts";
 import { decodeLatin1, encodeLatin1, hex8 } from "../lib/text.ts";
 import { ADDED_MEMBERS } from "./added_members.ts";
 import { recordDrops } from "./drop_audit.ts";
+import { recordLeftOutTests } from "./left_out_tests.ts";
 import { particleTextureStrings, renamedTextureString, TEXTURE_STRING_KEYS } from "./particle_textures.ts";
 import { type PlatformAnswers, platformConstants, platformRewrites } from "./platform_tests.ts";
 import { type LevelEntry, loadScriptName, structName } from "./ported_levels.ts";
@@ -1770,6 +1771,8 @@ export class Translator {
     readonly keptIn: Set<string>;
     readonly ownKills: Set<number>;
     translating: number | null = null; // (the script translate() is on)
+    // (round DROPROWS) the final translation's negated tests of something left out (left_out_tests.ts)
+    negatedLeftOut: { script: string; command: string }[] = [];
     readonly strictConditions: boolean;
     readonly railTriggers: boolean;
     readonly shownPrefixes: string[];
@@ -3088,11 +3091,15 @@ export class Translator {
     // (round T1BRING2) Whether the name token at `at` of an expression is a left-out command called there: not a
     // parameter's key (`name=`) and not a local read (`<oldskool_icon>` - THUG1's initialize_oldskool_icons names a local
     // after THUG2's OldSkool_Icon, which the condition took for the call: the icons were never killed once unlocked).
+    // (round DROPROWS) Nor a parameter's value (`id=goal_cam_end`): data handed to the command, never called - THUG1's
+    // `if NOT ScreenElementExists id=goal_cam_end` was decided false for the id's goal_ prefix, so Russia's pro-score
+    // goal never showed "You are off-camera!".
     callsLeftOut(content: readonly Tok[], at: number): boolean {
         const t = content[at]!;
         return (
             t.t === 0x16 &&
             content[at - 1]?.t !== 0x2d &&
+            content[at - 1]?.t !== 0x07 &&
             content[at + 1]?.t !== 0x07 &&
             this.isLeftOut(this.text(t.name()!).toLowerCase())
         );
@@ -3258,6 +3265,14 @@ export class Translator {
         return [...not, nameTok(checksum(to), head.i), ...content.slice(k + 1)];
     }
 
+    // (round DROPROWS) `if NOT <command>` decided false because the command is left out (left_out_tests.ts): noted, and
+    // recorded by the final translation for the audit
+    private leftOutTest(command: number, discover: boolean): void {
+        this.note(`negated test of something left out: ${this.text(command)}`);
+        if (!discover && this.translating !== null)
+            this.negatedLeftOut.push({ script: this.text(this.translating), command: this.text(command) });
+    }
+
     protected never(i: number): Tok[] {
         return [nameTok(checksum("GotParam"), i), nameTok(checksum(NEVER), i)];
     }
@@ -3285,12 +3300,19 @@ export class Translator {
         if (content.length > 1 && content[0]!.t === 0x39 && (this.full || this.strictConditions)) {
             const kept = this.condition(content.slice(1), contexts, discover);
             const last = kept[kept.length - 1]!;
-            return last.t === 0x16 && last.name() === checksum(NEVER) ? kept : [content[0]!, ...kept];
+            const neverName = last.t === 0x16 && last.name() === checksum(NEVER);
+            const head = content[1]!;
+            if (neverName && head.t === 0x16 && head.name() !== checksum(NEVER) && head.name() !== checksum(ALWAYS))
+                this.leftOutTest(head.name()!, discover);
+            return neverName ? kept : [content[0]!, ...kept];
         }
         if (content.length > 1 && content[0]!.t === 0x39 && content[1]!.t === 0x16) {
             // `if NOT <command>`: the command checked as any other (left out: the condition is false)
             const kept = this.command(content.slice(1), contexts, discover);
-            if (kept === null) return this.never(content[0]!.i);
+            if (kept === null) {
+                this.leftOutTest(content[1]!.name()!, discover);
+                return this.never(content[0]!.i);
+            }
             return [content[0]!, ...kept];
         }
         if (this.strictConditions && content.some((t, j) => this.callsLeftOut(content, j))) {
@@ -3352,10 +3374,12 @@ export class Translator {
         for (const name of this.contexts.keys()) if (!this.reachedByRoots.has(name)) this.keptOnly.add(name);
         this.reachedByRoots = null;
         this.leftOut = new Map();
+        this.negatedLeftOut = [];
         this.usedGlobals = new Set();
         const out = new Map<number, Buffer>();
         for (const name of sortedNumbers(this.contexts.keys())) out.set(name, this.translate(name, false));
         recordDrops(this.auditPart, this.leftOut);
+        recordLeftOutTests(this.auditPart, this.negatedLeftOut);
         return out;
     }
 

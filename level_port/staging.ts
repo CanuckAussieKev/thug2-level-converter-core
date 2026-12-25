@@ -9,12 +9,14 @@
 //   freshLevelFolder(out, name)  <out>\levels\<name>, emptied: a level converted again keeps nothing of its old files
 //   finish(out)                  after converting: on an unpacked game whose script folder `out` is, its .qb / .ts
 //                                pairs brought into step (qbts/sync.ts syncWritten - both script engines read the same
-//                                levels); the lines to print, the last installHint's
+//                                levels); its translations' negated tests of something left out written into it
+//                                (left_out_tests.ts); the lines to print, the last installHint's
 //   installHint(out)             the converters' last line: what installs the levels into the game
 
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { exitWith } from "../lib/cli.ts";
+import { LEFT_OUT_TESTS_FILE, writeLeftOutTests } from "./left_out_tests.ts";
 import { MANIFEST } from "./ported_levels.ts";
 import { reportLines, syncWritten } from "./qbts/sync.ts";
 
@@ -58,7 +60,13 @@ export const installHint = (out: string): string =>
 
 // The lines a converter prints when it has written `out`: the sync's (an unpacked game's script folder - nothing on a
 // packed game or outside one), then installHint's.
+// (round DROPROWS) And first its translations' negated tests of something left out into it (left_out_tests.ts).
 export function finish(out: string): string[] {
+    const tests = writeLeftOutTests(out);
     const report = syncWritten(out);
-    return [...(report ? reportLines(report).map((line) => `scripts (unpacked game): ${line}`) : []), installHint(out)];
+    return [
+        `negated tests of something left out: ${tests} (${LEFT_OUT_TESTS_FILE})`,
+        ...(report ? reportLines(report).map((line) => `scripts (unpacked game): ${line}`) : []),
+        installHint(out),
+    ];
 }

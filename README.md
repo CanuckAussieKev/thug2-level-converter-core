@@ -208,6 +208,11 @@ environment names a file: `THUG2_DROP_AUDIT=<file.jsonl>` (one line per game / l
 level of the games with it set, then `node level_port/drop_audit.ts <after.jsonl> [<before.jsonl>] [--detail <class or
 part>]` prints the counts by game, part (free skate, career, models...) and class, before and after.
 
+`level_port/left_out_tests.ts` records every negated test of something a translation left out (`if NOT <command>`
+with the command left out - decided false, which is the source's answer only where its command would have answered
+true): `staging.ts finish` writes a converter's into its output folder (`left_out_tests.json`: scope, part, script,
+command), `readLeftOutTests` reads them back, `leftOutTests` gives this process's own.
+
 `level_port/reach.ts` is the reachability audit of a ported level: a level on either side - the source game's own files,
 or a convert's output - is walked from its entry points (its level structure's scripts, the engine's hard-coded ones,
 nodes created at start, restarts and rails, names mentioned by what is reached, links, node fields, prefix operations

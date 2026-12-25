@@ -181,41 +181,42 @@ test("hidesShown: Invisible / Kill prefix= of a set kept shown, not name= or oth
     assert.equal(tr.hidesShown(prefix("SkWare_Light")), false);
 });
 
-test("withoutUndrawn: Create / Kill of collision-only geometry kept (collisionOnly), Visible and the left-out not", () => {
-    const words = ["prefix", "name", "Kill", "Create", "Visible", "Wall_A", "Wall_B", "Wall_Drawn", "Gone"];
+test("(round REACH6) Visible / Invisible / Create / Kill / Shatter of geometry without a scene sector kept as written", () => {
+    // (the engine looks the sector up checked - game/commands/node_object_cfuncs.cpp checked_scene_sector - and does
+    // nothing for a missing one, as THUG2's own Create; a prefix= over such nodes is passed as it is, never split)
+    const [members, tableMembers] = sp.Thug2.memberTable();
+    const thug2 = fakeThug2();
+    Object.assign(thug2, {
+        cfuncs: new Set(CFUNC_NAMES.map(checksum)),
+        members,
+        tableMembers,
+        scripts: new Set(),
+        globals: new Set(),
+        uses: new Map(),
+        needs: new Map(),
+    });
+    const words = ["prefix", "name", "Kill", "Create", "Visible", "Invisible", "Shatter", "Wall_A", "Wall_B", "Wall_Drawn"];
     const names = new Map<number, string>(words.map((w) => [checksum(w), w]));
-    const nodes = ["Wall_A", "Wall_B", "Wall_Drawn", "Gone"].map(checksum);
-    const tr = Object.create(sp.Translator.prototype) as sp.Translator;
-    Object.assign(tr, {
-        names,
-        leftOut: new Map(),
-        allNodeNames: new Set(nodes),
-        nodeNames: new Set(nodes.slice(0, 3)),
-        undrawn: new Set(["Wall_A", "Wall_B", "Gone"].map(checksum)),
-        collisionOnly: new Set(["Wall_A", "Wall_B"].map(checksum)),
+    const nodes = ["Wall_A", "Wall_B", "Wall_Drawn"].map(checksum);
+    const tr = new sp.Translator([], thug2, () => true, nodes, nodes, names, {
+        undrawn: new Set(["Wall_A", "Wall_B"].map(checksum)),
+        collisionOnly: new Set([checksum("Wall_A")]),
     });
     const str = (s: string): sp.Tok => new sp.Tok(0x1b, Buffer.from(`${s}\0`, "latin1"), 0);
-    const statement = (command: string, key: string, value: sp.Tok): sp.Tok[] => [
-        name(command),
-        name(key),
-        tok(0x07),
-        value,
-    ];
-    const run = (toks: sp.Tok[]): string[] | null =>
-        tr
-            .withoutUndrawn(toks, sp.argsOf(toks.slice(1)))
-            ?.filter((t) => t.t === 0x16 || t.t === 0x1b)
-            .map((t) => (t.t === 0x1b ? t.p.toString("latin1").replace(/\0$/, "") : tr.text(t.name()!))) ?? null;
-    assert.deepEqual(run(statement("Kill", "name", name("Wall_A"))), ["Kill", "name", "Wall_A"]);
-    assert.deepEqual(run(statement("Create", "prefix", str("Wall_"))), ["Create", "prefix", "Wall_"]);
-    assert.equal(run(statement("Visible", "name", name("Wall_A"))), null); // (CFunc_Visible reads the geometry)
-    assert.equal(run(statement("Kill", "name", name("Gone"))), null); // (left out of the level)
-    // (a prefix= reaching a left-out node: the statement once per node it may name, name= each)
-    const each = run(statement("Kill", "prefix", str("")))!;
-    assert.deepEqual(each.filter((_, i) => i % 3 === 2).sort(), ["Wall_A", "Wall_B", "Wall_Drawn"]);
-    assert.ok(each.every((w, i) => i % 3 === 2 || w === ["Kill", "name"][i % 3]));
-    Object.assign(tr, { collisionOnly: new Set() });
-    assert.equal(run(statement("Kill", "name", name("Wall_A"))), null); // (without: left out, as before)
+    const text = (toks: sp.Tok[] | null): string | null =>
+        toks === null
+            ? null
+            : toks
+                  .map((t) =>
+                      t.t === 0x16 ? tr.text(t.name()!) : t.t === 0x1b ? t.p.toString("latin1").replace(/\0$/, "") : "=",
+                  )
+                  .join(" ");
+    for (const command of ["Visible", "Invisible", "Create", "Kill", "Shatter"]) {
+        const byName = [name(command), name("name"), tok(0x07), name("Wall_B")];
+        assert.equal(text(tr.command(byName, new Set([sp.NONE]), false)), `${command} name = Wall_B`, command);
+        const byPrefix = [name(command), name("prefix"), tok(0x07), str("Wall_")];
+        assert.equal(text(tr.command(byPrefix, new Set([sp.NONE]), false)), `${command} prefix = Wall_`, command);
+    }
 });
 
 test("guardCondition: a node's object by IsAlive name=, a handed object (<ObjID>:) by ObjectExists id=", () => {

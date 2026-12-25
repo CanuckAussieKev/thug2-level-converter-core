@@ -459,8 +459,6 @@ const CLEAR_EXCEPTIONS: ReadonlySet<number> = new Set(["ClearExceptions", "Clear
 const BAIL_MARKS: ReadonlySet<number> = new Set(["InBail", "NotInBail"].map(checksum));
 // - and the state THUG2's engine starts and restarts its skater in (src/game/rider/rider.cpp binds SkaterInit).
 export const THUG2_RESET_STATE = "SkaterInit";
-// C functions that look a geometry node's scene sector up (Translator.withoutUndrawn).
-export const SECTOR_COMMANDS: ReadonlySet<string> = new Set(["visible", "invisible", "create", "kill", "shatter"]);
 // Parameters naming a node or object (the statement is left out when the converted level hasn't it).
 export const NODE_KEYS: ReadonlySet<string> = new Set(["name", "node", "nodename", "target"]);
 
@@ -1639,11 +1637,15 @@ export interface TranslatorOptions {
     // inside` becomes `if GotParam inside` - the parameter our THPS3 proximity ghosts pass; a ProximNode passes none,
     // so that test would always be false (THUG1 Vancouver's hotel stayed hidden with the camera inside it).
     proximInside?: boolean;
-    // geometry nodes the converted scene has no sector for (withoutUndrawn)
+    // (round REACH6: no longer read - kept only so the converters that still pass them build.) Geometry nodes the
+    // converted scene has no sector for, and the collision-only ones among them. The translator used to leave out a
+    // Visible / Invisible / Create / Kill / Shatter of one, and split a prefix= over them into one name= per drawn node
+    // (THUG2.exe's Visible / Invisible 0x005A3B80, IsAlive, colour 0x005A3E80, Shatter 0x005A3FD0 and terrain 0x005A40B0
+    // read the sector through null). The engine now looks the sector up checked (the decomp's
+    // game/commands/node_object_cfuncs.cpp checked_scene_sector, round BATCH11) and does nothing for a missing one, with
+    // the warning THUG2's own Create 0x005A2E50 gives; Kill 0x005A32C0 skips it. So every such statement is kept as the
+    // source wrote it, its prefix= passed as it is (the source's prefix users reach the same nodes).
     undrawn?: Iterable<number>;
-    // those of them that are collision-only and kept in the level: their Create / Kill are kept (THUG2's LevelGeometry
-    // Create 0x005A2E50 and Kill 0x005A32C0 reach the sector's geometry only through CSector's SetVisibility /
-    // SetActive / 0x0049EA30, which skip a null one - only Visible / Invisible / Shatter don't). THPS3's (PC-THPS3-17).
     collisionOnly?: Iterable<number>;
     // (round NODROP) the objects the scripts loaded with these create too (objectsCreated of another translation's
     // output: a career's world runs the level's own scripts - its Creates make objects the career's scripts address)
@@ -1805,8 +1807,6 @@ export class Translator {
     readonly thug2: Thug2;
     readonly inheritParams: boolean;
     readonly proximInside: boolean;
-    readonly undrawn: Set<number>;
-    readonly collisionOnly: Set<number>;
     readonly provided: Set<number>;
     readonly names: Map<number, string>;
     readonly where = new Map<number, Source>();
@@ -1893,8 +1893,6 @@ export class Translator {
         this.scopeGame = options.scopeGlobals ?? null;
         this.inheritParams = options.inheritParams ?? false;
         this.proximInside = options.proximInside ?? false;
-        this.undrawn = new Set(options.undrawn ?? []);
-        this.collisionOnly = new Set(options.collisionOnly ?? []);
         // (round STARTNAMES: and the scripts the overlay's start-up files define - Thug2.startScripts)
         this.provided = new Set([...(options.provided ?? []), ...thug2.startScripts]);
         for (const n of options.created?.names ?? []) this.created.add(n);
@@ -2729,14 +2727,8 @@ export class Translator {
         }
         if (toks.length > 2 && toks[1]!.t === 0x42) return this.objectCall(toks, discover);
         if (this.animCheck) toks = this.checkedAnims(toks);
-        let args = argsOf(toks.slice(1));
+        const args = argsOf(toks.slice(1));
         if ((text === "invisible" || text === "kill") && this.hidesShown(args)) return null;
-        if (SECTOR_COMMANDS.has(text) && this.undrawn.size) {
-            const kept = this.withoutUndrawn(toks, args);
-            if (kept === null) return null;
-            toks = kept;
-            args = argsOf(toks.slice(1));
-        }
         // node / object names the level hasn't
         for (const [key, value] of args) {
             if (
@@ -3176,45 +3168,6 @@ export class Translator {
             }
         }
         return false;
-    }
-
-    withoutUndrawn(toks: Tok[], args: readonly Arg[]): Tok[] | null {
-        // Visible / Invisible / Create / Kill / Shatter of geometry nodes with no scene sector (collision-only: THUG2
-        // looks the sector up and reads through the null - THPS3 Airport crashed loading): name= one of them -> left
-        // out; prefix= matching one -> the statement once per matching node that has a sector (name=), or left out.
-        // Create / Kill of collision-only nodes (`collisionOnly`) are kept: those are safe.
-        const command = toks[0]!.t === 0x16 ? this.text(toks[0]!.name()!).toLowerCase() : "";
-        const safe = (n: number): boolean =>
-            !this.undrawn.has(n) || ((command === "create" || command === "kill") && this.collisionOnly.has(n));
-        for (const [key, value] of args) {
-            if (key === null) continue;
-            const keyText = this.text(key).toLowerCase();
-            if (keyText === "name" && value.t === 0x16 && !safe(value.name()!)) {
-                this.note(`geometry without a scene sector: ${this.text(value.name()!)}`);
-                return null;
-            }
-            if (keyText === "prefix" && (value.t === 0x1b || value.t === 0x1c)) {
-                const prefix = decodeLatin1(qb.rstripNul(value.p)).toLowerCase();
-                const matching = sortedNumbers(this.allNodeNames).filter((n) =>
-                    (this.names.get(n) ?? "").toLowerCase().startsWith(prefix),
-                );
-                if (matching.every(safe)) return toks;
-                this.note(`prefix matching geometry without a scene sector: ${prefix}`);
-                const keep = matching.filter((n) => safe(n) && this.nodeNames.has(n));
-                if (!keep.length) return null;
-                const out: Tok[] = [];
-                for (const n of keep) {
-                    if (out.length) out.push(new Tok(0x01, Buffer.alloc(0), toks[0]!.i));
-                    for (const t of toks) {
-                        if (t === value) out.push(nameTok(n, t.i));
-                        else if (t.t === 0x16 && t.name() === key) out.push(nameTok(checksum("Name"), t.i));
-                        else out.push(t);
-                    }
-                }
-                return out;
-            }
-        }
-        return toks;
     }
 
     // (round PLATFORMTESTS, D-157) A statement calling one of the source's platform tests that THUG2 answers otherwise:

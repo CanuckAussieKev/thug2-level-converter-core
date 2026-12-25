@@ -1637,7 +1637,8 @@ export interface TranslatorOptions {
     // inside` becomes `if GotParam inside` - the parameter our THPS3 proximity ghosts pass; a ProximNode passes none,
     // so that test would always be false (THUG1 Vancouver's hotel stayed hidden with the camera inside it).
     proximInside?: boolean;
-    // (round REACH6: no longer read - kept only so the converters that still pass them build.) Geometry nodes the
+    // (round REACH6: no longer read by this translator - undrawn kept as a field for a subclass that still has its own
+    // rule, THAW's; collisionOnly only so the converters that still pass it build.) Geometry nodes the
     // converted scene has no sector for, and the collision-only ones among them. The translator used to leave out a
     // Visible / Invisible / Create / Kill / Shatter of one, and split a prefix= over them into one name= per drawn node
     // (THUG2.exe's Visible / Invisible 0x005A3B80, IsAlive, colour 0x005A3E80, Shatter 0x005A3FD0 and terrain 0x005A40B0
@@ -1807,6 +1808,8 @@ export class Translator {
     readonly thug2: Thug2;
     readonly inheritParams: boolean;
     readonly proximInside: boolean;
+    // (round REACH6: the base translator no longer reads it - kept for a subclass's own rule, THAW's thaw_scripts.ts)
+    readonly undrawn: ReadonlySet<number>;
     readonly provided: Set<number>;
     readonly names: Map<number, string>;
     readonly where = new Map<number, Source>();
@@ -1893,6 +1896,7 @@ export class Translator {
         this.scopeGame = options.scopeGlobals ?? null;
         this.inheritParams = options.inheritParams ?? false;
         this.proximInside = options.proximInside ?? false;
+        this.undrawn = new Set(options.undrawn ?? []);
         // (round STARTNAMES: and the scripts the overlay's start-up files define - Thug2.startScripts)
         this.provided = new Set([...(options.provided ?? []), ...thug2.startScripts]);
         for (const n of options.created?.names ?? []) this.created.add(n);

@@ -195,7 +195,18 @@ test("(round REACH6) Visible / Invisible / Create / Kill / Shatter of geometry w
         uses: new Map(),
         needs: new Map(),
     });
-    const words = ["prefix", "name", "Kill", "Create", "Visible", "Invisible", "Shatter", "Wall_A", "Wall_B", "Wall_Drawn"];
+    const words = [
+        "prefix",
+        "name",
+        "Kill",
+        "Create",
+        "Visible",
+        "Invisible",
+        "Shatter",
+        "Wall_A",
+        "Wall_B",
+        "Wall_Drawn",
+    ];
     const names = new Map<number, string>(words.map((w) => [checksum(w), w]));
     const nodes = ["Wall_A", "Wall_B", "Wall_Drawn"].map(checksum);
     const tr = new sp.Translator([], thug2, () => true, nodes, nodes, names, {
@@ -208,7 +219,11 @@ test("(round REACH6) Visible / Invisible / Create / Kill / Shatter of geometry w
             ? null
             : toks
                   .map((t) =>
-                      t.t === 0x16 ? tr.text(t.name()!) : t.t === 0x1b ? t.p.toString("latin1").replace(/\0$/, "") : "=",
+                      t.t === 0x16
+                          ? tr.text(t.name()!)
+                          : t.t === 0x1b
+                            ? t.p.toString("latin1").replace(/\0$/, "")
+                            : "=",
                   )
                   .join(" ");
     for (const command of ["Visible", "Invisible", "Create", "Kill", "Shatter"]) {

@@ -211,7 +211,7 @@ part>]` prints the counts by game, part (free skate, career, models...) and clas
 `level_port/left_out_tests.ts` records every negated test of something a translation left out (`if NOT <command>`
 with the command left out - decided false, which is the source's answer only where its command would have answered
 true): `staging.ts finish` writes a converter's into its output folder (`left_out_tests.json`: scope, part, script,
-command), `readLeftOutTests` reads them back, `leftOutTests` gives this process's own.
+command and the reason the command was left out - the translator's last note before it), `readLeftOutTests` reads them back, `leftOutTests` gives this process's own.
 
 `level_port/reach.ts` is the reachability audit of a ported level: a level on either side - the source game's own files,
 or a convert's output - is walked from its entry points (its level structure's scripts, the engine's hard-coded ones,

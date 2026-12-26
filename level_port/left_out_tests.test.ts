@@ -9,6 +9,7 @@ import {
     clearLeftOutTests,
     LEFT_OUT_TESTS_FILE,
     leftOutTests,
+    leftOutTestText,
     readLeftOutTests,
     recordLeftOutTests,
     writeLeftOutTests,
@@ -48,4 +49,21 @@ test("left-out tests: written into the output folder, the levels not converted n
         clearLeftOutTests();
         fs.rmSync(out, { recursive: true, force: true });
     }
+});
+
+test("left-out tests: the reason a command was left out is kept and shown (round LEFTOUTNX)", () => {
+    clearLeftOutTests();
+    recordLeftOutTests(
+        "free skate",
+        [
+            { script: "A", command: "X", reason: "not in THUG2: X" },
+            { script: "B", command: "Y" },
+        ],
+        "thaw/z_sr",
+    );
+    const [a, b] = leftOutTests();
+    assert.equal(a!.reason, "not in THUG2: X");
+    assert.equal("reason" in b!, false);
+    assert.match(leftOutTestText(a!), /decided false - not in THUG2: X\)$/);
+    clearLeftOutTests();
 });

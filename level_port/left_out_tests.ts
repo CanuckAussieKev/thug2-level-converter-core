@@ -21,6 +21,7 @@ export interface LeftOutTest {
     part: string; // (the translator's auditPart)
     script: string; // the script the condition is in
     command: string; // the test left out
+    reason?: string; // (round LEFTOUTNX) why the command was left out: the translator's last note before it
 }
 
 // The file in a converter's output folder that holds its translations' left-out tests (a JSON array of LeftOutTest).
@@ -38,7 +39,13 @@ export function recordLeftOutTests(
     // (kept when empty too: a scope translated with none replaces what an earlier convert wrote of it)
     recorded.set(
         JSON.stringify([at, part]),
-        tests.map((t) => ({ scope: at, part, script: t.script, command: t.command })),
+        tests.map((t) => ({
+            scope: at,
+            part,
+            script: t.script,
+            command: t.command,
+            ...(t.reason === undefined ? {} : { reason: t.reason }),
+        })),
     );
 }
 
@@ -51,7 +58,7 @@ export function clearLeftOutTests(): void {
     recorded.clear();
 }
 
-const testKey = (t: LeftOutTest): string => JSON.stringify([t.scope, t.part, t.script, t.command]);
+const testKey = (t: LeftOutTest): string => JSON.stringify([t.scope, t.part, t.script, t.command, t.reason ?? ""]);
 function sortTests(tests: LeftOutTest[]): LeftOutTest[] {
     return tests.sort((a, b) => (testKey(a) < testKey(b) ? -1 : testKey(a) > testKey(b) ? 1 : 0));
 }
@@ -75,4 +82,5 @@ export function writeLeftOutTests(out: string): number {
 }
 
 export const leftOutTestText = (t: LeftOutTest): string =>
-    `${t.scope || "(no level)"} ${t.part}: ${t.script} - if NOT ${t.command} (${t.command} left out: decided false)`;
+    `${t.scope || "(no level)"} ${t.part}: ${t.script} - if NOT ${t.command} (${t.command} left out: decided false` +
+    `${t.reason === undefined ? "" : ` - ${t.reason}`})`;

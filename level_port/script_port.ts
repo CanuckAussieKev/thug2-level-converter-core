@@ -1775,7 +1775,9 @@ export class Translator {
     readonly ownKills: Set<number>;
     translating: number | null = null; // (the script translate() is on)
     // (round DROPROWS) the final translation's negated tests of something left out (left_out_tests.ts)
-    negatedLeftOut: { script: string; command: string }[] = [];
+    negatedLeftOut: { script: string; command: string; reason?: string }[] = [];
+    // (round LEFTOUTNX) the last note made - why a negated test's command was left out (left_out_tests.ts reason)
+    lastNote: string | null = null;
     readonly strictConditions: boolean;
     readonly railTriggers: boolean;
     readonly shownPrefixes: string[];
@@ -2313,6 +2315,7 @@ export class Translator {
 
     note(reason: string): void {
         this.leftOut.set(reason, (this.leftOut.get(reason) ?? 0) + 1);
+        this.lastNote = reason;
     }
 
     // -- what's available --
@@ -3225,9 +3228,14 @@ export class Translator {
     // (round DROPROWS) `if NOT <command>` decided false because the command is left out (left_out_tests.ts): noted, and
     // recorded by the final translation for the audit
     private leftOutTest(command: number, discover: boolean): void {
+        const reason = this.lastNote;
         this.note(`negated test of something left out: ${this.text(command)}`);
         if (!discover && this.translating !== null)
-            this.negatedLeftOut.push({ script: this.text(this.translating), command: this.text(command) });
+            this.negatedLeftOut.push({
+                script: this.text(this.translating),
+                command: this.text(command),
+                ...(reason === null ? {} : { reason }),
+            });
     }
 
     // (round DROPROWS) A condition whose test is one of the engine's build conditions THUG2 hasn't (RETAIL_PATH: THPS4's
@@ -3255,6 +3263,7 @@ export class Translator {
     condition(toks: readonly Tok[], contexts: ReadonlySet<Context>, discover: boolean): Tok[] {
         // An if's condition: kept, or always false (`not <condition>`, 0x39, too).
         const content = this.retailTests(this.negatedTests(toks.filter((t) => !EOL.includes(t.t))));
+        this.lastNote = null;
         // (round T1BRING) The source's globals THUG2 hasn't that the condition's expression reads - `if (TOD_ENABLED)`,
         // `if (Fog_on)`: used globals too (assignedGlobals' rule), declared by globalsNs. Read only there they were never
         // declared and the condition was false - THUG1's script_change_tod never set the scene's colour, fog or weather.

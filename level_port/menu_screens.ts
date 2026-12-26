@@ -104,16 +104,24 @@ export function makesMenu(st: readonly Tok[]): boolean {
     return false;
 }
 
-// The elements a body makes (CreateScreenElement's `id=<name>`) and those its other statements name (`id=<name>`: works
-// on, tests, destroys).
+// The elements a body makes (CreateScreenElement's `id=<name>`, AssignAlias's `alias=<name>` - a name the element is
+// known by) and those its other statements name (`id=<name>`, an event's `target=<name>`: works on, tests, destroys,
+// sends to).
+const ASSIGN_ALIAS = checksum("AssignAlias");
+const ALIAS = checksum("alias");
+const TARGET = checksum("target");
 export function elementIds(body: readonly Tok[]): { made: Set<number>; named: Set<number> } {
     const made = new Set<number>();
     const named = new Set<number>();
     for (const st of statements(body)) {
         const head = st.find((t) => t.t === 0x16)?.name();
-        for (let k = 0; k + 2 < st.length; k++)
-            if (st[k]!.name() === ID && st[k + 1]!.t === KEY && st[k + 2]!.t === 0x16)
-                (head === CREATE ? made : named).add(st[k + 2]!.name()!);
+        for (let k = 0; k + 2 < st.length; k++) {
+            const key = st[k]!.name();
+            if (st[k + 1]!.t !== KEY || st[k + 2]!.t !== 0x16) continue;
+            const x = st[k + 2]!.name()!;
+            if ((key === ID && head === CREATE) || (key === ALIAS && head === ASSIGN_ALIAS)) made.add(x);
+            else if (key === ID || key === TARGET) named.add(x);
+        }
     }
     return { made, named };
 }
@@ -132,33 +140,41 @@ export function pauseMenuScripts(d: MenuDefinitions): Set<number> {
     return out;
 }
 
-// The pause menu's screens (`menus`: pauseMenuScripts), each with why: it makes a menu, runs a screen (of the menus), or
-// works on an element only screens make (of every script of the game that makes it, each a screen). Closed over.
+// The pause menu's screens (`menus`: pauseMenuScripts), each with why. A script of the game is a screen when it makes a
+// menu, runs a screen of the menu files (a script MENU_FILES define - what it runs elsewhere, the skater's set-up, a
+// goal's end, is no screen of its own), or works on an element only screens make (every script of the game that makes
+// it - CreateScreenElement's id, AssignAlias's alias - a screen). Closed over every script of the game; the pause menu's
+// returned.
 export function menuScreens(d: MenuDefinitions, menus: ReadonlySet<number> = pauseMenuScripts(d)): Map<number, string> {
     const why = new Map<number, string>();
     const text = (n: number): string => d.names.get(n) ?? `#${n.toString(16).padStart(8, "0")}`;
-    for (const n of menus) if (statements(d.bodies.get(n) ?? []).some(makesMenu)) why.set(n, "makes a menu");
+    const all = [...d.bodies.keys()].sort((a, b) => a - b);
+    const inMenuFiles = (n: number): boolean => MENU_FILES.test(d.files.get(n) ?? "");
+    for (const n of all) if (statements(d.bodies.get(n)!).some(makesMenu)) why.set(n, "makes a menu");
     const makers = new Map<number, number[]>();
     const named = new Map<number, Set<number>>();
-    for (const [n, body] of d.bodies) {
+    const runs = new Map<number, number[]>();
+    for (const n of all) {
+        const body = d.bodies.get(n)!;
         const e = elementIds(body);
         for (const x of e.made) makers.set(x, [...(makers.get(x) ?? []), n]);
-        if (menus.has(n)) named.set(n, e.named);
+        named.set(n, e.named);
+        runs.set(n, runNames(body).filter(inMenuFiles));
     }
+    const onlyScreens = (x: number): boolean => (makers.get(x) ?? [-1]).every((m) => why.has(m));
     for (let changed = true; changed; ) {
         changed = false;
-        for (const n of [...menus].sort((a, b) => a - b)) {
+        for (const n of all) {
             if (why.has(n)) continue;
-            const ran = runNames(d.bodies.get(n) ?? []).find((m) => menus.has(m) && why.has(m));
-            const onlyScreens = (x: number): boolean => (makers.get(x) ?? [-1]).every((m) => why.has(m));
-            const el = ran === undefined ? [...(named.get(n) ?? [])].find(onlyScreens) : undefined;
+            const ran = runs.get(n)!.find((m) => why.has(m));
+            const el = ran === undefined ? [...named.get(n)!].find(onlyScreens) : undefined;
             if (ran !== undefined) why.set(n, `runs ${text(ran)}`);
             else if (el !== undefined) why.set(n, `works on ${text(el)}, which only screens make`);
             else continue;
             changed = true;
         }
     }
-    return why;
+    return new Map([...why].filter(([n]) => menus.has(n)));
 }
 
 // The pause menu's helpers: its scripts that are no screen.

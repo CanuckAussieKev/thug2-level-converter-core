@@ -93,3 +93,27 @@ test("ownHelperRenames: the helpers the source defines, under <id>_src_<name>", 
     assert.deepEqual(renames, { create_panel_block: "thps4_src_create_panel_block" });
     assert.equal(menus.ownHelperName("thug1", "fadetoblack"), "thug1_src_fadetoblack");
 });
+
+test("menuScreens: an element a script outside the pause menu makes; an alias; an event's target", () => {
+    const d = defs({
+        create_pause_menu: [MENU, "close_chat ; poke_alias ; nudge_panel"],
+        // works on the chat window, which only a screen outside the pause menu makes
+        close_chat: [MENU, "DestroyScreenElement id = chat_vmenu"],
+        make_chat: ["scripts\\engine\\menu\\chat.qb", "CreateScreenElement type = VMenu id = chat_vmenu"],
+        // sends to an alias only a screen gives
+        poke_alias: [MENU, "FireEvent type = unfocus target = sub_alias"],
+        give_alias: [
+            "scripts\\game\\goals.qb",
+            "AssignAlias id = x alias = sub_alias ; CreateScreenElement type = VMenu",
+        ],
+        // a panel nobody's screen makes stays a helper
+        nudge_panel: [MENU, "FireEvent type = pulse target = plain_panel"],
+        make_panel: [MENU, "CreateScreenElement type = TextBlockElement id = plain_panel"],
+    });
+    const screens = menus.menuScreens(d);
+    assert.match(screens.get(checksum("close_chat"))!, /^works on chat_vmenu/);
+    assert.match(screens.get(checksum("poke_alias"))!, /^works on sub_alias/);
+    assert.equal(screens.has(checksum("nudge_panel")), false);
+    // only the pause menu's scripts are returned
+    assert.equal(screens.has(checksum("make_chat")), false);
+});

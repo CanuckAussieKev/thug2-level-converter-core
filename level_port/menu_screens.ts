@@ -10,9 +10,11 @@
 //     types (VMenu, HMenu, VScrollingMenu, HScrollingMenu - the decomp's src/engine/ui/menu_reading.cpp,
 //     scrolling_menu.cpp) or a focusable one (an element given a `focus` handler - the engine's focus event); or it
 //     runs a screen; or it works on an element only screens make (the keyboard's destroy_onscreen_keyboard: the
-//     keyboard's anchor); or a screen installs it as an event handler of its elements (round FSMENUS3: an item's
-//     focus / unfocus / pad scripts belong to the screen that makes the item - installedHandlers). Pad buttons alone (a
-//     speech box's accept, the start key) make no screen. A screen stays
+//     keyboard's anchor); or a screen installs it as an event handler of its elements and it works on the element
+//     whose event it handles (round FSMENUS3 / 3b: an item's focus / unfocus / pad scripts that highlight, change or
+//     destroy the item belong to the screen that makes the item - installedHandlers, worksOnOwnElement; a handler that
+//     only plays a sound or runs a callback stays a helper). Pad buttons alone (a speech box's accept, the start key)
+//     make no screen. A screen stays
 //     THUG2's under its own name whoever calls it (D-189: the levels' calls of THUG2's options, keyboard, confirm
 //     dialogs open THUG2's screens);
 //   - a HELPER (menuHelpers) is every other script of the pause menu - a panel, a speech box's close, a fade, a sound,
@@ -216,6 +218,87 @@ export function installedHandlers(d: MenuDefinitions): Map<number, Set<number>> 
     return out;
 }
 
+// (round FSMENUS3b) The scripts that work on the element whose event they handle. The engine runs an element's event
+// handler in the element's own script (src/engine/objects/entity.cpp change_traits installs the event_handlers on it,
+// pass_event_to_script runs them there): the element is the script's object, and its id is one of its tags
+// (Entity::change_serial puts `id`), which GetTags gives the script as `<id>` (THUG2's own handlers read it so:
+// main_theme_unfocus, theme_item_focus). A script works on its element when it
+//   - changes its own object: a statement running one of the element's member functions that change it
+//     (ELEMENT_MEMBERS) with no object before it (`x:cmd` works on x);
+//   - hands its element on: `id = <id>` / `target = <id>`, or one within it (`id = {<id> child = 0}`) - with its own
+//     object's id (GetTags) that is its object too;
+//   - runs a script that does: one working on its object (an inline call runs on the same object), or one working on
+//     its `<id>` given all its parameters (`<...>`).
+// A sound (PlaySound, StopSound), a read of the element's tags alone, or a callback handed in as a parameter works on no
+// element.
+// The member functions that change a screen element - facts about THUG2's engine: UiWidget::invoke_method_by_name
+// (0x004A89B0, src/engine/ui/screen_element.cpp) handles SetProps, DoMorph, Die (and GetProps, which only reads); every
+// object's member table (src/engine/objects/compositemgr.cpp object_member_functions) has SetTags, RemoveTags (and
+// GetTags / GetSingleTag, which only read).
+export const ELEMENT_MEMBERS: readonly string[] = ["SetProps", "DoMorph", "Die", "SetTags", "RemoveTags"];
+// (if / else / endif / not / loops / break / return: the words before a statement's command)
+const CONTROL_WORDS = new Set([...EOL, 0x47, 0x48, 0x49, 0x25, 0x26, 0x27, 0x28, 0x20, 0x21, 0x22, 0x29, 0x39]);
+const CHANGES_ELEMENT = new Set(ELEMENT_MEMBERS.map(checksum));
+const GET_TAGS = checksum("GetTags");
+const ELEMENT_KEYS = new Set([ID, TARGET]);
+// A statement's command: its first name after the control words (if / else / not / loops), unless it is a key, an
+// object's (`x:cmd`), or a parameter's call.
+function command(st: readonly Tok[]): number | null {
+    const k = st.findIndex((t) => !CONTROL_WORDS.has(t.t));
+    const t = st[k];
+    if (t?.t !== 0x16) return null;
+    const next = st.slice(k + 1).find((x) => !EOL.includes(x.t));
+    return next?.t === KEY || next?.t === 0x42 ? null : t.name();
+}
+// Whether a statement names the script's `<id>` in an element key's value: the element (`id = <id>`) or one within it
+// (`id = {<id> child = 0}`, `id = {current_menu child = {<id> child = bg}}`).
+function handsOnId(st: readonly Tok[]): boolean {
+    const content = st.filter((t) => !EOL.includes(t.t));
+    for (let k = 0; k + 3 < content.length; k++) {
+        if (content[k]!.t !== 0x16 || !ELEMENT_KEYS.has(content[k]!.name()!) || content[k + 1]!.t !== KEY) continue;
+        let depth = 0;
+        for (let j = k + 2; j + 1 < content.length; j++) {
+            const t = content[j]!;
+            if (t.t === PARAM && content[j + 1]!.name() === ID) return true;
+            if (t.t === 0x03) depth += 1;
+            else if (t.t === 0x04) depth -= 1;
+            if (depth <= 0 && t.t !== PARAM) break;
+        }
+    }
+    return false;
+}
+export function worksOnOwnElement(d: MenuDefinitions): Set<number> {
+    const all = [...d.bodies.keys()].sort((a, b) => a - b);
+    const sts = new Map(all.map((n) => [n, statements(d.bodies.get(n)!)]));
+    const onObject = new Set<number>();
+    const onId = new Set<number>();
+    for (const n of all)
+        for (const st of sts.get(n)!) {
+            const c = command(st);
+            if (c != null && CHANGES_ELEMENT.has(c)) onObject.add(n);
+            if (handsOnId(st)) onId.add(n);
+        }
+    // (`<id>` from its own object's tags: the object)
+    for (const n of onId) if (sts.get(n)!.some((st) => command(st) === GET_TAGS)) onObject.add(n);
+    for (let changed = true; changed; ) {
+        changed = false;
+        for (const n of all)
+            for (const st of sts.get(n)!) {
+                const c = command(st);
+                if (c == null || c === n || !d.bodies.has(c)) continue;
+                if (onObject.has(c) && !onObject.has(n)) {
+                    onObject.add(n);
+                    changed = true;
+                }
+                if (onId.has(c) && !onId.has(n) && st.some((t) => t.t === ALL_PARAMS)) {
+                    onId.add(n);
+                    changed = true;
+                }
+            }
+    }
+    return new Set([...onObject, ...onId]);
+}
+
 // THUG2's pause menu and every screen it opens: the scripts its create_pause_menu reaches through the scripts THUG2
 // defines in its menu files.
 export function pauseMenuScripts(d: MenuDefinitions): Set<number> {
@@ -234,7 +317,9 @@ export function pauseMenuScripts(d: MenuDefinitions): Set<number> {
 // menu, runs a screen of the menu files (a script MENU_FILES define - what it runs elsewhere, the skater's set-up, a
 // goal's end, is no screen of its own), or works on an element only screens make (every script of the game that makes
 // it - CreateScreenElement's id, AssignAlias's alias - a screen), or a screen installs it as an event handler of its
-// elements (installedHandlers; such a handler's elements are a screen's, but a script running it is no screen by that).
+// elements and it works on the element whose event it handles (installedHandlers, worksOnOwnElement - round FSMENUS3b:
+// a sound or a callback a screen installs stays a helper; such a handler's elements are a screen's, but a script
+// running it is no screen by that).
 // Closed over every script of the game; the pause menu's returned.
 export function menuScreens(d: MenuDefinitions, menus: ReadonlySet<number> = pauseMenuScripts(d)): Map<number, string> {
     const why = new Map<number, string>();
@@ -252,13 +337,15 @@ export function menuScreens(d: MenuDefinitions, menus: ReadonlySet<number> = pau
         named.set(n, e.named);
         runs.set(n, runNames(body).filter(inMenuFiles));
     }
-    // (round FSMENUS3) a script a screen installs as an event handler of the elements it makes belongs to that screen
-    // (`handler`): it is THUG2's with the screen, and the elements it makes are a screen's; running it opens no screen
-    // of its own, so a script that runs it (a sound, an item's highlight) isn't one by that
+    // (round FSMENUS3 / 3b) a script a screen installs as an event handler of the elements it makes, working on the
+    // element whose event it handles, belongs to that screen (`handler`): it is THUG2's with the screen, and the
+    // elements it makes are a screen's; running it opens no screen of its own, so a script that runs it (an item's
+    // highlight) isn't one by that
     const handler = new Map<number, string>();
     const isScreen = (n: number): boolean => why.has(n) || handler.has(n);
     const onlyScreens = (x: number): boolean => (makers.get(x) ?? [-1]).every(isScreen);
     const installs = installedHandlers(d);
+    const onElement = worksOnOwnElement(d);
     for (let changed = true; changed; ) {
         changed = false;
         for (const n of all) {
@@ -273,7 +360,7 @@ export function menuScreens(d: MenuDefinitions, menus: ReadonlySet<number> = pau
         for (const [by, handlers] of installs) {
             if (!isScreen(by)) continue;
             for (const h of handlers)
-                if (!isScreen(h)) {
+                if (!isScreen(h) && onElement.has(h)) {
                     handler.set(h, `a handler ${text(by)} installs`);
                     changed = true;
                 }

@@ -4,11 +4,20 @@ import * as menus from "./menu_screens.ts";
 import { checksum } from "./qb.ts";
 import * as scriptPort from "./script_port.ts";
 
-// (a script's tokens from words: `name`, `=`, `{` `}` `[` `]`, `;` a line end, `<name>` a parameter, `<...>` all of them)
+// (a script's tokens from words: `name`, `=`, `:` an object's command, `{` `}` `[` `]`, `;` a line end, `<name>` a
+// parameter, `<...>` all of them)
 const NAMES = new Map<number, string>();
 function toks(text: string): scriptPort.Tok[] {
     const out: scriptPort.Tok[] = [];
-    const words: Record<string, number> = { ";": 0x01, "=": 0x07, "{": 0x03, "}": 0x04, "[": 0x05, "]": 0x06 };
+    const words: Record<string, number> = {
+        ";": 0x01,
+        ":": 0x42,
+        "=": 0x07,
+        "{": 0x03,
+        "}": 0x04,
+        "[": 0x05,
+        "]": 0x06,
+    };
     for (const word of text.match(/\S+/g) ?? []) {
         if (word in words) out.push(new scriptPort.Tok(words[word]!, Buffer.alloc(0), out.length));
         else if (word === "<...>") out.push(new scriptPort.Tok(0x2c, Buffer.alloc(0), out.length));
@@ -152,13 +161,47 @@ test("menuScreens: a script a screen installs as an event handler belongs to tha
     });
     const menuSet = new Set([...d.bodies.keys()]);
     const screens = menus.menuScreens(d, menuSet);
-    for (const n of ["focus_it", "unfocus_it", "focus_other", "ring"])
+    for (const n of ["focus_it", "unfocus_it", "focus_other"])
         assert.match(screens.get(checksum(n)) ?? "", /^a handler add_item installs/, n);
     // (through make_item, which hands its parameters on to add_item)
     assert.match(screens.get(checksum("unfocus_other")) ?? "", /^a handler make_item installs/);
+    // (round FSMENUS3b) a handler that only plays a sound works on no element: it stays a helper
+    assert.equal(screens.has(checksum("ring")), false);
     assert.equal(screens.has(checksum("play_ring")), false);
     assert.equal(screens.has(checksum("close_box")), false);
     const installs = menus.installedHandlers(d);
     assert.deepEqual(named(installs.get(checksum("add_item"))!), ["focus_it", "focus_other", "ring", "unfocus_it"]);
     assert.deepEqual(named(installs.get(checksum("make_item"))!), ["unfocus_other"]);
+});
+
+test("worksOnOwnElement: what works on the element whose event it handles (round FSMENUS3b)", () => {
+    const d = defs({
+        // changes its own object (a member function with no object before it)
+        pulse: [MENU, "DoMorph scale = 0.9 ; DoMorph scale = 1"],
+        tag_it: [MENU, "SetTags arrow_id = <arrow>"],
+        // another object's member: not its own
+        cam: [MENU, "menu_cam : DoMorph scale = 1"],
+        // hands its element on, or one within it
+        hilite: [MENU, "GetTags ; SetScreenElementProps id = { <id> child = 1 } rgba = <c>"],
+        nested: [MENU, "DoScreenElementMorph id = { current_menu child = { <id> child = bg } } alpha = 1"],
+        // runs one that does: on the same object (inline), or its <id> with all its parameters
+        toggled: [MENU, "ToggleRails ; pulse"],
+        special_unfocus: [MENU, "hilite ; PauseMusic 1"],
+        handed_on: [MENU, "nested <...>"],
+        not_handed: [MENU, "nested"],
+        // a sound, a read of the tags alone, a callback handed in, another element by name
+        ring: [MENU, "StopSound beep ; PlaySound beep id = beep"],
+        read_tags: [MENU, "GetTags ; ring"],
+        pad_back: [MENU, "ring ; <callback> <...>"],
+        other_el: [MENU, "SetScreenElementProps id = { menu_hud child = 3 } text = On"],
+    });
+    assert.deepEqual(named(menus.worksOnOwnElement(d)), [
+        "handed_on",
+        "hilite",
+        "nested",
+        "pulse",
+        "special_unfocus",
+        "tag_it",
+        "toggled",
+    ]);
 });

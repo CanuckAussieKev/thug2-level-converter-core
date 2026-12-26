@@ -4,14 +4,20 @@ import * as menus from "./menu_screens.ts";
 import { checksum } from "./qb.ts";
 import * as scriptPort from "./script_port.ts";
 
-// (a script's tokens from words: `name`, `=`, `{` `}` `[` `]`, `;` a line end)
+// (a script's tokens from words: `name`, `=`, `{` `}` `[` `]`, `;` a line end, `<name>` a parameter, `<...>` all of them)
 const NAMES = new Map<number, string>();
 function toks(text: string): scriptPort.Tok[] {
     const out: scriptPort.Tok[] = [];
     const words: Record<string, number> = { ";": 0x01, "=": 0x07, "{": 0x03, "}": 0x04, "[": 0x05, "]": 0x06 };
     for (const word of text.match(/\S+/g) ?? []) {
         if (word in words) out.push(new scriptPort.Tok(words[word]!, Buffer.alloc(0), out.length));
-        else {
+        else if (word === "<...>") out.push(new scriptPort.Tok(0x2c, Buffer.alloc(0), out.length));
+        else if (/^<\w+>$/.test(word)) {
+            // (a parameter: `<` then its name)
+            out.push(new scriptPort.Tok(0x2d, Buffer.alloc(0), out.length));
+            NAMES.set(checksum(word.slice(1, -1)), word.slice(1, -1));
+            out.push(scriptPort.nameTok(checksum(word.slice(1, -1)), out.length));
+        } else {
             NAMES.set(checksum(word), word);
             out.push(scriptPort.nameTok(checksum(word), out.length));
         }
@@ -116,4 +122,43 @@ test("menuScreens: an element a script outside the pause menu makes; an alias; a
     assert.equal(screens.has(checksum("nudge_panel")), false);
     // only the pause menu's scripts are returned
     assert.equal(screens.has(checksum("make_chat")), false);
+});
+
+test("menuScreens: a script a screen installs as an event handler belongs to that screen (round FSMENUS3)", () => {
+    const d = defs({
+        create_pause_menu: [MENU, "make_items ; unfocus_it ; ring"],
+        // a screen: it makes focusable items; their handlers come through a parameter (its default, a caller's value)
+        add_item: [
+            MENU,
+            "{ focus_script = focus_it unfocus_script = unfocus_it } ; " +
+                "CreateScreenElement id = <id> event_handlers = [ { focus <focus_script> } { unfocus <unfocus_script> } { pad_choose ring } ]",
+        ],
+        // hands its own parameter on, and all of them
+        make_item: [MENU, "add_item pad_script = <pad_script> <...>"],
+        make_items: [MENU, "make_item unfocus_script = unfocus_other ; add_item focus_script = focus_other"],
+        focus_it: [MENU, "DoScreenElementMorph id = <id> scale = 1.1"],
+        unfocus_it: [MENU, "DoScreenElementMorph id = <id> scale = 1"],
+        unfocus_other: [MENU, "DoScreenElementMorph id = <id> scale = 1"],
+        focus_other: [MENU, "DoScreenElementMorph id = <id> scale = 1.2"],
+        ring: [MENU, "PlaySound menu_ring"],
+        // runs a handler: no screen by that (running a handler opens no screen)
+        play_ring: [MENU, "ring"],
+        // a handler a helper installs (a speech box's pad button) stays a helper
+        speech: [
+            MENU,
+            "CreateScreenElement type = TextBlockElement id = box event_handlers = [ { pad_choose close_box } ]",
+        ],
+        close_box: [MENU, "DestroyScreenElement id = box"],
+    });
+    const menuSet = new Set([...d.bodies.keys()]);
+    const screens = menus.menuScreens(d, menuSet);
+    for (const n of ["focus_it", "unfocus_it", "focus_other", "ring"])
+        assert.match(screens.get(checksum(n)) ?? "", /^a handler add_item installs/, n);
+    // (through make_item, which hands its parameters on to add_item)
+    assert.match(screens.get(checksum("unfocus_other")) ?? "", /^a handler make_item installs/);
+    assert.equal(screens.has(checksum("play_ring")), false);
+    assert.equal(screens.has(checksum("close_box")), false);
+    const installs = menus.installedHandlers(d);
+    assert.deepEqual(named(installs.get(checksum("add_item"))!), ["focus_it", "focus_other", "ring", "unfocus_it"]);
+    assert.deepEqual(named(installs.get(checksum("make_item"))!), ["unfocus_other"]);
 });

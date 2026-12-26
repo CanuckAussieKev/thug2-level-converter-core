@@ -16,7 +16,8 @@ import * as scriptPort from "./script_port.ts";
 // with the game paused (no DoNotPause / DontPauseWhenActive flag given). The port's: the pipeline's script of this name
 // (career_pause.ts levelPauseScripts) - the game paused as Start pauses it (outside a network game), then the pause menu
 // (with `end_run` no way back into the run): in a ported career the career's list (its end-of-run list for `end_run`),
-// (round FSMENUS) elsewhere THUG2's own pause menu. The new front end draws it; no original screen is shown.
+// (round FSMENUS) elsewhere THUG2's own pause menu - (round FSMENUS3) elsewhere nothing: outside a career the menu flow
+// is THUG2's, whose own flow opens no menu there. The new front end draws it; no original screen is shown.
 export const LEVEL_SWITCH_TO_MENU = "ported_level_switch_to_menu";
 // (round T3INTRO3) The rewrite of a source's `SwitchToMenu menu=<menu>` for the menus the port shows (`switched`: the
 // menu's name -> LEVEL_SWITCH_TO_MENU's flags - THPS3's thps3_pause.ts SWITCHED_MENUS): LEVEL_SWITCH_TO_MENU with those

@@ -10,7 +10,9 @@
 //     types (VMenu, HMenu, VScrollingMenu, HScrollingMenu - the decomp's src/engine/ui/menu_reading.cpp,
 //     scrolling_menu.cpp) or a focusable one (an element given a `focus` handler - the engine's focus event); or it
 //     runs a screen; or it works on an element only screens make (the keyboard's destroy_onscreen_keyboard: the
-//     keyboard's anchor). Pad buttons alone (a speech box's accept, the start key) make no screen. A screen stays
+//     keyboard's anchor); or a screen installs it as an event handler of its elements (round FSMENUS3: an item's
+//     focus / unfocus / pad scripts belong to the screen that makes the item - installedHandlers). Pad buttons alone (a
+//     speech box's accept, the start key) make no screen. A screen stays
 //     THUG2's under its own name whoever calls it (D-189: the levels' calls of THUG2's options, keyboard, confirm
 //     dialogs open THUG2's screens);
 //   - a HELPER (menuHelpers) is every other script of the pause menu - a panel, a speech box's close, a fade, a sound,
@@ -24,7 +26,7 @@
 import * as path from "node:path";
 import * as prx from "./prx.ts";
 import { checksum } from "./qb.ts";
-import { Source, statements, type Tok } from "./script_port.ts";
+import { EOL, Source, statements, type Tok } from "./script_port.ts";
 
 // A game's scripts as the rule reads them: each script's body, the file defining it (the first file that does), the
 // names its files spell.
@@ -126,6 +128,94 @@ export function elementIds(body: readonly Tok[]): { made: Set<number>; named: Se
     return { made, named };
 }
 
+// (round FSMENUS3) The event handlers a script installs on the screen elements it makes or changes - the scripts its
+// CreateScreenElement / SetScreenElementProps give an `event_handlers=[{<event> <script> ...}]` entry. A handler is a
+// script's name, or one of its parameters (`{focus <focus_script>}`), and then the script is what fills that parameter:
+// the script's own default or assignment (`focus_script = main_theme_focus`), or a caller's argument
+// (`theme_menu_add_item focus_script = main_theme_focus` - the handler is the callee's: its elements get it). A script
+// handing its own parameter on (`q = <p>`) or all of them (`<...>`) to a script that installs it installs it too.
+// Returns, per installing script, the scripts it installs as handlers.
+const ALL_PARAMS = 0x2c; // (`<...>`)
+const PARAM = 0x2d; // (`<name>`)
+function handlerTokens(st: readonly Tok[]): { names: number[]; params: number[] } {
+    const names: number[] = [];
+    const params: number[] = [];
+    const head = st.find((t) => t.t === 0x16)?.name();
+    if (head == null || !ELEMENT_MAKERS.has(head)) return { names, params };
+    const content = st.filter((t) => !EOL.includes(t.t));
+    for (let k = 0; k + 2 < content.length; k++) {
+        if (content[k]!.name() !== HANDLERS || content[k + 1]!.t !== KEY) continue;
+        let depth = 0;
+        for (let j = k + 2; j < content.length; j++) {
+            const t = content[j]!;
+            if (OPEN.includes(t.t)) {
+                depth += 1;
+                // (an entry: `{` the event, then its handler)
+                if (t.t === 0x03 && content[j + 1]?.t === 0x16) {
+                    const h = content[j + 2];
+                    if (h?.t === 0x16 && content[j + 3]?.t !== KEY) names.push(h.name()!);
+                    else if (h?.t === PARAM && content[j + 3]?.t === 0x16) params.push(content[j + 3]!.name()!);
+                }
+            } else if (CLOSE.includes(t.t) && --depth <= 0) break;
+        }
+    }
+    return { names, params };
+}
+// A statement's called script (its first token, a name that is no key), or null (an assignment, the defaults).
+function callee(st: readonly Tok[]): number | null {
+    const content = st.filter((t) => !EOL.includes(t.t));
+    return content[0]?.t === 0x16 && content[1]?.t !== KEY ? content[0].name() : null;
+}
+// A statement's `key = value` pairs at any depth (the value's first token).
+function keyValues(st: readonly Tok[]): [number, Tok, Tok | undefined][] {
+    const content = st.filter((t) => !EOL.includes(t.t));
+    const out: [number, Tok, Tok | undefined][] = [];
+    for (let k = 0; k + 2 < content.length; k++)
+        if (content[k]!.t === 0x16 && content[k + 1]!.t === KEY)
+            out.push([content[k]!.name()!, content[k + 2]!, content[k + 3]]);
+    return out;
+}
+export function installedHandlers(d: MenuDefinitions): Map<number, Set<number>> {
+    const all = [...d.bodies.keys()].sort((a, b) => a - b);
+    const sts = new Map(all.map((n) => [n, statements(d.bodies.get(n)!)]));
+    // (the parameters a script installs as handlers, closed over the scripts it hands them on to)
+    const params = new Map<number, Set<number>>(all.map((n) => [n, new Set<number>()]));
+    for (const n of all) for (const st of sts.get(n)!) for (const p of handlerTokens(st).params) params.get(n)!.add(p);
+    for (let changed = true; changed; ) {
+        changed = false;
+        for (const n of all) {
+            const own = params.get(n)!;
+            for (const st of sts.get(n)!) {
+                const r = callee(st);
+                const theirs = r == null ? undefined : params.get(r);
+                if (theirs === undefined || r === n || theirs.size === 0) continue;
+                const add = (p: number): void => {
+                    if (!own.has(p)) {
+                        own.add(p);
+                        changed = true;
+                    }
+                };
+                if (st.some((t) => t.t === ALL_PARAMS)) theirs.forEach(add);
+                for (const [q, v, next] of keyValues(st))
+                    if (theirs.has(q) && v.t === PARAM && next?.t === 0x16) add(next.name()!);
+            }
+        }
+    }
+    const out = new Map<number, Set<number>>();
+    const install = (by: number, h: number): void => {
+        if (d.bodies.has(h)) out.set(by, (out.get(by) ?? new Set()).add(h));
+    };
+    for (const n of all)
+        for (const st of sts.get(n)!) {
+            for (const h of handlerTokens(st).names) install(n, h);
+            const r = callee(st);
+            const by = r != null && d.bodies.has(r) ? r : n;
+            const filled = r != null && d.bodies.has(r) ? params.get(r)! : params.get(n)!;
+            for (const [q, v] of keyValues(st)) if (filled.has(q) && v.t === 0x16) install(by, v.name()!);
+        }
+    return out;
+}
+
 // THUG2's pause menu and every screen it opens: the scripts its create_pause_menu reaches through the scripts THUG2
 // defines in its menu files.
 export function pauseMenuScripts(d: MenuDefinitions): Set<number> {
@@ -143,8 +233,9 @@ export function pauseMenuScripts(d: MenuDefinitions): Set<number> {
 // The pause menu's screens (`menus`: pauseMenuScripts), each with why. A script of the game is a screen when it makes a
 // menu, runs a screen of the menu files (a script MENU_FILES define - what it runs elsewhere, the skater's set-up, a
 // goal's end, is no screen of its own), or works on an element only screens make (every script of the game that makes
-// it - CreateScreenElement's id, AssignAlias's alias - a screen). Closed over every script of the game; the pause menu's
-// returned.
+// it - CreateScreenElement's id, AssignAlias's alias - a screen), or a screen installs it as an event handler of its
+// elements (installedHandlers; such a handler's elements are a screen's, but a script running it is no screen by that).
+// Closed over every script of the game; the pause menu's returned.
 export function menuScreens(d: MenuDefinitions, menus: ReadonlySet<number> = pauseMenuScripts(d)): Map<number, string> {
     const why = new Map<number, string>();
     const text = (n: number): string => d.names.get(n) ?? `#${n.toString(16).padStart(8, "0")}`;
@@ -161,7 +252,13 @@ export function menuScreens(d: MenuDefinitions, menus: ReadonlySet<number> = pau
         named.set(n, e.named);
         runs.set(n, runNames(body).filter(inMenuFiles));
     }
-    const onlyScreens = (x: number): boolean => (makers.get(x) ?? [-1]).every((m) => why.has(m));
+    // (round FSMENUS3) a script a screen installs as an event handler of the elements it makes belongs to that screen
+    // (`handler`): it is THUG2's with the screen, and the elements it makes are a screen's; running it opens no screen
+    // of its own, so a script that runs it (a sound, an item's highlight) isn't one by that
+    const handler = new Map<number, string>();
+    const isScreen = (n: number): boolean => why.has(n) || handler.has(n);
+    const onlyScreens = (x: number): boolean => (makers.get(x) ?? [-1]).every(isScreen);
+    const installs = installedHandlers(d);
     for (let changed = true; changed; ) {
         changed = false;
         for (const n of all) {
@@ -173,7 +270,16 @@ export function menuScreens(d: MenuDefinitions, menus: ReadonlySet<number> = pau
             else continue;
             changed = true;
         }
+        for (const [by, handlers] of installs) {
+            if (!isScreen(by)) continue;
+            for (const h of handlers)
+                if (!isScreen(h)) {
+                    handler.set(h, `a handler ${text(by)} installs`);
+                    changed = true;
+                }
+        }
     }
+    for (const [n, reason] of handler) if (!why.has(n)) why.set(n, reason);
     return new Map([...why].filter(([n]) => menus.has(n)));
 }
 

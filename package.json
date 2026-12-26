@@ -160,6 +160,10 @@
       "types": "./level_port/level_pause.ts",
       "default": "./level_port/level_pause.js"
     },
+    "./level_port/menu_screens.ts": {
+      "types": "./level_port/menu_screens.ts",
+      "default": "./level_port/menu_screens.js"
+    },
     "./level_port/trick_clips.ts": {
       "types": "./level_port/trick_clips.ts",
       "default": "./level_port/trick_clips.js"

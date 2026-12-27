@@ -21,10 +21,15 @@ import * as scriptPort from "./script_port.ts";
 export const LEVEL_SWITCH_TO_MENU = "ported_level_switch_to_menu";
 // (round T3INTRO3) The rewrite of a source's `SwitchToMenu menu=<menu>` for the menus the port shows (`switched`: the
 // menu's name -> LEVEL_SWITCH_TO_MENU's flags - THPS3's thps3_pause.ts SWITCHED_MENUS): LEVEL_SWITCH_TO_MENU with those
-// flags. One rule for every script that shows them - the THPS3 converter's level and intro scripts, the pipeline's THPS3
-// career and level layers (gameflow.qb GameFlow_End's `SwitchToMenu menu=end_run_menu`, the end of a run). Null (left
-// out, the convert report names it) for another menu or a statement with more than `menu=` (THPS3's DoNotPause /
-// DontPauseWhenActive...: a network game's).
+// flags. One rule for every script that shows them - the THPS3 converter's level and intro scripts (free skate's and,
+// round T1STATS, the career copy's: <level>_career.qb), the pipeline's THPS3 career and level layers (gameflow.qb
+// GameFlow_End's `SwitchToMenu menu=end_run_menu`, the end of a run). Null (left out, the convert report names it) for
+// another menu or a statement with more than `menu=` (THPS3's DoNotPause / DontPauseWhenActive...: a network game's).
+// (round T1STATS) SwitchToMenu is THPS3's alone to rewrite - the other source games' engines give the same statement no
+// menu: THPS4's SwitchToMenu (THPS4.exe 0x00543FD0, its CFunction table entry 0x005AC958) only answers true - its
+// gameflow.qb / game.qb / records.qb / optionsmenu.qb calls show nothing in THPS4, and a statement left out does the same
+// in the port; THUG1's engine has no such command (THUG.exe names none) - THUG1's skutils.qb defines a script of the
+// name that only prints "SwitchToMenu", which its career runs as its own definition (thug1_src_SwitchToMenu).
 export function switchToMenuRewrite(
     switched: ReadonlyMap<number, readonly string[]>,
 ): (toks: readonly scriptPort.Tok[]) => scriptPort.Tok[] | null {

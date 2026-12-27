@@ -36,4 +36,10 @@ export const ADDED_MEMBERS: readonly (readonly [string, readonly string[]])[] = 
     // decomp's src/game/rider/trick_member_functions.cpp; THPS3.exe's skater member 0x004AEAE0, the case at 0x004B0D19).
     // THUG2's SetSlotTrick maps a slot to a created trick's index; the THPS3 converter writes this one for THPS3's.
     ["PortedSetSlotTrick", ["trick"]],
+    // (round TWINTH27, moved here from the THPS3 converter's TranslatorOptions.byName - TWINTH26) THPS3's
+    // Obj_StopMovingAndRotating: every moving object's motion stopped (the decomp's src/engine/objects/motion_component.cpp;
+    // THPS3.exe 0x0048E306, THPS4.exe 0x004A6739 - THUG2 has none), and its pedestrians' dodge Ped_AvoidSkater (the
+    // decomp's src/game/world/ped_avoid.h, put on every ped beside its ped logic; THPS3.exe 0x00494710).
+    ["Obj_StopMovingAndRotating", ["motion"]],
+    ["Ped_AvoidSkater", ["pedlogic"]],
 ];

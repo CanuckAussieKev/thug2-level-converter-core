@@ -256,6 +256,10 @@ export const ADDED_MEMBERS = [
     "Obj_VarNE",
     "Obj_VarPrint",
     "Obj_VarPrintf",
+    // (engine/objects/motion_component.cpp: THPS3's / THPS4's - round TWINTH26)
+    "Obj_StopMovingAndRotating",
+    // (game/world/ped_avoid.cpp: THPS3's pedestrians' dodge - round TWINTH26)
+    "Ped_AvoidSkater",
     // (engine/objects/shadow_component.cpp)
     "SwitchOffShadow",
     "SwitchOnShadow",

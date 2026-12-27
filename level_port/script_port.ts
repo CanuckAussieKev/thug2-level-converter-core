@@ -54,6 +54,11 @@ export const EOL: readonly number[] = [0x01, 0x02];
 export const RANDOMS: readonly number[] = [0x2f, 0x37, 0x40, 0x41];
 export const CONTROL: readonly number[] = [0x26, 0x28, 0x20, 0x21, 0x22, 0x29];
 
+// THUG2's command names by checksum (Translator.text's fallback).
+const COMMAND_TEXT: ReadonlyMap<number, string> = new Map(
+    [...CFUNC_NAMES, ...ENGINE_CFUNC_NAMES].map((n): [number, string] => [checksum(n), n]),
+);
+
 // Contexts: who runs a script.
 export const OBJECT = "object";
 export const SKATER = "skater";
@@ -387,7 +392,55 @@ export const SCRIPT_COMMANDS: ReadonlyMap<string, Context | "same"> = new Map<st
     // scripts are all run so - VC's TRG_SFX_TrigBox_*Script `SpawnSound VC_SFX_*`. Not followed, 146 of THUG1's sound
     // scripts were named and never brought)
     ["spawnsound", "same"],
+    // (round UNDEFHEADS: RunScriptOnScreenElement id=<element> <script> - its script run by that screen element:
+    // THUG2's 0x004AD370 as the source games'. Not followed, the source's own scripts it names were never brought - the
+    // careers' menus' animations (THPS4's keyboard_blink_cursor, THUG1's flicker_videointro): the statement ran nothing)
+    ["runscriptonscreenelement", ANY_OBJECT],
 ]);
+// (round UNDEFHEADS) The key whose array holds a screen element's event handlers: each entry `{<event> <script>
+// [params=...]}`, the script run by the element when the event comes (THUG2's SignalRouteTable::add_handlers 0x004601A0
+// takes the entry's second component; the source games' screen elements the same).
+export const EVENT_HANDLERS_KEY = "event_handlers";
+// The tokens of a statement that are event handler scripts: each event_handlers entry's second unnamed name.
+export function eventHandlerScripts(toks: readonly Tok[], text: (n: number) => string): Set<Tok> {
+    const out = new Set<Tok>();
+    for (let k = 0; k + 2 < toks.length; k++) {
+        const t = toks[k]!;
+        if (t.t !== 0x16 || toks[k + 1]!.t !== 0x07 || toks[k + 2]!.t !== 0x05) continue;
+        if (text(t.name()!).toLowerCase() !== EVENT_HANDLERS_KEY) continue;
+        let depth = 0;
+        let entry: Tok[] | null = null;
+        for (let j = k + 2; j < toks.length; j++) {
+            const u = toks[j]!;
+            if (u.t === 0x03 || u.t === 0x05) {
+                depth++;
+                if (depth === 2 && u.t === 0x03) entry = [];
+                continue;
+            }
+            if (u.t === 0x04 || u.t === 0x06) {
+                depth--;
+                if (depth === 1) entry = null;
+                if (depth === 0) break;
+                continue;
+            }
+            if (entry === null || depth !== 2) continue;
+            // (unnamed names only: `params = {...}` is the handler's arguments)
+            if (toks[j + 1]?.t === 0x07) {
+                entry = null;
+                continue;
+            }
+            if (u.t === 0x16) {
+                entry.push(u);
+                if (entry.length === 2) {
+                    out.add(u);
+                    entry = null;
+                }
+            }
+        }
+    }
+    return out;
+}
+
 // (round FREEANIMS2) The commands whose list of names are scripts, one of them run (GotoRandomScript [a b c]).
 export const RANDOM_LISTS: ReadonlySet<string> = new Set(["gotorandomscript"]);
 // (SCRIPT_COMMANDS / SCRIPT_KEYS by checksum, for Translator.sourceStates)
@@ -2310,7 +2363,10 @@ export class Translator {
     }
 
     text(value: number): string {
-        return this.names.get(value) ?? `#${hex8(value)}`;
+        // (round UNDEFHEADS: THUG2's own command names where the caller's names haven't the word - the translator's
+        // decisions by command - SCRIPT_COMMANDS, isLeftOut... - read the text: THPS4's Hollywood had no "Goto" in its
+        // names, and its ped states' `Goto Baildone` was never followed, the state never brought)
+        return this.names.get(value) ?? COMMAND_TEXT.get(value) ?? `#${hex8(value)}`;
     }
 
     note(reason: string): void {
@@ -2776,6 +2832,7 @@ export class Translator {
         // `RunScriptOnObject ID=<ID> goal_counter_init_object2` took ID for the script and the statement was left out)
         const firstUnnamed = args.find(([k], i) => k === null && args[i - 1]?.[1].t !== 0x2d)?.[1];
         const nestedValues = nestedTokens(toks);
+        const handlers = eventHandlerScripts(toks, (n) => this.text(n));
         for (const [key, value] of args) {
             if (value.t !== 0x16) continue;
             const keyText = key !== null ? this.text(key).toLowerCase() : null;
@@ -2788,6 +2845,8 @@ export class Translator {
             // part 500 more each time. The runner of such a value isn't known: one of the level's objects (as
             // stateIndices, which never counts a nested key as the caller's state).
             if (runner === "same" && nestedValues.has(value)) runner = ANY_OBJECT;
+            // (round UNDEFHEADS) an event handler's script, run by the screen element - eventHandlerScripts
+            if (handlers.has(value)) runner = ANY_OBJECT;
             if (key === null && SCRIPT_COMMANDS.has(text) && value === firstUnnamed)
                 runner = SCRIPT_COMMANDS.get(text)!;
             // (round FREEANIMS2: GotoRandomScript's list - every name of it a script it may go to, run as the caller's;

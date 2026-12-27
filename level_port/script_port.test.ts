@@ -1857,3 +1857,47 @@ test("(round DROPROWS) condition: the engine's build tests THUG2 hasn't (IsDemo)
     assert.deepEqual(words(tr.condition([name("IsDemo")], new Set(), false)), ["GotParam", sp.NEVER]);
     assert.deepEqual(tr.negatedLeftOut, []);
 });
+
+// (round UNDEFHEADS) A screen element's event handlers: each event_handlers entry's second unnamed name is a script the
+// element runs (THUG2's SignalRouteTable::add_handlers 0x004601A0); RunScriptOnScreenElement's script is run by the
+// element (0x004AD370) - both brought along, run by any object
+test("eventHandlerScripts: each event_handlers entry's script; RunScriptOnScreenElement's script", () => {
+    const params = [name("params"), tok(0x07), tok(0x03), name("x"), tok(0x07), name("y"), tok(0x04)];
+    const toks = [
+        name("CreateScreenElement"),
+        tok(0x03),
+        name("event_handlers"),
+        tok(0x07),
+        tok(0x05),
+        tok(0x03),
+        name("focus"),
+        name("menu_focus"),
+        ...params,
+        tok(0x04),
+        tok(0x03),
+        name("pad_choose"),
+        name("menu_choose"),
+        tok(0x04),
+        tok(0x06),
+        tok(0x04),
+    ];
+    const text = (n: number): string =>
+        ["event_handlers", "focus", "menu_focus", "pad_choose", "menu_choose", "params", "x", "y"].find(
+            (w) => checksum(w) === n,
+        ) ?? "";
+    const found = [...sp.eventHandlerScripts(toks, text)].map((t) => text(t.name()!));
+    assert.deepEqual(found, ["menu_focus", "menu_choose"]);
+    assert.equal(sp.SCRIPT_COMMANDS.get("runscriptonscreenelement"), sp.ANY_OBJECT);
+});
+
+// (round UNDEFHEADS) The translator reads a command by its text: THUG2's command names stand in where the caller's
+// names haven't the word (Hollywood's names had no "Goto": its ped states' Goto was never followed)
+test("Translator.text: THUG2's command names where the caller's names haven't them", () => {
+    const tr = new sp.Translator([], fakeThug2(), () => true, [], [], new Map());
+    assert.equal(tr.text(checksum("Goto")), "Goto");
+    assert.equal(tr.text(checksum("RunScriptOnScreenElement")), "RunScriptOnScreenElement");
+    assert.match(
+        tr.text(checksum("no_such_word_here")),
+        new RegExp(`^#${(checksum("no_such_word_here") >>> 0).toString(16).padStart(8, "0")}$`, "i"),
+    );
+});

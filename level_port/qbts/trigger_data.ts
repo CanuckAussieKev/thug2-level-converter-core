@@ -260,6 +260,10 @@ export const ADDED_MEMBERS = [
     "Obj_StopMovingAndRotating",
     // (game/world/ped_avoid.cpp: THPS3's pedestrians' dodge - round TWINTH26)
     "Ped_AvoidSkater",
+    // (game/world/bouncy_object.cpp: THPS3's bouncy objects - round TWINTH27)
+    "BouncyObj_Go",
+    "BouncyObj_PlayerCollisionOff",
+    "BouncyObj_PlayerCollisionOn",
     // (engine/objects/shadow_component.cpp)
     "SwitchOffShadow",
     "SwitchOnShadow",

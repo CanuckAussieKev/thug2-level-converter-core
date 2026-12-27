@@ -42,4 +42,10 @@ export const ADDED_MEMBERS: readonly (readonly [string, readonly string[]])[] = 
     // decomp's src/game/world/ped_avoid.h, put on every ped beside its ped logic; THPS3.exe 0x00494710).
     ["Obj_StopMovingAndRotating", ["motion"]],
     ["Ped_AvoidSkater", ["pedlogic"]],
+    // (round TWINTH27) THPS3's bouncy object's own members (THPS3.exe 0x00483230): the decomp's
+    // src/game/world/bouncy_object.h, made in a rigid body's place for a node with THPS3's parameters (SourceBouncy - the
+    // THPS3 converter's). THPS4's keep bouncy_object.ts's rigid-body rewrite.
+    ["BouncyObj_Go", ["rigidbody"]],
+    ["BouncyObj_PlayerCollisionOff", ["rigidbody"]],
+    ["BouncyObj_PlayerCollisionOn", ["rigidbody"]],
 ];

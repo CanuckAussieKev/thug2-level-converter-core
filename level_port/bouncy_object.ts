@@ -15,6 +15,8 @@
 // RigidBody_DisablePlayerCollision and RigidBody_EnablePlayerCollision. THUG2's body takes its spin from its contacts
 // (the rigid body replaces the bouncy object: the random spin, bounce sound and Bounce exception are the rigid body's
 // own - docs/level-port-compromises.md).
+// (round TWINTH27: the THPS3 converter no longer rewrites them - the decomp's engine has THPS3's bouncy object,
+// src/game/world/bouncy_object.h, and its three members: added_members.ts. THPS4's still come here.)
 // THPS3: 194 statements, all Go - the debris of Suburbia's fence, pumpkins and flying boards, Canada's snowballs and totem
 // head, Rio's fence, Cruise Ship's props, cakes, pillars and archway. THPS4 (round GOALSWEEP: they were left out): 5 Go -
 // the bobbies' hats in London, Alcatraz's and the Junkyard's cans - and the Junkyard's 14 stacked cans' PlayerCollisionOff.

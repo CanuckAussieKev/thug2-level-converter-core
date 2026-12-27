@@ -488,6 +488,16 @@ test("THPS3's Obj_StopMovingAndRotating and Ped_AvoidSkater are the engine's mem
         assert.notEqual(tr.command([name("Obj_StopMovingAndRotating")], new Set([c]), false), null);
 });
 
+test("THPS3's bouncy object's members are the engine's, on a rigid body's objects (added_members.ts, round TWINTH27)", () => {
+    const [members] = sp.Thug2.memberTable();
+    const tr = memberTranslator();
+    for (const m of ["BouncyObj_Go", "BouncyObj_PlayerCollisionOff", "BouncyObj_PlayerCollisionOn"]) {
+        assert.deepEqual(members.get(checksum(m)), ["rigidbody"]);
+        assert.notEqual(tr.command([name(m)], new Set([sp.BOUNCY]), false), null);
+        assert.equal(tr.command([name(m)], new Set([sp.PED]), false), null);
+    }
+});
+
 test("DoFlash: kept where the skater runs it or skater= names one, left out on any other object (round LEFTOUT34)", () => {
     const tr = memberTranslator();
     tr.keptIn.add("doflash");

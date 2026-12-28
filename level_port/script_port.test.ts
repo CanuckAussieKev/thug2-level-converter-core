@@ -1925,21 +1925,28 @@ test("a used global's GameObject structure brings the TriggerScript the made obj
         [new qb.Name(checksum("Class")), new qb.Name(checksum("GameObject"))],
         [new qb.Name(checksum("TriggerScript")), new qb.Name(checksum("ItemScript"))],
     ]);
-    const s = Object.create(sp.Source.prototype) as sp.Source;
-    Object.assign(s, {
-        label: "items.qb",
-        names: new Map(),
-        scripts: new Map([
-            [
-                checksum("Maker"),
-                [EOL_TOK, name("CreateSpecialItem"), name("Params"), tok(0x07), name("item_details"), EOL_TOK],
-            ],
-            [checksum("ItemScript"), [EOL_TOK, name("Obj_ClearExceptions"), EOL_TOK]],
-        ]),
-        globals: new Map([[checksum("item_details"), details]]),
-    });
+    const source = (label: string, scripts: [string, sp.Tok[]][], globals: [string, qb.QbValue][]): sp.Source =>
+        Object.assign(Object.create(sp.Source.prototype) as sp.Source, {
+            label,
+            names: new Map(),
+            scripts: new Map(scripts.map(([n, body]) => [checksum(n), body])),
+            globals: new Map(globals.map(([n, v]) => [checksum(n), v])),
+        });
+    const level = source(
+        "level.qb",
+        [["Maker", [EOL_TOK, name("CreateSpecialItem"), name("Params"), tok(0x07), name("item_details"), EOL_TOK]]],
+        [],
+    );
+    // (the item's file: no file the level's scripts are brought from - its script comes all the same)
+    const items = source(
+        "items.qb",
+        [["ItemScript", [EOL_TOK, name("Obj_ClearExceptions"), EOL_TOK]]],
+        [["item_details", details]],
+    );
     const tr = memberTranslator();
-    const port = new sp.Translator([s], tr.thug2, () => true, [], [], new Map(), { full: true });
+    const port = new sp.Translator([level, items], tr.thug2, (l) => l === "level.qb", [], [], new Map(), {
+        full: true,
+    });
     const out = port.run([[checksum("Maker"), sp.SKATER]]);
     assert.ok(out.has(checksum("ItemScript")));
     assert.match(port.globalsNs(), /^#?\S+ = \{/);

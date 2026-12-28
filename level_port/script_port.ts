@@ -1876,6 +1876,7 @@ export class Translator {
     leftOut = new Map<string, number>(); // reason -> count
     usedGlobals = new Set<number>();
     private objectScriptsOf = new Set<number>(); // (the used globals globalObjectScripts has read)
+    private objectScriptFiles = new Set<string>(); // (the files of the scripts globalObjectScripts brings)
     // (round TRIGGERONLY) the list globals the source keeps, which globalsNs writes whatever uses them - keptRoots
     readonly keptLists = new Set<number>();
     // (while run brings the kept scripts: the scripts the roots brought)
@@ -2405,7 +2406,7 @@ export class Translator {
     canBring(name: number): boolean {
         if (!this.isThps3Script(name)) return false;
         const label = this.where.get(name)!.label;
-        if (this.translatable(label)) return true;
+        if (this.translatable(label) || this.objectScriptFiles.has(label)) return true;
         // (round PUSHPED) a skater state of the source game's skater files, or a script of them one reaches
         if (!this.inSkaterFile(name)) return false;
         if (this.skaterStates.has(name)) return true;
@@ -3456,7 +3457,8 @@ export class Translator {
     // switch_to_node_script, 0x2CA8A299) - brings that script, run by the object. THPS4's specialitems_bmx.qb
     // bmx_collision_details (`TriggerScript=Bmx_Collision_Script`), which Kona's ALF_AI_BMX_Rider makes with
     // `CreateSpecialItem Params=bmx_collision_details`: the global was written, the script it names was defined nowhere.
-    // Other classes' structures name no object script here.
+    // Other classes' structures name no object script here. The script comes from the file that defines it, whichever
+    // (a node's TriggerScript is brought so too - thps4_scripts.ts nodeScriptFiles), with that file's scripts it calls.
     private globalObjectScripts(): void {
         const cls = checksum("Class");
         const trigger = checksum("TriggerScript");
@@ -3466,8 +3468,12 @@ export class Translator {
             if (!(v instanceof qb.Struct)) return;
             const c = v.entries.find(([k]) => k?.value === cls)?.[1];
             const t = v.entries.find(([k]) => k?.value === trigger)?.[1];
-            if (c instanceof qb.Name && c.value === gameObject && t instanceof qb.Name && this.where.has(t.value))
+            if (c instanceof qb.Name && c.value === gameObject && t instanceof qb.Name && this.isThps3Script(t.value)) {
+                // (from the file that defines it, whichever: the structure hands the script to its object as a node's
+                // TriggerScript does - THPS4's specialitems_bmx.qb, none of the files the level's scripts are brought from)
+                this.objectScriptFiles.add(this.where.get(t.value)!.label);
                 this.require(t.value, OBJECT);
+            }
             for (const [, x] of v.entries) visit(x);
         };
         for (const g of [...this.usedGlobals]) {

@@ -1255,15 +1255,29 @@ export function nodeArrayNs(
     nodes: readonly Struct[],
     names: Names,
     kills: ReadonlyMap<number, string> | null = null,
+    scripts: Iterable<Uint8Array> = [],
 ): string {
     fixTerrains(nodes, names);
     const lines = [`${arrayName} = [`];
     for (const node of nodes) lines.push(`    ${qb.toNs(node, names, 1)}`);
     lines.push("]");
+    // (the kill scripts written: those a node's TriggerScript names and - round TPCALLEES - those a script the level
+    // brings names, compiled `scripts`: THP8's Z_Inschool_g_school_ghetto_ditch_waterScript calls the kill
+    // Z_Inschool_Ditch_block, THPG's Z_Slums_Bldg_Int_Kill_Proxim Z_Slums_Bldg_Int_Kill. The translator takes every kill
+    // as the level's (`provided`) and keeps the calls; a kill only a script called was defined nowhere)
     const used = new Set<number>();
     for (const node of nodes) {
         const script = node.get("TriggerScript");
         if (script instanceof Name) used.add(script.value);
+    }
+    for (const code of kills?.size ? scripts : []) {
+        let before = -1;
+        for (const [, t, p] of qb.tokens(Buffer.concat([Buffer.from(code), Buffer.from([0])]), true)) {
+            if (t === 0x00) break;
+            // (not the script's own name, after its 0x23: a script brought under a kill's name is the level's own)
+            if (t === 0x16 && before !== 0x23) used.add(p.readUInt32LE(0));
+            before = t;
+        }
     }
     const sorted = [...(kills ?? new Map<number, string>())].sort(
         (a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0),

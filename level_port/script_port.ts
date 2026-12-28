@@ -1875,6 +1875,7 @@ export class Translator {
     readonly contexts = new Map<number, Set<Context>>(); // script -> its contexts
     leftOut = new Map<string, number>(); // reason -> count
     usedGlobals = new Set<number>();
+    private objectScriptsOf = new Set<number>(); // (the used globals globalObjectScripts has read)
     // (round TRIGGERONLY) the list globals the source keeps, which globalsNs writes whatever uses them - keptRoots
     readonly keptLists = new Set<number>();
     // (while run brings the kept scripts: the scripts the roots brought)
@@ -3015,6 +3016,25 @@ export class Translator {
         }
         if (!Array.isArray(found)) throw new TypeError("objects: give [context, created at start] for every object");
         const [context, atStart] = found;
+        const head = toks[2]!.t === 0x16 ? toks[2]!.name()! : null;
+        if (
+            head !== null &&
+            context === SKATER &&
+            contexts.size === 1 &&
+            contexts.has(SKATER) &&
+            this.thug2.cfuncs.has(head) &&
+            !this.thug2.members.has(head) &&
+            !this.thug2.scripts.has(head)
+        ) {
+            // (round TPCALLEES) the skater's own command, run by the skater on itself, that THUG2 has as a C function: the
+            // statement without its `Skater:`. THUG2 runs a C function on an object not at all (run_command_on,
+            // src/script_qb/cscript_exec.cpp: "C functions included: not run on an object") - its C function acts on the
+            // running script's object, the same skater. THPS4's SkateshopGO, spawned on the skater (`skater:Obj_SpawnScript
+            // SkateshopGO`), runs `Skater:PlaySkaterStream type="SSGo"`: a member of THPS4's skater (THPS4.exe
+            // 0x004D5184), the voice of the skater it runs on; THUG2's PlaySkaterStream (0x005B4AF0) plays the running
+            // script's skater's voice.
+            return this.command(toks.slice(2), contexts, discover);
+        }
         if (!discover && !atStart && !this.created.has(target!) && !this.createdByPrefix(target!)) {
             // (round NODROP) Nothing here creates the object: the source game ran such a statement on the script's own
             // object (THPS4's statement executor 0x00411CE0: the `name:` lookup 0x00425BF0 found nothing - the
@@ -3402,17 +3422,21 @@ export class Translator {
             if (!have.size) this.contexts.delete(name);
         }
         this.keptContexts.clear();
+        this.objectScriptsOf.clear();
+        const discoverAll = (): void => {
+            do {
+                while (this.todo.length) {
+                    const name = this.todo.pop()!;
+                    this.translate(name, true);
+                }
+                this.globalObjectScripts();
+            } while (this.todo.length);
+        };
         for (const [name, context] of roots) this.require(name, context);
-        while (this.todo.length) {
-            const name = this.todo.pop()!;
-            this.translate(name, true);
-        }
+        discoverAll();
         this.reachedByRoots = new Set(this.contexts.keys());
         for (const [name, context] of kept) if (!this.reachedByRoots.has(name)) this.require(name, context);
-        while (this.todo.length) {
-            const name = this.todo.pop()!;
-            this.translate(name, true);
-        }
+        discoverAll();
         this.keptOnly.clear();
         for (const name of this.contexts.keys()) if (!this.reachedByRoots.has(name)) this.keptOnly.add(name);
         this.reachedByRoots = null;
@@ -3424,6 +3448,34 @@ export class Translator {
         recordDrops(this.auditPart, this.leftOut);
         recordLeftOutTests(this.auditPart, this.negatedLeftOut);
         return out;
+    }
+
+    // (round TPCALLEES) The scripts the objects made from the used globals run: a structure of a global the brought
+    // scripts read (globalsNs writes it) that an object is made from - `Class=GameObject`, its TriggerScript the object's
+    // own script (THUG2's create_game_object switches the made object to it: src/engine/objects/node_objects.cpp
+    // switch_to_node_script, 0x2CA8A299) - brings that script, run by the object. THPS4's specialitems_bmx.qb
+    // bmx_collision_details (`TriggerScript=Bmx_Collision_Script`), which Kona's ALF_AI_BMX_Rider makes with
+    // `CreateSpecialItem Params=bmx_collision_details`: the global was written, the script it names was defined nowhere.
+    // Other classes' structures name no object script here.
+    private globalObjectScripts(): void {
+        const cls = checksum("Class");
+        const trigger = checksum("TriggerScript");
+        const gameObject = checksum("GameObject");
+        const visit = (v: qb.QbValue): void => {
+            if (Array.isArray(v)) for (const x of v) visit(x);
+            if (!(v instanceof qb.Struct)) return;
+            const c = v.entries.find(([k]) => k?.value === cls)?.[1];
+            const t = v.entries.find(([k]) => k?.value === trigger)?.[1];
+            if (c instanceof qb.Name && c.value === gameObject && t instanceof qb.Name && this.where.has(t.value))
+                this.require(t.value, OBJECT);
+            for (const [, x] of v.entries) visit(x);
+        };
+        for (const g of [...this.usedGlobals]) {
+            if (this.objectScriptsOf.has(g)) continue;
+            this.objectScriptsOf.add(g);
+            const v = this.globals.get(g);
+            if (v !== undefined) visit(v);
+        }
     }
 
     translate(name: number, discover: boolean): Buffer {

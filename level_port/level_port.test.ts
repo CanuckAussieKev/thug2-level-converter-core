@@ -1006,3 +1006,30 @@ test("levelsQbText: a level's source game in its level structure (round ENGINEPA
     assert.match(levelsQbText({ levels: [{ ...entry, game: "THUG1" }] }), /^ {4}source_game="thug1" $/m);
     assert.doesNotMatch(levelsQbText({ levels: [entry] }), /source_game/);
 });
+
+test("nodeArrayNs: a kill script a brought script calls is written too, not only a node's TriggerScript's (round TPCALLEES)", () => {
+    // (THP8's Z_Inschool_g_school_ghetto_ditch_waterScript calls the kill Z_Inschool_Ditch_block; no node names it)
+    const names = new Map<number, string>([
+        [checksum("Water_Kill"), "Water_Kill"],
+        [checksum("Node_Kill"), "Node_Kill"],
+    ]);
+    const node = new Struct([
+        [new Name(checksum("Name")), new Name(checksum("TRG_A"))],
+        [new Name(checksum("Class")), new Name(checksum("LevelGeometry"))],
+        [new Name(checksum("TriggerScript")), new Name(checksum("Node_Kill"))],
+    ]);
+    const kills = new Map([
+        [checksum("Water_Kill"), "SK3_KillSkater"],
+        [checksum("Node_Kill"), "SK3_KillSkater"],
+    ]);
+    const caller = Buffer.alloc(7);
+    caller[0] = 0x16;
+    caller.writeUInt32LE(checksum("Water_Kill"), 1);
+    caller[5] = 0x01;
+    caller[6] = 0x24;
+    const without = nodesModule.nodeArrayNs("L_NodeArray", [node], names, kills);
+    const with_ = nodesModule.nodeArrayNs("L_NodeArray", [node], names, kills, [caller]);
+    assert.doesNotMatch(without, /script Water_Kill/);
+    assert.match(with_, /script Water_Kill \{/);
+    assert.match(with_, /script Node_Kill \{/);
+});

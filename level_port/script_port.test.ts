@@ -1901,3 +1901,46 @@ test("Translator.text: THUG2's command names where the caller's names haven't th
         new RegExp(`^#${(checksum("no_such_word_here") >>> 0).toString(16).padStart(8, "0")}$`, "i"),
     );
 });
+
+test("Skater:<THUG2 C function> run by the skater: the statement without its Skater: (round TPCALLEES)", () => {
+    const tr = memberTranslator();
+    const call = [name("Skater"), tok(0x42), name("PlaySkaterStream")];
+    // (run by the skater: THUG2's C function acts on the running script's object - the same skater)
+    assert.deepEqual(
+        tr.command(call, new Set([sp.SKATER]), false)?.map((t) => t.name()),
+        [checksum("PlaySkaterStream")],
+    );
+    // (run by another object: kept as it was)
+    assert.deepEqual(
+        tr.command(call, new Set([sp.OBJECT]), false)?.map((t) => t.t),
+        [0x16, 0x42, 0x16],
+    );
+});
+
+test("a used global's GameObject structure brings the TriggerScript the made object runs (round TPCALLEES)", () => {
+    // (THPS4's specialitems_bmx.qb: `CreateSpecialItem Params=bmx_collision_details`, the structure's
+    // TriggerScript=Bmx_Collision_Script the made object's script)
+    const EOL_TOK = tok(0x01);
+    const details = new qb.Struct([
+        [new qb.Name(checksum("Class")), new qb.Name(checksum("GameObject"))],
+        [new qb.Name(checksum("TriggerScript")), new qb.Name(checksum("ItemScript"))],
+    ]);
+    const s = Object.create(sp.Source.prototype) as sp.Source;
+    Object.assign(s, {
+        label: "items.qb",
+        names: new Map(),
+        scripts: new Map([
+            [
+                checksum("Maker"),
+                [EOL_TOK, name("CreateSpecialItem"), name("Params"), tok(0x07), name("item_details"), EOL_TOK],
+            ],
+            [checksum("ItemScript"), [EOL_TOK, name("Obj_ClearExceptions"), EOL_TOK]],
+        ]),
+        globals: new Map([[checksum("item_details"), details]]),
+    });
+    const tr = memberTranslator();
+    const port = new sp.Translator([s], tr.thug2, () => true, [], [], new Map(), { full: true });
+    const out = port.run([[checksum("Maker"), sp.SKATER]]);
+    assert.ok(out.has(checksum("ItemScript")));
+    assert.match(port.globalsNs(), /^#?\S+ = \{/);
+});

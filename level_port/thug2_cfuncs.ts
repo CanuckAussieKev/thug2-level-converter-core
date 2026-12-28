@@ -1278,6 +1278,12 @@ export const CFUNC_NAMES: readonly string[] = [
 // playing back) and THUG1's (0x00526720: false always) - false, THUG2 plays no replays. Left out, `if NOT RunningReplay`
 // was decided false and THPS4's GameFlow_PlayRun never bound the pause key. AllowPause stays THUG1's / THPS4's stub
 // (THPS4.exe 0x0050E020 the same); THPS3's real one (0x00421740) is rewritten by the pipeline (career_tricks.ts).
+// (round TWINTH29, game/skate/source_commands.cpp) AttachToSkater [End] - THPS3's (0x00425100): the running script's
+// object the skater, or none (the translator checks what it runs meanwhile as the skater's); StreamIsAvailable [n] -
+// THPS3's (0x00417680): a stream channel free / a stream could start; DebugFn n - THPS4's (0x00511C60): its debug print
+// and two flags; StartRecordingAfresh / ReplayRecordSimpleScriptCall - THPS4's replay recording (0x0053B840 /
+// 0x0053B290): true, nothing recorded - THUG2 has no replay; GoalManager_AwardMinigameCash - THPS4's (0x004F2860) under
+// its own name for free skate's object scripts (the career copy calls it PortedCareer_AwardMinigameCash).
 export const ENGINE_CFUNC_NAMES: readonly string[] = [
     "PauseClock",
     "UnPauseClock",
@@ -1291,4 +1297,10 @@ export const ENGINE_CFUNC_NAMES: readonly string[] = [
     "SpawnLevelScript",
     "IntroScriptFinished",
     "RunningReplay",
+    "AttachToSkater",
+    "StreamIsAvailable",
+    "DebugFn",
+    "StartRecordingAfresh",
+    "ReplayRecordSimpleScriptCall",
+    "GoalManager_AwardMinigameCash",
 ];

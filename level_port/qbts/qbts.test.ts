@@ -340,3 +340,47 @@ test("a C function's name as an operator's operand is written in parentheses - t
 function u32(value: number): number[] {
     return [value & 0xff, (value >>> 8) & 0xff, (value >>> 16) & 0xff, (value >>> 24) & 0xff];
 }
+
+// `begin / if <test> / ... / repeat / endif / <after>`: the if's false jump lands on its endif past the repeat (THAW's
+// EL_Spring in z_el_scripts.qb). `outer`: the loop inside another; `late`: the jump lands past <after>'s first line.
+function loopExitScript(outer = false, late = false): Buffer {
+    const line = (...tokens: number[]) => [...tokens, 0x01];
+    const call = (text: string) => line(0x16, ...u32(checksum(text)));
+    const body = [
+        ...line(0x20),
+        0x47,
+        0,
+        0,
+        ...call("OnRail"),
+        ...call("a"),
+        ...line(0x21),
+        ...line(0x28),
+        ...call("b"),
+        ...call("c"),
+    ];
+    const bytes = Buffer.from([
+        ...line(0x23, 0x16, ...u32(checksum("t"))),
+        ...(outer ? line(0x20) : []),
+        ...body,
+        ...(outer ? line(0x21) : []),
+        ...line(0x24),
+        0x00,
+    ]);
+    const field = bytes.indexOf(0x47) + 1;
+    const endif = bytes.indexOf(Buffer.from([0x01, 0x28, 0x01])) + 1;
+    const target = late ? bytes.indexOf(Buffer.from(call("c"))) : endif;
+    bytes.writeUInt16LE(target - field, field);
+    return bytes;
+}
+
+test("an if that runs on into its loop's repeat, its endif past the repeat: `else break`, compiled back byte for byte", () => {
+    const made = translateQb(loopExitScript(), "test.qb");
+    assert.ok(made.identical, made.fault);
+    assert.match(
+        made.ts,
+        /while \(true\) \{\s+if \(yield\* [^)]+\(\)\) \{\s+yield\* [^;]+;\s+\} else \{\s+break;\s+\}\s+\}\s+yield\* [^;]+;\s+yield\* [^;]+;\s+\}\);/,
+    );
+    // in another loop the jump leaves a frame the outer repeat would take for its own; landing past <after> skips it
+    assert.throws(() => readIR(loopExitScript(true), "t.qb"), /expected endif/);
+    assert.throws(() => readIR(loopExitScript(false, true), "t.qb"), /does not target the end of its loop/);
+});

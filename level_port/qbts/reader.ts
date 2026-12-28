@@ -232,6 +232,8 @@ function qbReader(bytes: Uint8Array, source: string, limits: ReaderLimits) {
     let lineEnded = false;
     // (the last statement read was a command that ended at a Random's jump, no line end before it)
     let commandAtJump = false;
+    // Per loop (by its begin's offset): the false jumps of the ifs that leave it past its repeat (see the if below).
+    const loopExits = new Map<number, number[]>();
     const heights = new WeakMap<Expr, number>();
     const bounded = (v: Expr): Expr => {
         const children =
@@ -853,7 +855,25 @@ function qbReader(bytes: Uint8Array, source: string, limits: ReaderLimits) {
                 if (byte() !== 0x21) fail("expected repeat for begin");
                 const repeatFields = parameters(0);
                 body.push({ kind: "loop", offset, body: nested, repeatOffset, repeatFields });
-                endLine();
+                const exits = loopExits.get(offset) ?? [];
+                loopExits.delete(offset);
+                if (!exits.length) {
+                    endLine();
+                    continue;
+                }
+                // The ifs that left this loop past its repeat (their breaks): their endifs follow the repeat, one each,
+                // among line ends only - and every jump lands in that run, where a break lands (past the repeat's
+                // arguments) with nothing between but no-ops.
+                const run = new Set([p]);
+                if (lineEnded) lineEnded = false;
+                else if (b[p] !== 0x24) eol();
+                for (const at of lines()) run.add(at);
+                for (let owed = exits.length; owed > 0; owed--) {
+                    if (b[p] !== 0x28) fail("expected endif after repeat");
+                    ++p;
+                    for (const at of lines()) run.add(at);
+                }
+                if (!exits.every((at) => run.has(at))) fail("if jump does not target the end of its loop");
                 continue;
             }
             if (b[p] === 0x47) {
@@ -894,6 +914,19 @@ function qbReader(bytes: Uint8Array, source: string, limits: ReaderLimits) {
                 // it (z_el: `if c ... repeat endif`): if not, the script ends - its endif is one of the tail's.
                 if (b[p] !== 0x28 && endDestination === undefined && isTail(destination) && tailEnd(p) < 0) {
                     no = [returning(offset)];
+                    body.push({ kind: "if", offset, condition, ...(negate ? { negate: true as const } : {}), yes, no });
+                    continue;
+                }
+                // The same inside a loop: an if whose statements run on into the loop's repeat, its endif after the
+                // repeat, its false jump there (THAW's EL_Spring, z_el_scripts.qb: `begin ... if onRail ... repeat
+                // endif` - the loop goes round while the test holds): if not, the loop is left - `else break`. Only
+                // where the loop is in no other loop of the script: the jump leaves the loop's frame on the loop stack
+                // (the break takes it off), and nothing of this script reads it again then - an outer loop's repeat
+                // would take it for its own. A script level's frames go when it returns, whoever called it.
+                const loop = loops.at(-1);
+                if (b[p] === 0x21 && endDestination === undefined && loop !== undefined && loops.length === 1) {
+                    no = [{ kind: "break", offset, target: loop }];
+                    loopExits.set(loop, [...(loopExits.get(loop) ?? []), destination]);
                     body.push({ kind: "if", offset, condition, ...(negate ? { negate: true as const } : {}), yes, no });
                     continue;
                 }

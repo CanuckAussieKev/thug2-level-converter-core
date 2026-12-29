@@ -711,19 +711,36 @@ export function readTs(
     };
     const strip = (n: Node): unknown => JSON.parse(JSON.stringify(n, (k, v) => (k === "line" ? undefined : v)));
 
-    // The module: its imports and bindings, then its definitions.
-    const definitions: TsDefinition[] = [];
+    // The module: its imports and bindings first - wherever they stand, as in TypeScript a module's top-level names
+    // are seen by every function in it (a script above the line that binds its command is fine) - then its
+    // definitions. A name bound twice from cmd (or imported twice) is the same command (or helper) both times and is
+    // accepted - unlike tsc, which refuses a block-scoped name declared again: the level editor's file binds a command
+    // on the modder's own line and in its commands region alike. A name both imported and bound is refused: it would
+    // be two things.
+    const imported = new Map<string, number>(); // (name -> its line)
+    const bound = new Map<string, number>();
     for (const x of program) {
         if (x.type === "import") {
             if (x.from !== "qb") throw fault(x, `an import from ${JSON.stringify(x.from)} (only "qb")`);
-            for (const n of x.names) helpers.add(n);
-            continue;
-        }
-        if (x.type === "const" && x.name === null) {
+            for (const n of x.names) if (!imported.has(n)) imported.set(n, x.line);
+        } else if (x.type === "const" && x.name === null) {
             if (!isIdent(x.init, "cmd")) throw fault(x, "const { ... } = cmd; binds commands");
-            for (const n of x.names) commands.add(n);
-            continue;
+            for (const n of x.names) if (!bound.has(n)) bound.set(n, x.line);
         }
+    }
+    for (const [n, line] of bound) {
+        const at = imported.get(n);
+        if (at !== undefined)
+            throw fault(
+                { line: Math.max(line, at) },
+                `${n} is imported from "qb" (line ${at}) and bound from cmd (line ${line})`,
+            );
+    }
+    for (const n of imported.keys()) helpers.add(n);
+    for (const n of bound.keys()) commands.add(n);
+    const definitions: TsDefinition[] = [];
+    for (const x of program) {
+        if (x.type === "import" || (x.type === "const" && x.name === null)) continue;
         if (x.type !== "expression" || x.expression.type !== "call")
             throw fault(x, "a file defines scripts: script(...), global(...), scriptValue(...)");
         const call = x.expression;

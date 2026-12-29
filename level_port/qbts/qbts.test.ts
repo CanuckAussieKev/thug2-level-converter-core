@@ -248,6 +248,48 @@ test("hand edits: a literal, a statement, a new script, a new global", () => {
     assert.equal(member(back.globals.find(([k]) => k === checksum("Added"))![1], "Count")?.type, 1);
 });
 
+test("a module's imports and bindings are seen from every script, wherever they stand (TypeScript's module scope)", () => {
+    const made = translateQb(writeModule(syntheticIR()), "test.qb");
+    const canonical = compileQb(made.ts, made.json);
+    const lines = made.ts.split("\n");
+    const top = lines.filter((line) => /^import .* from "qb";$/.test(line) || /^const \{.*\} = cmd;$/.test(line));
+    assert.equal(top.length, 2, "the emitted file has its import and its binding line");
+    const rest = lines.filter((line) => !top.includes(line));
+    // (the import and the binding after every script: the same file)
+    assert.deepEqual(compileQb([...rest, ...top].join("\n"), made.json), canonical);
+    // (the binding alone moved below)
+    const importLine = top.find((line) => line.startsWith("import "))!;
+    const bindLine = top.find((line) => line.startsWith("const "))!;
+    assert.deepEqual(compileQb([importLine, ...rest, bindLine].join("\n"), made.json), canonical);
+    // (each command bound on a line of its own, some above and some below the scripts)
+    const names = /^const \{ (.*) \} = cmd;$/.exec(bindLine)![1]!.split(", ");
+    assert.ok(names.length >= 2);
+    const split = [
+        importLine,
+        `const { ${names[0]} } = cmd;`,
+        ...rest,
+        ...names.slice(1).map((n) => `const { ${n} } = cmd;`),
+    ];
+    assert.deepEqual(compileQb(split.join("\n"), made.json), canonical);
+    // (a command bound twice - the editor's own line and its commands region - is the same command)
+    assert.deepEqual(compileQb([...top, ...rest, bindLine].join("\n"), made.json), canonical);
+    // (a name both imported and bound is two things: refused with the later line)
+    const clash = [...top, `const { ${importLine.match(/\{ (\w+)/)![1]} } = cmd;`, ...rest].join("\n");
+    assert.throws(
+        () => compileQb(clash, made.json),
+        (e: unknown) =>
+            e instanceof TsFault &&
+            e.line === 3 &&
+            /is imported from "qb" \(line 1\) and bound from cmd/.test(e.message),
+    );
+    // (a command no line binds is still refused, at its call)
+    const unbound = [importLine, ...rest].join("\n");
+    assert.throws(
+        () => compileQb(unbound, made.json),
+        (e: unknown) => e instanceof TsFault && e.line > 1 && /isn't a command this file binds/.test(e.message),
+    );
+});
+
 test("hand edits outside the form are refused with their line", () => {
     const made = translateQb(writeModule(syntheticIR()), "test.qb");
     const bad = (from: string, to: string, message: RegExp) => {

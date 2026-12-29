@@ -103,7 +103,10 @@ the other without losing a byte.
 What the compiler accepts - the generated form, and hand edits within it:
 
 - the file's own shape: its `import`s, `const { ... } = cmd;` (the commands it binds), `script("<name>", function* (p)
-  { ... })`, `global("<name>", <value>)`, `scriptValue("<key>", code(...))` and the trailing comment lines;
+  { ... })`, `global("<name>", <value>)`, `scriptValue("<key>", code(...))` and the trailing comment lines; the
+  imports and bindings are read first, wherever they stand (TypeScript's module scope: a script may call a command
+  bound below it); a name bound twice is the same command (accepted, unlike tsc), one both imported and bound is
+  refused;
 - in a script: a bound command or `cmd.<Name>(...)`, `call` / `run` / `on(...)` / `callOn`, `p.<name> = <value>`,
   `return { ... }`, `if` / `else` (a command, `test(...)`, `!`, or an assignment's `if (true)`), a loop (`const loopN
   = repeat(...)` + `do { ... } while (loopN.again())`, `while (true)`), `break`, a switch (`if (is(...)) ... else if

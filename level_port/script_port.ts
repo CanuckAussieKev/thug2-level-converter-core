@@ -637,6 +637,38 @@ export const NEGATED_TESTS: Readonly<Record<string, string>> = {
 
 // A condition that is always false (an `if` whose command is left out): GotParam of a name no script passes.
 export const NEVER = "thps3_port_never";
+// (round PORTGAP 4) The game's state every level translator of this run found (Translator.stateGlobals), for the
+// converter's manifest (ported_levels.ts addStateGlobals): taken - and cleared - once its levels are written.
+const STATE_GLOBALS = new Map<string, string>();
+export function takeStateGlobals(): Map<string, string> {
+    const out = new Map(STATE_GLOBALS);
+    STATE_GLOBALS.clear();
+    GAME_CHANGED.clear();
+    return out;
+}
+
+// (round PORTGAP 4) The globals any of the game's level scripts change (changedIn), given by the converter before it
+// translates anything (setGameChanged): a translator that sees only some of the game's files - a level's career,
+// translated before a later level whose scripts `change` the global (THUG1's TOD_ENABLED) - still finds the game's
+// state (isStateGlobal), whatever the order of the levels. Cleared with takeStateGlobals.
+const GAME_CHANGED = new Set<number>();
+export function setGameChanged(names: Iterable<number>): void {
+    for (const n of names) GAME_CHANGED.add(n);
+}
+
+// The globals `change <name> = ...` names in the sources' scripts, by checksum.
+export function changedIn(sources: Iterable<Source>): Set<number> {
+    const out = new Set<number>();
+    const change = checksum("change");
+    for (const source of sources)
+        for (const body of source.scripts.values())
+            body.forEach((tok, k) => {
+                const name = body[k + 1];
+                if (tok.t === 0x16 && u32(tok.p) === change && name?.t === 0x16 && body[k + 2]?.t === 0x07)
+                    out.add(u32(name.p));
+            });
+    return out;
+}
 
 // (round PORTGAP) Whether every `if` of a compiled THUG2 script whose condition is the decided marker (`GotParam
 // <never>`, negated or not: translateCondition's ALWAYS / NEVER) has no statement in its branches - only line ends
@@ -1777,10 +1809,19 @@ interface Switch {
 export type ObjectContext = Context | [Context, boolean];
 
 export interface TranslatorOptions {
-    // (round CAREERGLOBALS) the source game's id (thps3, thps4): a global its scripts read or change that THUG2 also
-    // has (by name) - with a different value, or one its scripts change - is the game's own copy, scopedGlobalName,
-    // declared with the source's value (globalsNs), every reference renamed. Without it such a name stays THUG2's.
+    // (round CAREERGLOBALS) the source game's id (thps3, thps4): a global its scripts read or change is the game's own
+    // copy, scopedGlobalName, declared with the source's value (globalsNs), every reference renamed. (Round PORTGAP 4:
+    // every global the source brings, THUG2 having one of the name or not - before, only those THUG2 has too; a bare
+    // source global could clash with a THUG2 name or the overlay's. Not one a start file defines: the overlay's is the
+    // port's own definition of the source's name.) Without it a source global keeps its name.
     scopeGlobals?: string;
+    // (round PORTGAP 4) a level's translator: the labels of the sources loaded and unloaded with the level (the source
+    // game's level files: their globals are the level's, as the source's). A global of any other file (the game's own,
+    // loaded once) that the source's scripts change is the game's state: one global for the whole game, never one per
+    // level - globalsNs leaves it out of the level and stateGlobals() / takeStateGlobals() list it, for the levels'
+    // start-up file (the manifest's state_globals, written into Levels.qb). Only with scopeGlobals (its name is the
+    // game's own). Without it every global is declared where globalsNs' text goes.
+    levelLabels?: Iterable<string>;
     // scripts the level's .qb defines otherwise (its kill scripts) - used as THUG2's own.
     provided?: Iterable<number>;
     // a call of a brought script with no arguments passes the caller's (`<...>` added): THPS3's scripts rely on it (a
@@ -1990,6 +2031,14 @@ export class Translator {
     // (round STARTNAMES) the used globals globalsNs left to the game's start-up files (Thug2.startUpDefines): for the
     // report
     readonly startUpKept = new Set<number>();
+    // (round PORTGAP 4) the source each global was read from (its label: levelLabels), and the labels of the level's
+    // own files
+    private readonly globalSource = new Map<number, string>();
+    private readonly levelLabels: ReadonlySet<string> | null;
+    // (round PORTGAP 4) every source's names, for text's fallback: a name a statement's file has no entry of (THPS4's
+    // CPF_Scripts.qb calls GoalManager_AddCash, which only cash_icons.qb's names spell) is the source game's own
+    // spelling of it, so every decision read from the text (isLeftOut, the components by name...) reads it
+    private readonly sourceNames = new Map<number, string>();
     // (round T1STORY) the source game's names its scripts reach that resolve to THUG2's definition of the same name: a
     // script the source defines that THUG2 has too (THUG2's runs), a global the source defines that THUG2 has too
     // (THUG2's value is read) - for the rule that a ported career's reached names are its game's own wherever its game
@@ -2068,9 +2117,14 @@ export class Translator {
             ...this.platformStatements(options.platform ?? {}),
             ...(options.rewrites ?? new Map()),
         ]);
+        this.levelLabels = options.levelLabels === undefined ? null : new Set(options.levelLabels);
         for (const s of sources) {
             for (const name of s.scripts.keys()) this.where.set(name, s);
-            for (const [k, v] of s.globals) this.globals.set(k, v);
+            for (const [k, v] of s.globals) {
+                this.globals.set(k, v);
+                this.globalSource.set(k, s.label);
+            }
+            for (const [k, v] of s.names) if (!this.sourceNames.has(k)) this.sourceNames.set(k, v);
         }
         if (this.scopeGame !== null) this.startupValues();
         this.translatable = translatable;
@@ -2280,26 +2334,17 @@ export class Translator {
 
     // (round CAREERGLOBALS) The globals the source's scripts change (`change <name> = ...`), by checksum.
     private changedGlobals(): Set<number> {
-        if (this.changedMemo === null) {
-            const out = new Set<number>();
-            const change = checksum("change");
-            for (const source of new Set(this.where.values())) {
-                for (const body of source.scripts.values()) {
-                    body.forEach((tok, k) => {
-                        const name = body[k + 1];
-                        if (tok.t === 0x16 && u32(tok.p) === change && name?.t === 0x16 && body[k + 2]?.t === 0x07)
-                            out.add(u32(name.p));
-                    });
-                }
-            }
-            this.changedMemo = out;
-        }
+        if (this.changedMemo === null) this.changedMemo = changedIn(new Set(this.where.values()));
         return this.changedMemo;
     }
 
-    // (round CAREERGLOBALS) The name a source global goes by in the port: its scoped copy's checksum when THUG2 has a
-    // global of the name too and the source's differs (or its scripts change it), else null (kept as it is: THUG2
-    // hasn't it - it is brought as it is -, or the two are the same constant).
+    // (round CAREERGLOBALS) The name a source global goes by in the port: its scoped copy's checksum, else null (kept as
+    // it is). Round PORTGAP 4: every global of the source's, THUG2 having one of the name or not (before: only when
+    // THUG2 had one and the source's differed or was changed - a global THUG2 hasn't was brought under its bare name,
+    // which could be a THUG2 script's or the overlay's) - but a name a start file defines (the overlay's definition is
+    // the port's own of the source's name: THUG1's level_NJ is the level list's level_nj), a THUG2 script's name and one
+    // the source defines as a script too. A THUG2 global of the name is scoped as before: when the source's differs or
+    // its scripts change it.
     scopeOf(name: number): number | null {
         if (this.scopeGame === null) return null;
         const memo = this.scopeMemo.get(name);
@@ -2307,16 +2352,21 @@ export class Translator {
         let scoped: number | null = null;
         const value = this.globals.get(name);
         if (value === undefined) return null; // (not memoised: a later translation may bring it)
-        const theirs = this.thug2.globalValue(name);
         if (
-            theirs !== undefined &&
-            !this.thug2.scripts.has(name) &&
             !this.where.has(name) &&
+            !this.thug2.scripts.has(name) &&
+            // (the overlay's start-up files' names are the port's own definitions of the source's - Thug2.startGlobals)
+            !this.thug2.startGlobals.has(name) &&
+            !this.thug2.startScripts.has(name) &&
             // (round T3TUT3: a trick a brought skater script is handed - trickClip - is written with its local strings
             // plain: trickClipsValue)
             (!hasLocal(value) || this.handedTrick(value)) &&
             valueText(value) !== "?" &&
-            (valueText(value) !== theirs || this.changedGlobals().has(name))
+            // (a global THUG2 has too: the game's own copy only when the two differ or the source's scripts change it -
+            // the same constant stays THUG2's, which THUG2's own scripts may change: its music option ALWAYSPLAYMUSIC)
+            (this.thug2.globalValue(name) === undefined ||
+                valueText(value) !== this.thug2.globalValue(name) ||
+                this.changedGlobals().has(name))
         ) {
             const text = scopedGlobalName(this.scopeGame, this.text(name));
             this.names.set(checksum(text), text);
@@ -2329,6 +2379,63 @@ export class Translator {
     // The source's globals THUG2 hasn't that a statement's arguments name (a bare name or a key's value): used globals,
     // declared by globalsNs - a structure handed on by name (`GameStart FoundryGoalParams`) is read from its global.
     // Not THPS3's exception numbers EX_...: THUG2's events are names - left as names they stay distinct.
+    // (round PORTGAP 4) Whether a name given as a command's argument is the source's global read through by THUG2's
+    // getters: not a name-valued one (scopeReferences). Of a global THUG2 has too, only one the source's scripts change
+    // (its state - `if IsTrue FirstTimeFromSkateshop` read THUG2's while `change` wrote the source's): a constant handed
+    // to a command stays THUG2's, the value THUG2's engine reads it with (StartGap's Flags=[CANCEL_RAIL]).
+    // (round PORTGAP 4) A compiled script brought from elsewhere (THUGPRO's, by reference) with its names of the source's
+    // globals by the names the level declares them - in the positions scopeReferences renames: a key's value, a
+    // command's argument (argumentGlobal); not a key, a parameter <x>, a member x:... The globals named are declared
+    // (usedGlobals) when globalsNs runs after; once it has run, only those it declared are renamed (the others stay
+    // as they were, undeclared by the level). The bytes keep their length.
+    private declared: Set<number> | null = null; // (the globals the last globalsNs declared - scopeCompiled)
+
+    // (round PORTGAP 4) The level's nodes naming the source's globals by the names the level declares them: a node's
+    // field or parameter naming a global the source's scripts read through it - Alcatraz's bottles'
+    // `CallbackParams={myFlag=ALC_FLAG01}`, handed to `Obj_SetFlag <myFlag>`. Not a node's Name, not a constant THUG2 has
+    // too (argumentGlobal). Call before globalsNs: the globals named are declared with the level's. Returns how many
+    // globals.
+    scopeNodes(nodes: readonly qb.Struct[]): number {
+        if (this.scopeGame === null) return 0;
+        const nodeName = checksum("Name");
+        const scoped = new Map<number, number>();
+        const look = (v: qb.QbValue): void => {
+            if (v instanceof qb.Name) {
+                if (scoped.has(v.value)) return;
+                const to = this.scopeOf(v.value);
+                if (to !== null && this.argumentGlobal(v.value)) scoped.set(v.value, to);
+            } else if (v instanceof qb.Struct) for (const [, x] of v.entries) look(x);
+            else if (Array.isArray(v)) for (const x of v) look(x);
+        };
+        for (const node of nodes) for (const [k, v] of node.entries) if (k?.value !== nodeName) look(v);
+        if (!scoped.size) return 0;
+        for (const node of nodes)
+            node.entries = node.entries.map(([k, v]) => (k?.value === nodeName ? [k, v] : [k, scopedValue(v, scoped)]));
+        for (const g of scoped.keys()) this.usedGlobals.add(g);
+        return scoped.size;
+    }
+
+    scopeCompiled(code: Buffer): Buffer {
+        return scopeCompiledNames(code, (g, keyValue) => {
+            const to = this.scopeOf(g);
+            if (to === null || !(keyValue || this.argumentGlobal(g))) return undefined;
+            if (this.declared !== null && !this.declared.has(g)) return undefined;
+            this.usedGlobals.add(g);
+            return to;
+        });
+    }
+
+    argumentGlobal(v: number): boolean {
+        const value = this.globals.get(v);
+        return (
+            value !== undefined &&
+            !(value instanceof qb.Name) &&
+            (this.thug2.globalValue(v) === undefined || this.changedGlobals().has(v)) &&
+            !this.where.has(v) &&
+            !this.text(v).toUpperCase().startsWith("EX_")
+        );
+    }
+
     argumentGlobals(args: readonly Arg[]): void {
         for (const [, value] of args) {
             const v = value.name();
@@ -2422,6 +2529,7 @@ export class Translator {
         let inIf = false; // an `if` condition, up to its line end
         let rightSide = false; // the right side of an assignment, up to its line end
         let depth = 0;
+        let defaults = true; // (round PORTGAP 4) the script's default parameters, its first line
         let lineStart = true;
         let before: Tok | null = null; // the token before this one on the line
         const tokens = out.map((item) => (item.kind === "tok" ? item.tok : null));
@@ -2440,6 +2548,7 @@ export class Translator {
             if (EOL.includes(tok.t) && depth === 0) {
                 inIf = false;
                 rightSide = false;
+                defaults = false;
                 lineStart = true;
                 before = null;
                 return;
@@ -2448,14 +2557,36 @@ export class Translator {
             else if (tok.t === 0x0f) depth -= 1;
             if (tok.t === 0x16) {
                 const name = u32(tok.p);
-                const assignment = next?.t === 0x07 && (lineStart || (before?.t === 0x16 && u32(before.p) === change));
+                // (not the script's default parameters - `script X gapFlags=[PURE_AIR]`: keys, not an assignment)
+                const assignment =
+                    !defaults && next?.t === 0x07 && (lineStart || (before?.t === 0x16 && u32(before.p) === change));
                 const key = before?.t === 0x16 && u32(before.p) === change && next?.t === 0x07;
                 const scoped = this.scopeOf(name);
                 const expression = inIf || rightSide || depth > 0;
                 const argument = before?.t === 0x16 || before?.t === 0x2d || before?.t === 0x42 || next?.t === 0x42;
                 // (round T3TUT3: a trick handed on by name - `Trick=Trick_ChristAir` - is the source's: trickClip)
                 const handed = this.trickClip !== null && before?.t === 0x07 && !assignment && this.isTrickGlobal(name);
-                if (scoped !== null && (key || handed || (expression && !argument))) {
+                // (round PORTGAP 4: a command's argument naming a global argumentGlobals declares - `params_Script=apm_X`,
+                // `Obj_SetFlag OBJFLAG_X`: THUG2's typed getters read a name as the global of the type, Struct::get_hunt -
+                // renamed with it, now every brought global is scoped. Not one whose value is a name: no getter reads that
+                // one through, the argument is the name itself)
+                // (an array's element too: THUG2 reads an array's names as the globals they name - Obj_FlagSet's
+                // [FLAG_A FLAG_B], Entity::get_flag_mask)
+                const value =
+                    !assignment &&
+                    next?.t !== 0x07 &&
+                    next?.t !== 0x42 &&
+                    // (after `=`, a structure's `{` - `{params={DefaultGoalParams <...>}}`, a script's default parameters
+                    // `{DefaultCompParams}` -, another name or a value on the line)
+                    // (any token of the statement before it but a parameter's `<`, an object's `:` or a NOT - a string:
+                    // `SendFlag prefix="TRG_Crane02" OBJFLAG_CRANE_TURNLEFT`)
+                    // (or a default parameter: `script GameStart DefaultGoalParams`)
+                    (defaults || (before !== null && !lineStart)) &&
+                    before?.t !== 0x2d &&
+                    before?.t !== 0x42 &&
+                    before?.t !== 0x39 &&
+                    this.argumentGlobal(name);
+                if (scoped !== null && (key || handed || value || (expression && !argument))) {
                     this.usedGlobals.add(name);
                     out[k] = { ...item, tok: nameTok(scoped, tok.i) };
                 }
@@ -2471,7 +2602,8 @@ export class Translator {
         // (round UNDEFHEADS: THUG2's own command names where the caller's names haven't the word - the translator's
         // decisions by command - SCRIPT_COMMANDS, isLeftOut... - read the text: THPS4's Hollywood had no "Goto" in its
         // names, and its ped states' `Goto Baildone` was never followed, the state never brought)
-        return this.names.get(value) ?? COMMAND_TEXT.get(value) ?? `#${hex8(value)}`;
+        // (round PORTGAP 4: then any source file's spelling - sourceNames)
+        return this.names.get(value) ?? this.sourceNames.get(value) ?? COMMAND_TEXT.get(value) ?? `#${hex8(value)}`;
     }
 
     note(reason: string): void {
@@ -4191,10 +4323,40 @@ export class Translator {
         return new Map([...this.contexts].filter(([name]) => !this.keptOnly.has(name)));
     }
 
+    // (round PORTGAP 4) Whether a used global is the source game's state (TranslatorOptions.levelLabels): a global of the
+    // game's own files that its scripts change.
+    private isStateGlobal(value: number): boolean {
+        if (this.scopeGame === null || this.levelLabels === null || this.scopeOf(value) === null) return false;
+        const label = this.globalSource.get(value);
+        if (label === undefined || this.levelLabels.has(label)) return false;
+        // (or one another of the game's level scripts changes - setGameChanged: a career's scripts that only read what
+        // the levels' scripts change - THUG1's TOD_ENABLED - read the one global too)
+        return this.changedGlobals().has(value) || GAME_CHANGED.has(value);
+    }
+
+    // (round PORTGAP 4) The game's state the scripts read (isStateGlobal), by its scoped name: NeverScript lines for the
+    // levels' start-up file (ported_levels.ts Manifest.state_globals) - globalsNs leaves them out. Call after globalsNs.
+    stateGlobals(): Map<string, string> {
+        return new Map(this.stateLines);
+    }
+    private readonly stateLines = new Map<string, string>();
+
     globalsNs(): string {
         // The THPS3 globals the scripts use (THUG2 hasn't them), as NeverScript text.
         const lines: string[] = [];
-        for (const value of sortedNumbers(new Set([...this.usedGlobals, ...this.keptLists]))) {
+        const used = sortedNumbers(new Set([...this.usedGlobals, ...this.keptLists]));
+        this.declared = new Set(used);
+        // (round PORTGAP 4: a declared global's value naming another declared one - a particle structure's
+        // `Components=FastParticleComponents`, THPS4's `sch_goal_kill_midgoal = thps4_generic_pro_anims_midgoal` -
+        // names it by its scoped name)
+        const scopedRefs = new Map<number, number>();
+        for (const g of used) {
+            const scoped = this.scopeOf(g);
+            // (not a constant THUG2 has too - argumentGlobal: THUG2's engine reads it with THUG2's value)
+            if (scoped !== null && (this.thug2.globalValue(g) === undefined || this.changedGlobals().has(g)))
+                scopedRefs.set(g, scoped);
+        }
+        for (const value of used) {
             const was = this.globals.get(value)!;
             // (round T3TUT3: a brought trick of the source's plays its skater's animations, its text plain - trickClipsValue)
             const v = this.handedTrick(was) && this.scopeOf(value) !== null ? this.trickClipsValue(was) : was;
@@ -4217,9 +4379,15 @@ export class Translator {
             try {
                 // (round OWNPARTICLES: the renames reach the globals' names too - a particle structure's Texture, THAW's
                 // particle_data.qb, names its game's own texture: particle_textures.ts)
-                lines.push(
-                    `${qb.nameText(scoped ?? value, this.names)} = ${qb.toNs(this.renamedValue(v), this.names)}`,
-                );
+                const line = `${qb.nameText(scoped ?? value, this.names)} = ${qb.toNs(this.renamedValue(v, scopedRefs), this.names)}`;
+                // (round PORTGAP 4: the game's state once for every level - stateGlobals)
+                if (this.isStateGlobal(value)) {
+                    this.stateLines.set(qb.nameText(scoped!, this.names), line);
+                    // (one line a global: two sources' spellings of it - THUG1's current_tod / Current_TOD - are one
+                    // checksum, the first kept)
+                    const text = qb.nameText(scoped!, this.names);
+                    if (![...STATE_GLOBALS.keys()].some((k) => checksum(k) === scoped)) STATE_GLOBALS.set(text, line);
+                } else lines.push(line);
             } catch (e) {
                 if (e instanceof TypeError) continue;
                 throw e;
@@ -4230,8 +4398,8 @@ export class Translator {
 
     // A global's value with the renames made to its names (renamedValue) - and (round T3TUT3) its strings in THUG2's
     // writing (TranslatorOptions.text).
-    renamedValue(v: qb.QbValue): qb.QbValue {
-        const renamed = renamedValue(v, this.renames, this.textureStrings);
+    renamedValue(v: qb.QbValue, scopedRefs: ReadonlyMap<number, number> = new Map()): qb.QbValue {
+        const renamed = renamedValue(scopedValue(v, scopedRefs), this.renames, this.textureStrings);
         return this.sourceText === null ? renamed : textValue(renamed, this.sourceText);
     }
 
@@ -4291,6 +4459,47 @@ export function renamedValue(
             ]),
         );
     if (Array.isArray(v)) return v.map((x) => renamedValue(x, renames, strings));
+    return v;
+}
+
+// (round PORTGAP 4) A global's value with its names of scoped globals renamed (Translator.globalsNs): the value itself,
+// a structure's values, an array's elements (as scopeReferences an argument's).
+// (round PORTGAP 4) A compiled script's names swapped by `scope` (Translator.scopeCompiled): each name token but a key
+// (followed by = or :), a parameter (after <), a member (after :) or a script's own name; `keyValue` - it follows =,
+// or it is `change`'s global.
+// Undefined from scope: the name stays.
+const CHANGE = checksum("change");
+
+export function scopeCompiledNames(
+    code: Buffer,
+    scope: (name: number, keyValue: boolean) => number | undefined,
+): Buffer {
+    const out = Buffer.from(code);
+    const toks = [...qb.tokens(Buffer.concat([code, Buffer.from([0])]), true)];
+    for (let i = 0; i < toks.length; i++) {
+        const [offset, t, p] = toks[i]!;
+        if (t === 0x00) break;
+        if (t !== 0x16) continue;
+        const before = toks[i - 1]?.[1];
+        const next = toks[i + 1]?.[1];
+        // (`change X = ...`: the global itself, renamed as a key's value is)
+        const changed = before === 0x16 && toks[i - 1]![2].readUInt32LE(0) === CHANGE && next === 0x07;
+        if (!changed && (next === 0x07 || next === 0x42 || before === 0x2d || before === 0x42 || before === 0x23))
+            continue;
+        const to = scope(p.readUInt32LE(0), changed || before === 0x07);
+        if (to !== undefined) out.writeUInt32LE(to, offset + 1);
+    }
+    return out;
+}
+
+function scopedValue(v: qb.QbValue, scoped: ReadonlyMap<number, number>): qb.QbValue {
+    if (scoped.size === 0) return v;
+    if (v instanceof qb.Name) {
+        const to = scoped.get(v.value);
+        return to === undefined ? v : new qb.Name(to);
+    }
+    if (v instanceof qb.Struct) return new qb.Struct(v.entries.map(([k, x]) => [k, scopedValue(x, scoped)]));
+    if (Array.isArray(v)) return v.map((x) => scopedValue(x, scoped));
     return v;
 }
 

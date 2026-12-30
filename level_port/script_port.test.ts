@@ -573,7 +573,7 @@ test("withoutFileExtensions: a bare name's .<ext> taken off outside parentheses;
 
 // (round CAREERGLOBALS) A source game's globals that THUG2 has under one name.
 function scopingTranslator(
-    source: Record<string, number>,
+    source: Record<string, qb.QbValue>,
     thug2: Record<string, number>,
     changed: string[] = [],
     scope: string | null = "thps4",
@@ -616,30 +616,144 @@ const asItems = (toks: sp.Tok[]): { kind: "tok"; tok: sp.Tok; orig: number }[] =
 const spelled = (tr: sp.Translator, items: readonly { tok: sp.Tok }[]): string[] =>
     items.map((i) => (i.tok.t === 0x16 ? tr.text(i.tok.name()!) : `0x${i.tok.t.toString(16)}`));
 
-test("scopeOf: a shared-name global with another value, or one the source's scripts change, is the game's own copy", () => {
-    const tr = scopingTranslator({ differs: 1, same: 1, flips: 0, onlyMine: 5 }, { differs: 0, same: 1, flips: 0 }, [
-        "flips",
-    ]);
+test("scopeOf: every source global THUG2 hasn't is the game's own copy, a shared one when it differs or is changed (round PORTGAP 4)", () => {
+    const tr = scopingTranslator(
+        { differs: 1, same: 1, flips: 0, onlyMine: 5, Script2: 1, StartName: 1 },
+        { differs: 0, same: 1, flips: 0 },
+        ["flips"],
+        "thps4",
+        ["Script2"],
+    );
+    tr.thug2.startGlobals.add(checksum("StartName"));
     assert.equal(tr.scopeOf(checksum("differs")), checksum("thps4_global_differs"));
     assert.equal(tr.scopeOf(checksum("flips")), checksum("thps4_global_flips")); // (changed by the source: state)
-    assert.equal(tr.scopeOf(checksum("same")), null); // (the same constant)
-    assert.equal(tr.scopeOf(checksum("onlyMine")), null); // (THUG2 hasn't it: brought as it is)
+    assert.equal(tr.scopeOf(checksum("same")), null); // (the same constant: THUG2's)
+    // (round PORTGAP 4: before, a global THUG2 hasn't kept its bare name)
+    assert.equal(tr.scopeOf(checksum("onlyMine")), checksum("thps4_global_onlyMine"));
+    // (not a THUG2 script's name, nor an overlay start file's - the port's own definition of the name)
+    assert.equal(tr.scopeOf(checksum("Script2")), null);
+    assert.equal(tr.scopeOf(checksum("StartName")), null);
     assert.equal(tr.text(checksum("thps4_global_differs")), "thps4_global_differs");
 });
 
-test("scopeReferences: a name in an expression - an if's, parentheses', an assignment's right side - not an argument or a key", () => {
+test("scopeReferences: an argument naming a global THUG2 hasn't is renamed with it, not a name-valued one (round PORTGAP 4)", () => {
+    const tr = scopingTranslator({ params_x: new qb.Struct([]), FLAG_X: 3, an_id: new qb.Name(checksum("x")) }, {});
+    const items = asItems([
+        tok(EOL),
+        name("Cmd"),
+        name("FLAG_X"),
+        tok(EOL), // (an unnamed argument: THUG2's typed getters read the global through - renamed)
+        name("Cmd"),
+        name("params"),
+        tok(0x07),
+        name("params_x"),
+        tok(EOL), // (a key's value - renamed)
+        name("Cmd"),
+        name("id"),
+        tok(0x07),
+        name("an_id"),
+        tok(EOL), // (a name-valued global: the argument is the name itself - stays)
+    ]);
+    const after = spelled(tr, tr.scopeReferences(items) as { tok: sp.Tok }[]);
+    assert.ok(after.includes("thps4_global_FLAG_X"));
+    assert.ok(after.includes("thps4_global_params_x"));
+    assert.ok(after.includes("an_id"));
+});
+
+test("scopeReferences: a default parameter naming a global, an array's element (round PORTGAP 4)", () => {
+    // (THPS3's `script GameStart DefaultGoalParams`; its skate shop's `Obj_FlagSet [FLAG_SKATESHOP_MAUL ...]`)
+    const tr = scopingTranslator({ DefaultGoalParams: new qb.Struct([]), CANCEL_X: 1 }, {});
+    const items = asItems([
+        name("DefaultGoalParams"),
+        tok(EOL),
+        name("StartGap"),
+        name("Flags"),
+        tok(0x07),
+        tok(0x05),
+        name("CANCEL_X"),
+        tok(0x06),
+        tok(EOL),
+    ]);
+    const after = spelled(tr, tr.scopeReferences(items) as { tok: sp.Tok }[]);
+    assert.equal(after[0], "thps4_global_DefaultGoalParams");
+    // (an array's element is read as the global it names - Obj_FlagSet's [FLAG_A FLAG_B])
+    assert.ok(after.includes("thps4_global_CANCEL_X"));
+});
+
+test("scopeReferences: a shared global the source's scripts change is its own copy in an argument too (round PORTGAP 4)", () => {
+    // (THPS3's `if IsTrue FirstTimeFromSkateshop`: read THUG2's while `change` wrote THPS3's)
+    const tr = scopingTranslator({ FirstTime: 1 }, { FirstTime: 1 }, ["FirstTime"]);
+    const items = asItems([tok(EOL), name("IsTrue"), name("FirstTime"), tok(EOL)]);
+    assert.ok(spelled(tr, tr.scopeReferences(items) as { tok: sp.Tok }[]).includes("thps4_global_FirstTime"));
+});
+
+test("globalsNs: a declared global's value names another declared one by its scoped name (round PORTGAP 4)", () => {
+    const tr = scopingTranslator(
+        { outer: new qb.Struct([[new qb.Name(checksum("c")), new qb.Name(checksum("inner"))]]), inner: [1] },
+        {},
+    );
+    tr.names.set(checksum("c"), "c");
+    tr.usedGlobals.add(checksum("outer"));
+    tr.usedGlobals.add(checksum("inner"));
+    const ns = tr.globalsNs();
+    assert.match(ns, /thps4_global_outer = \{\s*c\s*=\s*thps4_global_inner\s*\}/);
+    assert.match(ns, /thps4_global_inner = \[/);
+});
+
+test("stateGlobals: a changed global of the game's own files is the game's state, once - not the level's (round PORTGAP 4)", () => {
+    // (THPS3's FirstTimeFromSkateshop: gameflow.qb's, set by the skate shop, read by every level)
+    const tr = scopingTranslator({ FirstTime: 1, Constant: 2 }, {}, ["FirstTime"]);
+    Object.assign(tr, { levelLabels: new Set(["level"]) });
+    sp.takeStateGlobals();
+    tr.usedGlobals.add(checksum("FirstTime"));
+    tr.usedGlobals.add(checksum("Constant"));
+    assert.match(tr.globalsNs(), /^thps4_global_Constant = 2\n$/);
+    assert.deepEqual([...tr.stateGlobals()], [["thps4_global_FirstTime", "thps4_global_FirstTime = 1"]]);
+    assert.deepEqual([...sp.takeStateGlobals().keys()], ["thps4_global_FirstTime"]);
+    assert.equal(sp.takeStateGlobals().size, 0);
+});
+
+test("setGameChanged: a global another of the game's scripts changes is its state in every translator (round PORTGAP 4)", () => {
+    // (THUG1's TOD_ENABLED: changed by a later level's scripts, read by an earlier level's career)
+    sp.takeStateGlobals();
+    sp.setGameChanged([checksum("TOD")]);
+    const tr = scopingTranslator({ TOD: 1 }, {});
+    Object.assign(tr, { levelLabels: new Set(["level"]) });
+    tr.usedGlobals.add(checksum("TOD"));
+    assert.equal(tr.globalsNs(), "");
+    assert.deepEqual([...sp.takeStateGlobals().keys()], ["thps4_global_TOD"]);
+    // (cleared with the state)
+    const again = scopingTranslator({ TOD: 1 }, {});
+    Object.assign(again, { levelLabels: new Set(["level"]) });
+    again.usedGlobals.add(checksum("TOD"));
+    assert.match(again.globalsNs(), /^thps4_global_TOD = 1\n$/);
+});
+
+test("text: a name the translator's names haven't is spelled as any source file spells it (round PORTGAP 4)", () => {
+    // (THPS4's CPF_Scripts.qb calls GoalManager_AddCash, which only cash_icons.qb's names spell)
+    const src = Object.assign(Object.create(sp.Source.prototype) as sp.Source, {
+        label: "cash_icons.qb",
+        names: new Map<number, string>([[checksum("SomeCommand"), "SomeCommand"]]),
+        scripts: new Map<number, sp.Tok[]>(),
+        globals: new Map(),
+    });
+    const tr = new sp.Translator([src], fakeThug2(), () => true, [], [], new Map(), {});
+    assert.equal(tr.text(checksum("SomeCommand")), "SomeCommand");
+});
+
+test("scopeReferences: a shared constant in an expression - not an argument, a key's value, a parameter or a key", () => {
     const tr = scopingTranslator({ differs: 1 }, { differs: 0 });
     const own = "thps4_global_differs";
     const items = asItems([
         tok(EOL), // (the default parameters)
         name("Cmd"),
         name("differs"),
-        tok(EOL), // a name literal argument: stays
+        tok(EOL), // an argument: THUG2's constant, as THUG2's engine reads it (round PORTGAP 4: argumentGlobal)
         name("Cmd"),
         name("key"),
         tok(0x07),
         name("differs"),
-        tok(EOL), // a value: stays
+        tok(EOL), // a key's value: likewise
         tok(0x2d),
         name("differs"),
         tok(EOL), // a parameter: stays
@@ -793,7 +907,11 @@ test("assignedGlobals: a source global THUG2 hasn't read on an assignment's righ
     // (a statement `<local> = (other)`: through command)
     tr.command([tok(0x2d), name("local"), tok(0x07), tok(0x0e), name("other"), tok(0x0f)], new Set(), false);
     assert.deepEqual([...tr.usedGlobals].sort(), [checksum("table"), checksum("other")].sort());
-    assert.match(tr.globalsNs(), /^other = 2\ntable = 1\n$|^table = 1\nother = 2\n$/);
+    // (round PORTGAP 4: scoped - every brought global is the game's own copy)
+    assert.match(
+        tr.globalsNs(),
+        /^thps4_global_other = 2\nthps4_global_table = 1\n$|^thps4_global_table = 1\nthps4_global_other = 2\n$/,
+    );
 });
 
 test("condition: a source global THUG2 hasn't read in an if's expression is declared (round T1BRING)", () => {
@@ -2060,4 +2178,52 @@ test("a used global's GameObject structure brings the TriggerScript the made obj
     const out = port.run([[checksum("Maker"), sp.SKATER]]);
     assert.ok(out.has(checksum("ItemScript")));
     assert.match(port.globalsNs(), /^#?\S+ = \{/);
+});
+
+test("scopeCompiled: a brought compiled script names the source's globals as the level declares them (round PORTGAP 4)", () => {
+    const tr = scopingTranslator({ SI_FLAG: 7 }, {});
+    const n = (t: string): Buffer => {
+        const b = Buffer.alloc(5);
+        b[0] = 0x16;
+        b.writeUInt32LE(checksum(t), 1);
+        return b;
+    };
+    const code = Buffer.concat([
+        n("GetFlag"),
+        n("flag"),
+        Buffer.from([0x07]),
+        n("SI_FLAG"),
+        Buffer.from([0x01]),
+        n("SI_FLAG"),
+        Buffer.from([0x07]),
+        Buffer.from([0x17, 1, 0, 0, 0, 0x01]),
+        Buffer.from([0x2d]),
+        n("SI_FLAG"),
+        Buffer.from([0x01]),
+    ]);
+    const out = tr.scopeCompiled(code);
+    assert.equal(out.length, code.length);
+    assert.equal(out.readUInt32LE(12), checksum("thps4_global_SI_FLAG")); // (flag=SI_FLAG)
+    assert.equal(out.readUInt32LE(18), checksum("SI_FLAG")); // (a key)
+    assert.equal(out.readUInt32LE(31), checksum("SI_FLAG")); // (a parameter)
+    assert.ok(tr.usedGlobals.has(checksum("SI_FLAG")));
+    // (`change SI_FLAG = 2`: the global)
+    const change = Buffer.concat([n("change"), n("SI_FLAG"), Buffer.from([0x07, 0x17, 2, 0, 0, 0, 0x01])]);
+    assert.equal(tr.scopeCompiled(change).readUInt32LE(6), checksum("thps4_global_SI_FLAG"));
+});
+
+test("scopeNodes: a node's parameter naming a global by its declared name, not the node's Name (round PORTGAP 4)", () => {
+    const tr = scopingTranslator({ ALC_FLAG01: 3 }, {});
+    const node = new qb.Struct([
+        [new qb.Name(checksum("Name")), new qb.Name(checksum("ALC_FLAG01"))],
+        [
+            new qb.Name(checksum("CallbackParams")),
+            new qb.Struct([[new qb.Name(checksum("myFlag")), new qb.Name(checksum("ALC_FLAG01"))]]),
+        ],
+    ]);
+    assert.equal(tr.scopeNodes([node]), 1);
+    assert.equal((node.entries[0]![1] as qb.Name).value, checksum("ALC_FLAG01"));
+    const params = node.entries[1]![1] as qb.Struct;
+    assert.equal((params.entries[0]![1] as qb.Name).value, checksum("thps4_global_ALC_FLAG01"));
+    assert.ok(tr.usedGlobals.has(checksum("ALC_FLAG01")));
 });

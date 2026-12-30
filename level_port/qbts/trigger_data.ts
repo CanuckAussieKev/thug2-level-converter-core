@@ -96,6 +96,14 @@ export const ADDED_C_FUNCTIONS = [
     "IsLoadingScreenActive",
     "MC_HasActiveFolder",
     "GetNowPlayingTrackInfo",
+    // (round PORTGAP 4: and the source games' goal questions, THAW's composite object manager test - the same file)
+    "GMan_GoalExists",
+    "GMan_GoalIsActive",
+    "GMan_GoalIsInitialized",
+    "GMan_HasWonGoal",
+    "GMan_GoalIsFinishedDeactivating",
+    "GMan_GoalIsFinishedUninitializing",
+    "IsCompositeObjectManagerEnabled",
     "CurrentSkaterProfileIs", // (round COMBINEDFE: THPS3's front end - game/skate/front_end_rotation.h)
     "DisableSkaterRotation",
     "EnableSkaterRotation",

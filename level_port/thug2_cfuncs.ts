@@ -1284,6 +1284,13 @@ export const CFUNC_NAMES: readonly string[] = [
 // THUG2's (game/skate/ported_level_queries.h): a spawned script running a name, the loading screen up, the card's save
 // folder there, the playlist's track playing with its band and title. Left out, each was decided false and the branch
 // the source ran on true never ran (the wait never waited).
+// GMan_GoalExists / GMan_GoalIsActive / GMan_GoalIsInitialized / GMan_HasWonGoal / GMan_GoalIsFinishedDeactivating /
+// GMan_GoalIsFinishedUninitializing (round PORTGAP 4): Project 8's and Proving Ground's goal manager's questions about
+// one goal (`goal=<id>`), answered by THUG2's goal manager for that id - decided false before (thp8_levels.ts
+// DECIDED_TESTS), which made goal_generic_exit_menu's wait for a goal's deactivation and Proving Ground's
+// goal_wait_retry_zone_load endless. IsCompositeObjectManagerEnabled (round PORTGAP 4): THAW's, true while its game
+// plays (THAW's reference build 0x004843D0) - its particle_scripts.qb CreateGameObject makes the object with
+// CreateCompositeObject on true.
 export const ENGINE_CFUNC_NAMES: readonly string[] = [
     "PauseClock",
     "UnPauseClock",
@@ -1301,4 +1308,11 @@ export const ENGINE_CFUNC_NAMES: readonly string[] = [
     "IsLoadingScreenActive",
     "MC_HasActiveFolder",
     "GetNowPlayingTrackInfo",
+    "GMan_GoalExists",
+    "GMan_GoalIsActive",
+    "GMan_GoalIsInitialized",
+    "GMan_HasWonGoal",
+    "GMan_GoalIsFinishedDeactivating",
+    "GMan_GoalIsFinishedUninitializing",
+    "IsCompositeObjectManagerEnabled",
 ];

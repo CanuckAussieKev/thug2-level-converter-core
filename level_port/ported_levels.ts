@@ -46,7 +46,7 @@ import { exitWith } from "../lib/cli.ts";
 import { jsonText, parseJson } from "../lib/json.ts";
 import { Float, floatText } from "../lib/numbers.ts";
 import { readText, valueText, writeText } from "../lib/text.ts";
-import { Name, type QbFile, type Struct } from "./qb.ts";
+import { checksum, Name, type QbFile, type Struct } from "./qb.ts";
 
 export const MANIFEST = "levels.json";
 // The staging folders, in the order their levels are listed.
@@ -106,7 +106,19 @@ export interface LevelEntry {
 
 export interface Manifest {
     levels: LevelEntry[];
+    // (round PORTGAP 4) the source game's state its levels' scripts read and change - a global of the game's own files,
+    // not a level's (core Translator.stateGlobals: THPS3's FirstTimeFromSkateshop, gameflow.qb's, set by its skate shop
+    // and read by every level): one global for the whole game, as the source's, declared once in Levels.qb (a level's
+    // file would make one per level, each starting again from the source's value). Name -> its NeverScript line.
+    state_globals?: Record<string, string>;
     [key: string]: unknown;
+}
+
+// (round PORTGAP 4) A manifest's state globals with a translator's added (Manifest.state_globals).
+export function addStateGlobals(manifest: object, lines: ReadonlyMap<string, string>): void {
+    if (lines.size === 0) return;
+    const m = manifest as { state_globals?: Record<string, string> };
+    m.state_globals = { ...(m.state_globals ?? {}), ...Object.fromEntries(lines) };
 }
 
 export function readManifest(file: string): Manifest | null {
@@ -131,7 +143,9 @@ export function mergeManifest(old: Manifest | null, fresh: Manifest): Manifest {
         freshByLevel.delete(key);
     }
     levels.push(...freshByLevel.values());
-    return { ...fresh, levels };
+    // (round PORTGAP 4: the state of the levels a partial convert didn't touch kept - their scripts still read it)
+    const state = { ...(old.state_globals ?? {}), ...(fresh.state_globals ?? {}) };
+    return { ...fresh, levels, ...(Object.keys(state).length ? { state_globals: state } : {}) };
 }
 
 function truthy(value: unknown): boolean {
@@ -165,10 +179,12 @@ export function stagingFolders(game: string): string[] {
 export function loadManifest(game: string): Manifest | null {
     // Every converted level of every staging folder, or null when there are none.
     const levels: LevelEntry[] = [];
+    const state: Record<string, string> = {};
     for (const staging of stagingFolders(game)) {
         const manifest = readManifest(path.join(game, staging, MANIFEST));
         if (!truthy(manifest)) continue;
         for (const entry of manifest!.levels) levels.push({ ...entry, staging });
+        Object.assign(state, manifest!.state_globals ?? {});
     }
     const numbers = levels.map((e) => e.level_num);
     if (new Set(numbers).size !== numbers.length) {
@@ -195,7 +211,8 @@ export function loadManifest(game: string): Manifest | null {
         }
         seen.set(e.sky.toLowerCase(), mine);
     }
-    return levels.length ? { levels } : null;
+    if (!levels.length) return null;
+    return Object.keys(state).length ? { levels, state_globals: state } : { levels };
 }
 
 export function structName(entry: Pick<LevelEntry, "level" | "load">): string {
@@ -289,6 +306,14 @@ export function levelsQbText(manifest: Manifest): string {
         for (const [key, value] of Object.entries(entry.lighting)) lines.push(`    ${key}=${lightingText(value)} `);
         lines.push("} ");
         parts.push(`${lines.join("\n")}\n`);
+    }
+    // (round PORTGAP 4: the games' state, once - Manifest.state_globals)
+    // (one line a checksum: the games' spellings of a name are one global - the first in order kept)
+    const declared = new Set<number>();
+    for (const name of Object.keys(manifest.state_globals ?? {}).sort()) {
+        if (declared.has(checksum(name))) continue;
+        declared.add(checksum(name));
+        parts.push(`${manifest.state_globals![name]}\n`);
     }
     return parts.join("");
 }

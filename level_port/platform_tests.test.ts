@@ -76,3 +76,21 @@ test("the translator writes a test THUG2 answers otherwise as the source's answe
     // without the source's answers: THUG2's commands
     assert.deepEqual(words(translator().condition([name("isXbox")], none, false)), [checksum("IsXBOX")]);
 });
+
+// (round PORTGAP) a call inside a condition's expression of a name nothing defines for THUG2: answered as its statement
+test("missingCalls: a call in an expression THUG2 has nothing for is its answer - the platform's, else false", () => {
+    const none = new Set([sp.NONE]) as ReadonlySet<sp.Context>;
+    const tr = translator(LIKE_THAW);
+    const paren = (...t: sp.Tok[]): sp.Tok[] => [tok(0x0e), ...t, tok(0x0f)];
+    // `if ((IsXbox) or (IsPC))`: IsPC THAW PC's true
+    const or = tr.condition(paren(...paren(name("IsXbox")), tok(0x32), ...paren(name("IsPC"))), none, false);
+    assert.deepEqual(words(or).slice(-4), [checksum("IsTrue"), "int 1", "t15", "t15"]);
+    // `if (GMan_IsFlagSet goal=x flag=y)`: false, its arguments gone, counted
+    const flag = tr.condition(
+        paren(name("GMan_IsFlagSet"), name("goal"), tok(0x07), name("x"), name("flag"), tok(0x07), name("y")),
+        none,
+        false,
+    );
+    assert.deepEqual(words(flag), ["t14", checksum("IsTrue"), "int 0", "t15"]);
+    assert.equal([...tr.leftOut.keys()].filter((k) => k.startsWith("not in THUG2")).length, 1);
+});

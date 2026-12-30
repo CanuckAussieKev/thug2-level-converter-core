@@ -91,6 +91,11 @@ export const ADDED_C_FUNCTIONS = [
     "Demo_Play",
     "Demo_Record",
     "Demo_Stop",
+    // (round PORTGAP: the source games' queries the ported levels' scripts ask - src/game/skate/ported_level_queries.h)
+    "ScriptIsRunning",
+    "IsLoadingScreenActive",
+    "MC_HasActiveFolder",
+    "GetNowPlayingTrackInfo",
     "CurrentSkaterProfileIs", // (round COMBINEDFE: THPS3's front end - game/skate/front_end_rotation.h)
     "DisableSkaterRotation",
     "EnableSkaterRotation",

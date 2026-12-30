@@ -547,6 +547,8 @@ function scopingTranslator(
     const thug2Globals = Object.assign(fakeThug2(), {
         globals: new Set(Object.keys(thug2).map(checksum)),
         scripts: new Set<number>(thug2Scripts.map(checksum)),
+        cfuncs: new Set<number>(),
+        members: new Map<number, readonly string[]>(),
         scriptNeeds: () => new Set<string>(),
         globalValue: (n: number): string | undefined => {
             const hit = Object.entries(thug2).find(([k]) => checksum(k) === n);
@@ -656,6 +658,35 @@ test("a script's default parameters naming a source global THUG2 hasn't: declare
     tr.translate(script, false);
     assert.deepEqual([...tr.usedGlobals], [checksum("DefaultGoalParams")]);
     assert.match(tr.globalsNs(), /^DefaultGoalParams = 1\n$/);
+});
+
+test("a repeat's count reading a source global THUG2 hasn't: declared (round PORTGAP)", () => {
+    // (THPG's crib_get_object_which_is_turned_on: `while ... repeat (cap_max_pieces_allowed)`)
+    const tr = scopingTranslator({ cap_max_pieces_allowed: 30 }, {}, [], null);
+    const script = checksum("crib_get_object_which_is_turned_on");
+    const body = [
+        tok(EOL),
+        tok(0x20),
+        tok(EOL),
+        name("Wait"),
+        tok(EOL),
+        tok(0x21),
+        tok(0x0e),
+        name("cap_max_pieces_allowed"),
+        tok(0x0f),
+        tok(EOL),
+    ];
+    const source = Object.assign(Object.create(sp.Source.prototype) as sp.Source, {
+        label: "cap_scripts.qb",
+        names: new Map<number, string>(),
+        scripts: new Map<number, sp.Tok[]>([[script, body]]),
+        globals: new Map(),
+    });
+    tr.where.set(script, source);
+    tr.contexts.set(script, new Set());
+    Object.assign(tr, { command: (toks: readonly sp.Tok[]): sp.Tok[] => [...toks] });
+    tr.translate(script, false);
+    assert.deepEqual([...tr.usedGlobals], [checksum("cap_max_pieces_allowed")]);
 });
 
 test("a name the overlay's start-up files define is never declared by a level, whichever path names it (round STARTNAMES)", () => {
@@ -847,6 +878,12 @@ test("animationKeys: a value under Anim, or a parameter passed on as Anim, is an
     assert.notEqual(tr.command(play("Idle"), new Set([sp.PED]), false), null);
     // (another key naming the script still needs it)
     assert.equal(tr.command(play("Other"), new Set([sp.PED]), false), null);
+    assert.equal(tr.leftOut.get("script value not available: StandIdle"), 1);
+    // (round PORTGAP: LoadAnim's descChecksum names the clip it loads - THPS4's allanims.qb `LoadAnim name="..."
+    // descChecksum=AnkleBust1`, which bails.qb also has a script of)
+    tr.keptIn.add("loadanim");
+    const load = [name("LoadAnim"), name(sp.ASSET_KEY), tok(0x07), name("StandIdle")];
+    assert.notEqual(tr.command(load, new Set([sp.NONE]), false), null);
     assert.equal(tr.leftOut.get("script value not available: StandIdle"), 1);
 });
 
@@ -1492,6 +1529,34 @@ test("stateIndices: RunScriptOnObject's script", () => {
     assert.deepEqual(
         sp.stateIndices([name("SpawnScript"), tok(0x2d), name("scr"), name("NotSessionSpecific")], false),
         [],
+    );
+});
+
+// (round PORTGAP) A script-running command's flags are never its script: THP8's `SpawnScript NoQbId
+// Chalk_AnnounceStateUI` (NoQbId SpawnScript's flag 0x01917DF2) spawns Chalk_AnnounceStateUI; the first other unnamed name is
+test("stateIndices / scriptArgument: the first unnamed name that isn't the command's flag is its script", () => {
+    const spawn = [
+        name("SpawnScript"),
+        name("NoQbId"),
+        name("Chalk_AnnounceStateUI"),
+        name("params"),
+        tok(0x07),
+        tok(0x03),
+        tok(0x04),
+    ];
+    assert.equal(checksum("NoQbId"), 0x01917df2);
+    assert.deepEqual(sp.stateIndices(spawn, false), [2]);
+    const obj = [name("Obj_SpawnScript"), name("blink_run_timer"), name("PauseWithObject")];
+    assert.deepEqual(sp.stateIndices(obj, false), [1]);
+    assert.deepEqual(sp.stateIndices([name("Goto"), name("X"), name("on")], false), [1]);
+    assert.equal(
+        sp.scriptArgument(
+            "obj_spawnscript",
+            2,
+            () => true,
+            (i) => (i === 0 ? checksum("PauseWithObject") : 7),
+        ),
+        1,
     );
 });
 

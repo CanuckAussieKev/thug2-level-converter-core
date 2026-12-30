@@ -1278,6 +1278,12 @@ export const CFUNC_NAMES: readonly string[] = [
 // playing back) and THUG1's (0x00526720: false always) - false, THUG2 plays no replays. Left out, `if NOT RunningReplay`
 // was decided false and THPS4's GameFlow_PlayRun never bound the pause key. AllowPause stays THUG1's / THPS4's stub
 // (THPS4.exe 0x0050E020 the same); THPS3's real one (0x00421740) is rewritten by the pipeline (career_tricks.ts).
+// ScriptIsRunning / IsLoadingScreenActive / MC_HasActiveFolder / GetNowPlayingTrackInfo (round PORTGAP): Project 8's and
+// Proving Ground's tests of the engine's state, which their game scripts the converters bring call (THPG's
+// wait_for_script_to_finish, ve_show_loading_screen, game_progress_has_valid_save, crib_music_update) - answered from
+// THUG2's (game/skate/ported_level_queries.h): a spawned script running a name, the loading screen up, the card's save
+// folder there, the playlist's track playing with its band and title. Left out, each was decided false and the branch
+// the source ran on true never ran (the wait never waited).
 export const ENGINE_CFUNC_NAMES: readonly string[] = [
     "PauseClock",
     "UnPauseClock",
@@ -1291,4 +1297,8 @@ export const ENGINE_CFUNC_NAMES: readonly string[] = [
     "SpawnLevelScript",
     "IntroScriptFinished",
     "RunningReplay",
+    "ScriptIsRunning",
+    "IsLoadingScreenActive",
+    "MC_HasActiveFolder",
+    "GetNowPlayingTrackInfo",
 ];

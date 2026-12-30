@@ -356,6 +356,13 @@ export const LEFT_OUT: ReadonlySet<string> = new Set(
 // The key the games' animation commands take their clip by (Obj_PlayAnim / Obj_CycleAnim / PlayAnim Anim=...): a value
 // under it, or under a parameter passed on as it, is an animation (Translator.animationKeys).
 export const ANIMATION_KEY = "Anim";
+// (round PORTGAP) The key THUG2's asset commands take the asset's own checksum by (LoadAnim / LoadAsset / UnloadAnim
+// descChecksum=...: the decomp's engine/script/cfuncs_scene.cpp kSpecKey, 0x004454E0): a value under it names an asset -
+// THPS4's allanims.qb `LoadAnim name="..." descChecksum=AnkleBust1` loads the clip AnkleBust1, which bails.qb also has a
+// script of - never a script. Before, a brought load script's statements naming such a clip were left out ("script value
+// not available").
+export const ASSET_KEY = "descChecksum";
+const ASSET_KEY_VALUE = checksum(ASSET_KEY);
 
 // Parameters whose value is a script (checked: there, brought along): the key -> who runs it ("same": the caller's
 // runner).
@@ -369,7 +376,7 @@ export const SCRIPT_KEYS: ReadonlyMap<string, Context | "same"> = new Map<string
     ["emitscript", runtimeContext(["flexibleparticle"])],
     ["updatescript", runtimeContext(["flexibleparticle"])],
 ]);
-// Commands whose first unnamed name is a script, and who runs it.
+// Commands whose first unnamed name is a script (not one of the command's flags - scriptArgument), and who runs it.
 export const SCRIPT_COMMANDS: ReadonlyMap<string, Context | "same"> = new Map<string, Context | "same">([
     ["spawnscript", NONE],
     ["goto", "same"],
@@ -397,6 +404,42 @@ export const SCRIPT_COMMANDS: ReadonlyMap<string, Context | "same"> = new Map<st
     // careers' menus' animations (THPS4's keyboard_blink_cursor, THUG1's flicker_videointro): the statement ran nothing)
     ["runscriptonscreenelement", ANY_OBJECT],
 ]);
+// (round PORTGAP) The bare flags a script-running command reads beside its script (facts about THUG2's engine, the
+// decomp's functions): SpawnScript 0x0059F330 NetEnabled / permanent / 0x01917DF2 (THP8's / THPG's / THAW's spelling
+// NoQbId: the spawned script keeps no spawner file - THAW's reference build's SpawnScript 0x004884E0 reads the same
+// flag), SpawnSkaterScript 0x005A4170 0x01917DF2, Obj_SpawnScript 0x004617E0 PauseWithObject / 0x01917DF2. A flag is
+// never the command's script: THP8's `SpawnScript NoQbId Chalk_AnnounceStateUI` spawns Chalk_AnnounceStateUI - taken
+// for the script, NoQbId hid it and the scripts spawned so were never brought (Chalk_AnnounceStateUI, HUD_message,
+// goal_spawned_safe_fail_checkpoint: 36 statements of THP8's / THPG's levels ran nothing).
+export const SCRIPT_COMMAND_FLAGS: ReadonlyMap<string, ReadonlySet<number>> = new Map(
+    (
+        [
+            ["spawnscript", ["NetEnabled", "permanent", 0x01917df2]],
+            ["spawnskaterscript", [0x01917df2]],
+            ["obj_spawnscript", ["PauseWithObject", 0x01917df2]],
+        ] as const
+    ).map(([command, flags]) => [command, new Set(flags.map((f) => (typeof f === "number" ? f : checksum(f))))]),
+);
+
+// (round PORTGAP) The index in `items` of the unnamed name a script-running command `command` runs: its first unnamed
+// item that isn't one of the command's flags (SCRIPT_COMMAND_FLAGS). `unnamed(i)`: whether item i is an unnamed argument
+// (not a key, not a parameter's name); `nameOf(i)`: its name, or null.
+export function scriptArgument(
+    command: string,
+    count: number,
+    unnamed: (i: number) => boolean,
+    nameOf: (i: number) => number | null,
+): number {
+    const flags = SCRIPT_COMMAND_FLAGS.get(command);
+    for (let i = 0; i < count; i++) {
+        if (!unnamed(i)) continue;
+        const name = nameOf(i);
+        if (name !== null && flags?.has(name)) continue;
+        return i;
+    }
+    return -1;
+}
+
 // (round UNDEFHEADS) The key whose array holds a screen element's event handlers: each entry `{<event> <script>
 // [params=...]}`, the script run by the element when the event comes (THUG2's SignalRouteTable::add_handlers 0x004601A0
 // takes the entry's second component; the source games' screen elements the same).
@@ -455,7 +498,7 @@ function statementCommand(toks: readonly Tok[]): string | null {
 }
 
 // (round FREEANIMS2; a function since FREEANIMS3) The indices of the names in a statement that are the scripts it sends
-// its runner to: a script-running command's script (SCRIPT_COMMANDS: its first unnamed name), GotoRandomScript's list
+// its runner to: a script-running command's script (SCRIPT_COMMANDS: its unnamed name - scriptArgument), GotoRandomScript's list
 // (RANDOM_LISTS) and, with `keys`, a script parameter's (SCRIPT_KEYS: an exception's Scr=...).
 export function stateIndices(toks: readonly Tok[], keys: boolean): number[] {
     const command = statementCommand(toks);
@@ -463,6 +506,7 @@ export function stateIndices(toks: readonly Tok[], keys: boolean): number[] {
     let unnamed = command !== null && SCRIPT_COMMANDS.has(command);
     const listed = command !== null && RANDOM_LISTS.has(command);
     const out: number[] = [];
+    const scripts: number[] = []; // (the statement's unnamed names a command's script may be: scriptArgument picks)
     let depth = 0;
     toks.forEach((t, k) => {
         if (t.t === 0x03 || t.t === 0x05) depth += 1;
@@ -473,7 +517,7 @@ export function stateIndices(toks: readonly Tok[], keys: boolean): number[] {
             // (`<name>`: a parameter, never a script by name - a command's script handed in one (`SpawnScript <scr>`) is
             // its unnamed argument all the same: none after it is; round T1STORY: `RunScriptOnObject ID=<ID> init2`
             // took the parameter's name for the script)
-            if (depth === 0 && toks[k - 2]?.t !== 0x07 && toks[k + 1]?.t !== 0x07) unnamed = false;
+            if (depth === 0 && toks[k - 2]?.t !== 0x07 && toks[k + 1]?.t !== 0x07 && !scripts.length) unnamed = false;
             return;
         }
         let state = false;
@@ -483,11 +527,20 @@ export function stateIndices(toks: readonly Tok[], keys: boolean): number[] {
             const key = toks[k - 2];
             state = keys && key !== undefined && key.t === 0x16 && STATE_KEYS.has(key.name()!);
         } else if (toks[k + 1]?.t !== 0x07 && unnamed) {
-            unnamed = false;
-            state = true;
+            scripts.push(k);
         }
         if (state) out.push(k);
     });
+    if (unnamed && command !== null) {
+        const at = scriptArgument(
+            command,
+            scripts.length,
+            () => true,
+            (i) => toks[scripts[i]!]!.name(),
+        );
+        if (at >= 0) out.push(scripts[at]!);
+        out.sort((a, b) => a - b);
+    }
     return out;
 }
 
@@ -616,19 +669,19 @@ export function decidedIfsEmpty(bytes: Uint8Array, never: number): boolean {
 export const ALWAYS = "thps3_port_always";
 export const DROPPED = "thps3_port_dropped";
 
-// THPS3's script files a level's scripts may be brought along from (the level's own .qb and the level designers'
-// shared files); anything else (goals, menus, the skater, peds' model scripts...) is THPS3's game, not the level's.
-export const DEFAULT_SOURCES = [
-    "cjr_scripts.qb",
-    "jku_scripts.qb",
-    "ajc_scripts.qb",
-    "alf_scripts.qb",
-    "bdj_scripts.qb",
-    "cpf_scripts.qb",
-    "js_scripts.qb",
-    "sk3_scripts.qb",
-    "skutils.qb",
-];
+// (round PORTGAP) Whether a level's or a career's translation brings what its scripts reach from the source game's script
+// file `label` (a Translator's `translatable`): every file of the game's scripts - the level's own, the designers',
+// the goals', the menus', themes' and sprites', the peds'... - but its skater files (SKATER_FILES: their scripts are the
+// skater's states, brought as states - Translator.canBring - or a career's skater layer's - isSkaterCall). A name THUG2
+// has a script, command or member of stays THUG2's (isThps3Script). Before, each converter named the files it brought
+// from (THPS3's DEFAULT_SOURCES and the level's own files, THPS4's SOURCES / SHARED_FILES, THUG1's SHARED_SOURCES, the
+// careers' goal / ped / competition files) and a call of a script any other file defines was left out ("script not
+// brought": THPS3's comp_scripts.qb CompIntroSequence, THPS4's gamemenu.qb texture scripts, THUG1's themes.qb
+// set_current_theme - 380 statements over the three games), as THAW's GLOBAL_SOURCES did. A script nothing runs - a
+// menu of a screen the new front end replaces - is brought and never called.
+export function gameScriptFile(label: string): boolean {
+    return !SKATER_FILES.test(path.basename(label.replaceAll("\\", "/")));
+}
 
 // (round PUSHPED) The source games' skater script files: the skater's trick and state scripts (tricks, air / ground /
 // manual / lip / wall / loop tricks, grind scripts, the trick lists' files), its bails and its skater particles - by
@@ -768,7 +821,7 @@ export function nameTok(value: number, i: number): Tok {
 // skaterLayer - make_menu_level's career_tricks.ts, the engine's career_moves.h), so the statement is kept as it is;
 // elsewhere it is brought along from that file, translated for the skater, with what it reaches there (its own states
 // THUG2 lacks - the states' closure, Translator.skaterStates). Before, those files were the skater's, never the level's
-// (DEFAULT_SOURCES), and every such statement was left out.
+// (the level's own files then), and every such statement was left out.
 // A holding state (holdingStates): the source game's skater state script takes the pad away and never moves on - no
 // EnablePlayerInput, no goto (THPS4's tricks.qb FreezeSkater, EndOfRun, goal_utilities' Skater_GoalInit). The source
 // game lets something else send the skater on: a goal's next state, the game's restart. A restart's own trigger script
@@ -978,6 +1031,9 @@ const OBJ_TYPE = checksum("ObjType");
 // THUG2 commands whose first unnamed name is a script run on the same object (scriptNeeds follows them).
 const SAME_OBJECT_SCRIPTS: ReadonlySet<number> = new Set(
     ["goto", "gotopreserveparams", "gotorandomscript", "obj_spawnscript", "obj_switchscript"].map(checksum),
+);
+const SAME_OBJECT_FLAGS: ReadonlyMap<number, ReadonlySet<number>> = new Map(
+    [...SCRIPT_COMMAND_FLAGS].map(([command, flags]) => [checksum(command), flags]),
 );
 
 // --- what THUG2 has ------------------------------------------------------------------------------------------------
@@ -1452,7 +1508,13 @@ export class Thug2 {
                 if (t2 === 0x2c) all = true;
                 if (t2 === 0x16 && toks[j - 1]?.[0] !== 0x07 && toks[j - 1]?.[0] !== 0x2d) {
                     passed.push(u32(p2));
-                    if (toks[j + 1]?.[0] !== 0x07 && firstUnnamed === null) firstUnnamed = u32(p2);
+                    // (round PORTGAP: not one of the command's flags - SCRIPT_COMMAND_FLAGS)
+                    if (
+                        toks[j + 1]?.[0] !== 0x07 &&
+                        firstUnnamed === null &&
+                        !SAME_OBJECT_FLAGS.get(name)?.has(u32(p2))
+                    )
+                        firstUnnamed = u32(p2);
                 }
             }
             if (condition !== null && name === Thug2.GOT_PARAM && toks[k + 1]?.[0] === 0x16) {
@@ -1949,7 +2011,8 @@ export class Translator {
         names: Map<number, string>,
         options: TranslatorOptions = {},
     ) {
-        // sources: Source list (later ones win); translatable(source label) -> may its scripts be brought along;
+        // sources: Source list (later ones win); translatable(source label) -> may its scripts be brought along (a level's
+        // or a career's translation: gameScriptFile, every file but the skater's);
         // nodeNames: the converted level's nodes; allNodeNames: the other game's level's. The options: see
         // TranslatorOptions.
         this.extraLeftOut = new Set([...(options.leftOut ?? [])].map((n) => n.toLowerCase()));
@@ -2859,6 +2922,20 @@ export class Translator {
         // (not a parameter's name: `<ID>` is the `<` token and then the name, an unnamed value of argsOf's - round T1STORY:
         // `RunScriptOnObject ID=<ID> goal_counter_init_object2` took ID for the script and the statement was left out)
         const firstUnnamed = args.find(([k], i) => k === null && args[i - 1]?.[1].t !== 0x2d)?.[1];
+        // (round PORTGAP) the unnamed name the command runs as its script, where it is one of SCRIPT_COMMANDS'
+        // (scriptArgument: the first unnamed name not one of its flags)
+        // (a parameter handed as the script - `SpawnScript <scr> ...` - stays the script: no name after it is)
+        const paramScript = firstUnnamed !== undefined && firstUnnamed.t === 0x2d;
+        const scriptAt =
+            SCRIPT_COMMANDS.has(text) && !paramScript
+                ? scriptArgument(
+                      text,
+                      args.length,
+                      (i) => args[i]![0] === null && args[i - 1]?.[1].t !== 0x2d,
+                      (i) => (args[i]![1].t === 0x16 ? args[i]![1].name()! : null),
+                  )
+                : -1;
+        const scriptValue = scriptAt >= 0 ? args[scriptAt]![1] : undefined;
         const nestedValues = nestedTokens(toks);
         const handlers = eventHandlerScripts(toks, (n) => this.text(n));
         for (const [key, value] of args) {
@@ -2875,8 +2952,7 @@ export class Translator {
             if (runner === "same" && nestedValues.has(value)) runner = ANY_OBJECT;
             // (round UNDEFHEADS) an event handler's script, run by the screen element - eventHandlerScripts
             if (handlers.has(value)) runner = ANY_OBJECT;
-            if (key === null && SCRIPT_COMMANDS.has(text) && value === firstUnnamed)
-                runner = SCRIPT_COMMANDS.get(text)!;
+            if (key === null && SCRIPT_COMMANDS.has(text) && value === scriptValue) runner = SCRIPT_COMMANDS.get(text)!;
             // (round FREEANIMS2: GotoRandomScript's list - every name of it a script it may go to, run as the caller's;
             // before, only its first unnamed value counted, the list's opening bracket, and the scripts of the list
             // were neither checked nor brought: THPS4's DoingTrickBail chose among bails the port hadn't)
@@ -2891,6 +2967,7 @@ export class Translator {
                 if (
                     key !== null &&
                     !this.animationKeys().has(key) &&
+                    key !== ASSET_KEY_VALUE &&
                     this.where.has(value.name()!) &&
                     !this.scriptAvailable(value.name()!)
                 ) {
@@ -3372,9 +3449,78 @@ export class Translator {
         return [nameTok(checksum("GotParam"), i), nameTok(checksum(NEVER), i)];
     }
 
+    // (round PORTGAP) A condition's calls inside its expression (the name heading a parenthesised expression or one of
+    // its `and` / `or` operands, as the pipeline's undefined_heads.ts finds them) of a name nothing defines for THUG2 -
+    // not THUG2's command, member, script or global, not a script of the source's: THUG2's evaluator pushes such a name as
+    // itself (the decomp's token_reader.cpp push_name), a name's value, and the test was true whatever the source's
+    // command answered (THP8's Nail_EvaluateGoal2 always gave the SICK grade). Each is answered as a statement of it is:
+    // a platform test by the source's PC answer (TranslatorOptions.platform), anything else false - left out, "not in
+    // THUG2", counted, and negated it is a negated left-out test - written as `(IsTrue 0|1)`.
+    missingCalls(content: Tok[], discover: boolean): Tok[] {
+        const starts = new Set([0x0e, 0x32, 0x33]); // ( or and
+        const operators = new Set([0x05, 0x07, 0x08, 0x0a, 0x0b, 0x0c, 0x0d, 0x12, 0x13, 0x14, 0x15, 0x42]);
+        const numbers = new Set([0x17, 0x18, 0x1a]);
+        const out: Tok[] = [];
+        let depth = 0;
+        for (let k = 0; k < content.length; k++) {
+            const t = content[k]!;
+            out.push(t);
+            if (t.t === 0x0e) depth += 1;
+            else if (t.t === 0x0f) depth = Math.max(0, depth - 1);
+            if (depth === 0 || t.t !== 0x16) continue;
+            let j = k - 1;
+            let negated = false;
+            while (content[j]?.t === 0x39) {
+                negated = !negated;
+                j -= 1;
+            }
+            const start = content[j]?.t ?? -1;
+            if (!starts.has(start)) continue;
+            const next = content[k + 1]?.t ?? -1;
+            if (operators.has(next) || numbers.has(next)) continue;
+            if (next === 0x0f || next === 0x32 || next === 0x33) {
+                // (alone: a value unless the parentheses stand as a test of their own)
+                if (next !== 0x0f || start !== 0x0e || j !== k - 1) continue;
+                const before = content[j - 1]?.t ?? -1;
+                const after = content[k + 2]?.t ?? -1;
+                if (operators.has(before) || operators.has(after) || numbers.has(after) || before === 0x0e) continue;
+            }
+            const name = t.name()!;
+            if (
+                this.thug2.cfuncs.has(name) ||
+                this.thug2.members.has(name) ||
+                this.thug2.scripts.has(name) ||
+                this.thug2.globals.has(name) ||
+                this.thug2.startUpDefines(name) ||
+                this.where.has(name) ||
+                this.globals.has(name) ||
+                this.provided.has(name) ||
+                (GAME_SCRIPTS.known && GAME_SCRIPTS.names.has(name))
+            )
+                continue;
+            // (the call's arguments: up to its operand's end - the closing parenthesis or an `and` / `or` at its level)
+            let end = k + 1;
+            for (let level = 0; end < content.length; end++) {
+                const u = content[end]!.t;
+                if (level === 0 && (u === 0x0f || u === 0x32 || u === 0x33)) break;
+                if (u === 0x03 || u === 0x05 || u === 0x0e) level += 1;
+                else if (u === 0x04 || u === 0x06 || u === 0x0f) level -= 1;
+            }
+            const answer = this.platformAnswers.get(name) ?? false;
+            if (!this.platformAnswers.has(name)) {
+                this.note(`not in THUG2: ${this.text(name)}`);
+                if (negated) this.leftOutTest(name, discover);
+            }
+            out.pop();
+            out.push(nameTok(checksum("IsTrue"), t.i), new Tok(0x17, pack("<i", answer ? 1 : 0), t.i));
+            k = end - 1;
+        }
+        return out;
+    }
+
     condition(toks: readonly Tok[], contexts: ReadonlySet<Context>, discover: boolean): Tok[] {
         // An if's condition: kept, or always false (`not <condition>`, 0x39, too).
-        const content = this.retailTests(this.negatedTests(toks.filter((t) => !EOL.includes(t.t))));
+        let content = this.retailTests(this.negatedTests(toks.filter((t) => !EOL.includes(t.t))));
         this.lastNote = null;
         // (round T1BRING) The source's globals THUG2 hasn't that the condition's expression reads - `if (TOD_ENABLED)`,
         // `if (Fog_on)`: used globals too (assignedGlobals' rule), declared by globalsNs. Read only there they were never
@@ -3411,6 +3557,10 @@ export class Translator {
             }
             return [content[0]!, ...kept];
         }
+        // (round PORTGAP) a command called inside the condition's expression that nothing defines for THUG2 - THP8's
+        // `if (GMan_IsFlagSet goal=... flag=flag_1)`, THAW's `if ((IsXbox) or (IsPC))`, THPG's `(GMan_FlagFunc ...)`:
+        // answered as the statement of it is (missingCalls)
+        content = this.missingCalls(content, discover);
         if (this.strictConditions && content.some((t, j) => this.callsLeftOut(content, j))) {
             // (an expression calling something left out: GoalManager_HasWonGoal inside (... or ...))
             this.note("condition uses something left out");
@@ -3634,6 +3784,9 @@ export class Translator {
                 for (const t of eol) items.push({ kind: "tok", tok: t, orig: t.i });
                 return;
             } else if (CONTROL.includes(head.t)) {
+                // (round PORTGAP) a repeat's count is an expression too (`repeat (cap_max_pieces_allowed)`, THPG's
+                // crib_get_object_which_is_turned_on): the source globals it reads are used globals, declared
+                if (head.t === 0x21) this.assignedGlobals(content.slice(1));
                 if (head.t === 0x20) {
                     loops.push(false);
                     loopWaits.push(false);

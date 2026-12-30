@@ -159,6 +159,41 @@ test("scriptNeeds: commands only, GotParam branches only when passed", () => {
     assert.deepEqual(needs(["Lock"]), ["lockobj", "sound"]);
     // (not known: every branch counts)
     assert.deepEqual(needs(null), ["lockobj", "sound", "vibration"]);
+    // (round PORTGAP 3: `if NOT GotParam Quiet` runs only without Quiet)
+    assert.deepEqual(needs(["Quiet"]), []);
+});
+
+test("scriptNeeds: an `if NOT GotParam X` branch only without X, its else only with it (round PORTGAP 3)", () => {
+    const thug2 = fakeThug2();
+    const [members] = sp.Thug2.memberTable();
+    Object.assign(thug2, { members, scripts: new Set([checksum("Make")]), uses: new Map(), needs: new Map() });
+    // script Make { if NOT GotParam objId  Obj_GetId  else  Obj_LockToObject  endif }
+    thug2.uses.set(
+        checksum("Make"),
+        sp.Thug2.commandsOf(
+            t2(
+                ...[
+                    0x47,
+                    0x39,
+                    "GotParam",
+                    "objId",
+                    EOL,
+                    "Obj_GetId",
+                    EOL,
+                    0x48,
+                    EOL,
+                    "Obj_LockToObject",
+                    EOL,
+                    0x28,
+                    EOL,
+                ],
+            ),
+        ),
+    );
+    const needs = (passed: string[]): string[] => [...thug2.scriptNeeds(checksum("Make"), passed.map(checksum))].sort();
+    assert.deepEqual(needs(["objId"]), ["lockobj"]);
+    assert.ok(!needs([]).includes("lockobj"));
+    assert.ok(needs([]).length > 0); // (Obj_GetId: the object's own)
 });
 
 test("hidesShown: Invisible / Kill prefix= of a set kept shown, not name= or other sets", () => {
@@ -716,6 +751,16 @@ test("a name the overlay's start-up files define is never declared by a level, w
     tr.usedGlobals.add(checksum("panel_message_goal"));
     assert.match(tr.globalsNs(), /^own_cams = 2\n$/);
     assert.deepEqual([...tr.startUpKept].sort(), [checksum("level_NJ"), checksum("panel_message_goal")].sort());
+});
+
+test("a scoped copy whose own name a start file defines is never declared by a level (round PORTGAP 3)", () => {
+    // (a global of THUG2's name with another value is the game's copy, thps4_global_<name>; a start file defining that
+    // name has it - the level would replace it and its unload take it away)
+    const tr = scopingTranslator({ differs: 1, other: 2 }, { differs: 0, other: 0 });
+    tr.usedGlobals.add(checksum("differs"));
+    tr.usedGlobals.add(checksum("other"));
+    tr.thug2.startGlobals.add(checksum("thps4_global_differs"));
+    assert.match(tr.globalsNs(), /^thps4_global_other = 2\n$/);
 });
 
 test("Thug2.startUpFile: a start file's scripts and globals; a translator takes its scripts as provided (round STARTNAMES)", () => {

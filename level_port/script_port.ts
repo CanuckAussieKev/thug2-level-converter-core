@@ -1006,13 +1006,15 @@ export function triggerType(toks: readonly Tok[], railTriggers = false): Tok[] |
 }
 
 // A command a THUG2 script runs on the object running it (Thug2.uses): a member function or a THUG2 script (a call, or
-// one it goes to / spawns on the same object). guards: the parameters of the `if GotParam X` branches it is in - it
-// runs only when the caller passes all of them; passed: for a script call, the parameter names the statement passes
+// one it goes to / spawns on the same object). guards: the parameters of the `if GotParam X` branches it is in (and of
+// the `else` parts of `if NOT GotParam X`) - it runs only when the caller passes all of them; absent: (round PORTGAP 3)
+// those of the `if NOT GotParam X` branches it is in - it runs only when the caller passes none of them; passed: for a script call, the parameter names the statement passes
 // (keys and flags), all: it passes the caller's own (<...>). types: (round PUSHPED) the object types of the
 // `if (<ObjType> = <type>)` branches it is in (after Obj_GetType) - it runs only on an object of those types.
 export interface Use {
     name: number;
     guards: readonly number[];
+    absent: readonly number[];
     passed: readonly number[];
     all: boolean;
     types: readonly number[];
@@ -1430,28 +1432,36 @@ export class Thug2 {
     // The commands a script body (THUG2 tokens) runs on its object: names in command position - a statement's first
     // name (after a line end, `if`, `not`, `else`, a random's branch), not `object:` calls nor `name = value` - and the
     // scripts it goes to / spawns on the same object. Each with the `if GotParam X` branches it is in (not their else
-    // parts: those run without X).
+    // parts: those run without X) and, round PORTGAP 3, the `if NOT GotParam X` ones (their then parts run only without
+    // X, their else parts only with it - THUG2's CreateFlexibleParticleSystem's `if NOT GotParam objId {Obj_GetId}`).
     static commandsOf(toks: readonly (readonly [number, Buffer])[]): Use[] {
         const out: Use[] = [];
-        const frames: { guard: number | null; type: number | null; inElse: boolean }[] = [];
-        let condition: { guard: number | null; type: number | null } | null = null;
+        const frames: { guard: number | null; negated: boolean; type: number | null; inElse: boolean }[] = [];
+        let condition: { guard: number | null; negated: boolean; type: number | null } | null = null;
         let expect = true; // a command may come next
         let depth = 0; // inside ( ), [ ], { }
         const guards = (): number[] =>
-            frames.filter((f) => f.guard !== null && !f.inElse).map((f) => f.guard as number);
+            frames.filter((f) => f.guard !== null && f.negated === f.inElse).map((f) => f.guard as number);
+        const absent = (): number[] =>
+            frames.filter((f) => f.guard !== null && f.negated && !f.inElse).map((f) => f.guard as number);
         const types = (): number[] => frames.filter((f) => f.type !== null && !f.inElse).map((f) => f.type as number);
         for (let k = 0; k < toks.length; k++) {
             const [t, p] = toks[k]!;
             if (t === 0x01 || t === 0x02) {
                 if (condition !== null) {
-                    frames.push({ guard: condition.guard, type: condition.type, inElse: false });
+                    frames.push({
+                        guard: condition.guard,
+                        negated: condition.negated,
+                        type: condition.type,
+                        inElse: false,
+                    });
                     condition = null;
                 }
                 expect = depth === 0;
                 continue;
             }
             if (t === 0x47 || t === 0x25) {
-                condition = { guard: null, type: null };
+                condition = { guard: null, negated: false, type: null };
                 expect = true;
                 continue;
             }
@@ -1518,14 +1528,17 @@ export class Thug2 {
                 }
             }
             if (condition !== null && name === Thug2.GOT_PARAM && toks[k + 1]?.[0] === 0x16) {
-                // (`if GotParam X`: the branch runs only with X; not `if NOT GotParam X` - its command comes after a 0x39)
-                if (toks[k - 1]?.[0] !== 0x39) condition.guard = u32(toks[k + 1]![1]);
+                // (`if GotParam X`: the branch runs only with X; `if NOT GotParam X` - its command comes after a 0x39 -
+                // only without it, round PORTGAP 3)
+                condition.guard = u32(toks[k + 1]![1]);
+                condition.negated = toks[k - 1]?.[0] === 0x39;
             }
             const g = guards();
+            const a = absent();
             const ty = types();
-            out.push({ name, guards: g, passed, all, types: ty });
+            out.push({ name, guards: g, absent: a, passed, all, types: ty });
             if (SAME_OBJECT_SCRIPTS.has(name) && firstUnnamed !== null)
-                out.push({ name: firstUnnamed, guards: g, passed: [], all: false, types: ty });
+                out.push({ name: firstUnnamed, guards: g, absent: a, passed: [], all: false, types: ty });
         }
         return out;
     }
@@ -1554,7 +1567,8 @@ export class Thug2 {
         seen.add(key);
         const out = new Set<string>();
         for (const use of this.uses.get(name) ?? []) {
-            if (given !== null && !use.guards.every((g) => given.has(g))) continue;
+            if (given !== null && (!use.guards.every((g) => given.has(g)) || use.absent.some((g) => given.has(g))))
+                continue;
             if (objectType !== null && use.types.some((t) => t !== objectType)) continue;
             const who = this.members.get(use.name);
             if (who !== undefined) {
@@ -3057,7 +3071,8 @@ export class Translator {
             // (the parameters passed: its keys and flags; <...> passes the caller's own - not known here)
             this.callArgs = toks.some((t) => t.t === 0x2c)
                 ? null
-                : args.filter(([, v]) => v.t === 0x16).map(([k, v]) => k ?? v.name()!);
+                : // (round PORTGAP 3: a key passes its parameter whatever its value - `objID=<proximtriggerid>` too)
+                  args.flatMap(([k, v]) => (k !== null && k !== undefined ? [k] : v.t === 0x16 ? [v.name()!] : []));
             const ok = this.thug2ScriptOk(name, contexts);
             if (!ok && this.sourceAddressesSkater(name) && this.thug2ScriptOk(name, [SKATER])) {
                 // (round T1BRING2) THUG2's script is the skater's own commands (SkaterAvoidGoalPed's Rotate / SetSpeed,
@@ -4193,8 +4208,9 @@ export class Translator {
             // overlay's (Thug2.startUpDefines) -, whichever path made it a used global: the level file would replace
             // the start file's while it is loaded and take it away on unload. The reference reads the start file's -
             // for the overlay's, the port's own definition of the source's name (THUG1's level_NJ is the level list's
-            // level_nj).
-            if (scoped === null && this.thug2.startUpDefines(value)) {
+            // level_nj). (Round PORTGAP 3: a scoped copy's own name too - a `<game>_global_<name>` a start file defines is
+            // the start file's.)
+            if (scoped === null ? this.thug2.startUpDefines(value) : this.thug2.startUpDefines(scoped)) {
                 this.startUpKept.add(value);
                 continue;
             }

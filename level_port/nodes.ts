@@ -810,7 +810,10 @@ export function assertUnshared(text: string, pass: string): void {
     const defined = new Set<string>();
     for (const m of text.matchAll(/^(#?\w+) = \{/gm)) defined.add(m[1]!);
     if (!defined.size) return;
-    for (const m of text.matchAll(/^[ \t]+(#?\w+)[ \t]*$/gm)) {
+    // (round PORTGAP) only the node array's lines: a node naming a structure is an include; a structure named alone on a
+    // line elsewhere - a brought global's value, THAW's ped animation branch lists - is that global's, not a node's
+    const array = /^#?\w+_NodeArray = \[$[\s\S]*?^\]/im.exec(text);
+    for (const m of (array?.[0] ?? text).matchAll(/^[ \t]+(#?\w+)[ \t]*$/gm)) {
         if (defined.has(m[1]!)) {
             throw new FormatError(`${pass}: the nodes name ${m[1]}, shared already - the pass must run before sharing`);
         }

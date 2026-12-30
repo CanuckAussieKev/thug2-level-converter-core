@@ -44,7 +44,7 @@ import { type PlatformAnswers, platformConstants, platformRewrites } from "./pla
 import { type LevelEntry, loadScriptName, structName } from "./ported_levels.ts";
 import * as prx from "./prx.ts";
 import * as qb from "./qb.ts";
-import { checksum } from "./qb.ts";
+import { checksum, tokens } from "./qb.ts";
 import { strandedEquals } from "./qb_arguments.ts";
 import { type ClipKind, SOURCE_CLIP_KINDS, THUG2_CLIPS } from "./skater_clips.ts";
 import { CFUNC_NAMES, ENGINE_CFUNC_NAMES } from "./thug2_cfuncs.ts";
@@ -584,6 +584,32 @@ export const NEGATED_TESTS: Readonly<Record<string, string>> = {
 
 // A condition that is always false (an `if` whose command is left out): GotParam of a name no script passes.
 export const NEVER = "thps3_port_never";
+
+// (round PORTGAP) Whether every `if` of a compiled THUG2 script whose condition is the decided marker (`GotParam
+// <never>`, negated or not: translateCondition's ALWAYS / NEVER) has no statement in its branches - only line ends
+// between the condition and its else / endif and between the else and the endif. False when there is none.
+export function decidedIfsEmpty(bytes: Uint8Array, never: number): boolean {
+    const toks = [...tokens(bytes, true)];
+    const gotParam = checksum("GotParam");
+    const isName = (k: number, v: number): boolean => toks[k]?.[1] === 0x16 && toks[k]![2].readUInt32LE(0) === v;
+    const lineEnd = (k: number): boolean => toks[k]?.[1] === 0x01 || toks[k]?.[1] === 0x02;
+    let found = 0;
+    for (let k = 0; k < toks.length; k += 1) {
+        if (toks[k]![1] !== 0x47) continue;
+        let c = k + 1;
+        while (toks[c]?.[1] === 0x39) c += 1;
+        if (!isName(c, gotParam) || !isName(c + 1, never)) continue;
+        found += 1;
+        let e = c + 2;
+        while (lineEnd(e)) e += 1;
+        if (toks[e]?.[1] === 0x48) {
+            e += 1;
+            while (lineEnd(e)) e += 1;
+        }
+        if (toks[e]?.[1] !== 0x28) return false;
+    }
+    return found > 0;
+}
 // Markers a converter writes into the source game's scripts before translating them (THPS3's TP-41 edits -
 // thug2-thps3-level-converter/thps3_levels editScripts): an `if` command decided true (ALWAYS) or false (NEVER), and a statement left out
 // (DROPPED). The translator makes ALWAYS `not GotParam <never>` and NEVER `GotParam <never>`, and leaves DROPPED out.
@@ -2978,6 +3004,12 @@ export class Translator {
             }
         } else if (anyRunner(contexts, (c) => this.byNameOf(c).has(text))) {
             // (run by the object itself by name)
+        } else if (GAME_SCRIPTS.known && GAME_SCRIPTS.names.has(name)) {
+            // (round PORTGAP) a script the source game defines in a file the translator wasn't given: the converter's
+            // sources miss a file (THAW's script port read four of its game's files, THP8's / THPG's none). Not a THUG2
+            // gap - counted apart (the drop audit's "source script not read"), so a converter's run shows it.
+            this.note(`source script not read: ${this.text(name)}`);
+            return null;
         } else {
             this.note(`not in THUG2: ${this.text(name)}`);
             return null;
@@ -3447,7 +3479,17 @@ export class Translator {
         const out = new Map<number, Buffer>();
         for (const name of sortedNumbers(this.contexts.keys())) out.set(name, this.translate(name, false));
         recordDrops(this.auditPart, this.leftOut);
-        recordLeftOutTests(this.auditPart, this.negatedLeftOut);
+        // (round PORTGAP) a script whose every decided `if` has nothing in either branch (the source's then and else
+        // both made only of statements left out - THPG's ScreenFlashOn: `if NOT screenFX_FXInstanceExists` choosing
+        // between ScreenFX_AddFXInstance and ScreenFX_UpdateFXInstanceParams) runs the same whatever its tests would
+        // answer: its tests decide nothing, and aren't listed
+        const empty = new Set(
+            [...out].filter(([, bytes]) => decidedIfsEmpty(bytes, checksum(NEVER))).map(([name]) => this.text(name)),
+        );
+        recordLeftOutTests(
+            this.auditPart,
+            this.negatedLeftOut.filter((t) => !empty.has(t.script)),
+        );
         return out;
     }
 

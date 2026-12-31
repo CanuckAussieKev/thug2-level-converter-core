@@ -251,19 +251,23 @@ const BARE_CANON = (name: number): string => canonNode(bareNode(name));
 
 // --- scripts and globals --------------------------------------------------------------------------------------------------
 
-function scriptBytes(data: Buffer): Map<number, Buffer> {
+export function scriptBytes(data: Buffer): Map<number, Buffer> {
     const out = new Map<number, Buffer>();
     for (const [name, [a, b]] of scriptSpans(data)) out.set(name, data.subarray(a, b));
     return out;
 }
 
-function topGlobals(qb: QbFile): Map<number, QbValue> {
+export function topGlobals(qb: QbFile): Map<number, QbValue> {
     return new Map(qb.globals.map(([k, v]): [number, QbValue] => [k.value, v]));
 }
 
 // `data` with whole scripts (`script ... endscript` as another file has them) and globals (`name = value`) added before
 // its name table - every other byte kept, as qb_write.putScripts adds scripts.
-function addDefinitions(data: Buffer, scripts: readonly Buffer[], globals: readonly [number, QbValue][]): Buffer {
+export function addDefinitions(
+    data: Buffer,
+    scripts: readonly Buffer[],
+    globals: readonly [number, QbValue][],
+): Buffer {
     if (!scripts.length && !globals.length) return data;
     const added: Buffer[] = [];
     for (const [name, value] of globals)
@@ -449,7 +453,7 @@ export interface CareerSourceCounts {
     reachedProfileOnly: string[];
 }
 
-function walk(root: string, rel = ""): string[] {
+export function walk(root: string, rel = ""): string[] {
     const dir = path.join(root, rel);
     if (!fs.existsSync(dir)) return [];
     const out: string[] = [];

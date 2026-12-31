@@ -92,6 +92,10 @@
       "types": "./level_port/mips.ts",
       "default": "./level_port/mips.js"
     },
+    "./level_port/mode_layers.ts": {
+      "types": "./level_port/mode_layers.ts",
+      "default": "./level_port/mode_layers.js"
+    },
     "./level_port/movers.ts": {
       "types": "./level_port/movers.ts",
       "default": "./level_port/movers.js"
@@ -439,6 +443,7 @@
     "level_port/death_sound_audit.ts",
     "level_port/drop_audit.ts",
     "level_port/layer_check.ts",
+    "level_port/mode_layers.ts",
     "level_port/ped_rig_check.ts",
     "level_port/proxim_hide.ts",
     "level_port/qb_arguments.ts",

@@ -67,7 +67,11 @@ pipeline's trick set and the career profile's default key bindings from the game
 career save in the struct-buffer format, and the careers json's `save_import` mapping a ported career imports it by:
 THPS3, THPS4), `career_source.ts` (a ported career plays its levels as the source game had them - none of a compatibility profile's
 edits: the levels converted again with `--compat none` and the difference made the career's layer - nodes, scripts,
-collision; `node level_port/career_source.ts <converted> <source conversion>` counts what still differs: THPS3, THPS4), `snd.ts` (THUG2's sound effect files: a source game's wav or samples as the 4-bit ADPCM .snd THUG2
+collision; `node level_port/career_source.ts <converted> <source conversion>` counts what still differs: THPS3, THPS4), `mode_layers.ts`
+(a compatibility profile's edits in network games only: the levels converted as a network game plays them and as every other
+mode does, the files that differ written twice - a network game reads `<name>_network.<...>` in place of `<name>.<...>`;
+`node level_port/mode_layers.ts <converted> --network <conversion> --source <conversion>` audits both views: THPS3, THPS4,
+THUG1, THAW), `snd.ts` (THUG2's sound effect files: a source game's wav or samples as the 4-bit ADPCM .snd THUG2
 reads, and back - THPS3, THPS4, THAW, the content pipeline's THAW BMX), `script_check.ts` (THUG2's script
 faults: THUG1), `thug2_skeleton.ts` (THUG2's skeletons and animations: THPS3's people and the content pipeline's
 THAW BMX), `lib/frame_diff.ts` (the THPS2

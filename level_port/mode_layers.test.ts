@@ -13,6 +13,7 @@ import {
     auditNetwork,
     auditOwn,
     EMPTY_QB,
+    filesOfView,
     mergeEntry,
     mergeJson,
     networkName,
@@ -154,4 +155,15 @@ test("applyNetworkLayer: the own files under their names, the network's as varia
     fs.writeFileSync(path.join(out, "levels/foo/foo_network.col.xbx"), "other");
     assert.deepEqual(auditNetwork(out, alone).differ, ["levels/foo/foo.col.xbx"]);
     for (const d of [source, own, out, alone]) fs.rmSync(d, { recursive: true, force: true });
+});
+
+test("filesOfView: a network game reads the variants in their files' place, every other mode none of them", () => {
+    const files = ["levels/x/x.qb", "levels/x/X_network.qb", "levels/x/x_career.qb", "levels/x/y.qb"];
+    const name = (f: string): string => f;
+    assert.deepEqual(filesOfView(files, name, false), ["levels/x/x.qb", "levels/x/x_career.qb", "levels/x/y.qb"]);
+    assert.deepEqual(filesOfView(files, name, true), [
+        "levels/x/X_network.qb",
+        "levels/x/x_career.qb",
+        "levels/x/y.qb",
+    ]);
 });

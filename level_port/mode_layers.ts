@@ -51,6 +51,14 @@ export function networkName(name: string): string {
 }
 export const isNetworkName = (name: string): boolean => /_network(\.[^/\\]*)?$/i.test(name);
 
+// Of the files of a folder, those a mode reads: a network game each file's network variant in its place (and the files
+// without one), every other mode the files but the variants. `nameOf`: a file's name (any path before it is its own).
+export function filesOfView<T>(files: readonly T[], nameOf: (file: T) => string, network: boolean): T[] {
+    if (!network) return files.filter((f) => !isNetworkName(nameOf(f)));
+    const names = new Set(files.map((f) => nameOf(f).toLowerCase()));
+    return files.filter((f) => !names.has(networkName(nameOf(f)).toLowerCase()));
+}
+
 // The file a network game reads for `rel` in a converted folder: its network variant when there, else the file; null when
 // neither is.
 export function networkFile(folder: string, rel: string): string | null {

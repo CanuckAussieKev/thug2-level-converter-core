@@ -43,6 +43,30 @@ export function packStreams(streams: readonly Stream[]): { wad: Buffer; index: B
     return { wad: Buffer.concat(parts), index };
 }
 
+// The streams of a pack's folder (none without one).
+export function readStreamPack(folder: string): Stream[] {
+    const file = path.join(folder, INDEX);
+    if (!fs.existsSync(file)) return [];
+    const index = fs.readFileSync(file);
+    const wad = fs.readFileSync(path.join(folder, WAD));
+    return Array.from({ length: index.readUInt32LE(0) }, (_, k) => {
+        const [sum, offset, size] = [4, 8, 12].map((at) => index.readUInt32LE(at + 12 * k)) as [number, number, number];
+        return { checksum: sum, data: wad.subarray(offset, offset + size) };
+    });
+}
+
+// Two conversions' packs of one game made one: every stream of either (one name with other sound: an error).
+export function mergeStreams(a: readonly Stream[], b: readonly Stream[]): Stream[] {
+    const out = new Map(a.map((s) => [s.checksum, s]));
+    for (const s of b) {
+        const there = out.get(s.checksum);
+        if (there !== undefined && !there.data.equals(s.data))
+            throw new FormatError(`stream ${s.checksum.toString(16).padStart(8, "0")}: other sound in the two packs`);
+        out.set(s.checksum, s);
+    }
+    return [...out.values()];
+}
+
 // The pack written into <staging>\streams\<game>\ (nothing - and an old pack removed - when there are no streams).
 // Returns the folder written, or null.
 export function writeStreamPack(staging: string, game: string, streams: readonly Stream[]): string | null {

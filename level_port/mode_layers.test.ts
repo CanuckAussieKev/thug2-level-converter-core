@@ -21,6 +21,7 @@ import {
 } from "./mode_layers.ts";
 import { checksum, Name, QbFile, type QbValue, Struct, Vector } from "./qb.ts";
 import { addNames } from "./qb_write.ts";
+import { packStreams, readStreamPack } from "./stream_pack.ts";
 
 const names = new Map<number, string>();
 const nm = (t: string): Name => {
@@ -107,6 +108,32 @@ test("mergeEntry: one level structure, its scripts defined in both forms", () =>
 test("mergeJson: lists join, other values must agree", () => {
     assert.deepEqual(mergeJson({ a: [1, 2] }, { a: [2, 3], b: 1 }, "x"), { a: [1, 2, 3], b: 1 });
     assert.throws(() => mergeJson({ a: 1 }, { a: 2 }, "x"), /another value/);
+});
+
+test("applyNetworkLayer: one stream pack for every mode, with both conversions' streams", () => {
+    const pack = (...streams: string[]): Record<string, Buffer> => {
+        const { wad, index } = packStreams(
+            streams.map((s) => ({ checksum: checksum(s), data: Buffer.from(`BIKi${s}`) })),
+        );
+        return { "streams/thaw/pcm.wad": wad, "streams/thaw/pcm.dat": index };
+    };
+    const levels = { "levels.json": manifest({}) };
+    const network = { ...levels, ...pack("Both", "NetworkOnly") };
+    const [out, alone] = [folder(network), folder(network)];
+    const own = folder({ ...levels, ...pack("Both", "OwnOnly") });
+    const counts = applyNetworkLayer(out, own, []);
+    assert.deepEqual(counts.variants, []);
+    assert.deepEqual(fs.readdirSync(path.join(out, "streams/thaw")).sort(), ["pcm.dat", "pcm.wad"]);
+    assert.deepEqual(
+        readStreamPack(path.join(out, "streams/thaw"))
+            .map((s) => s.data.toString())
+            .sort(),
+        ["BIKiBoth", "BIKiNetworkOnly", "BIKiOwnOnly"],
+    );
+    assert.deepEqual(auditNetwork(out, alone).differ, []);
+    // (a pack without the network conversion's streams is told)
+    assert.deepEqual(auditNetwork(own, alone).differ.sort(), ["streams/thaw/pcm.dat", "streams/thaw/pcm.wad"]);
+    for (const d of [own, out, alone]) fs.rmSync(d, { recursive: true, force: true });
 });
 
 test("applyNetworkLayer: the own files under their names, the network's as variants; the audit reads each view", () => {

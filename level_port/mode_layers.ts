@@ -15,6 +15,8 @@
 //   levels.json   one level structure for every mode: the script fields the network conversion has more or other than the
 //                 own one's (goals_script, setup_script...) keep one name, defined in both of the level's .qb - an alias
 //                 of the own conversion's script, or an empty one where it has none (mergeEntry);
+//   streams\       one stream pack for every mode, with the streams of both (the engine reads the packs once, when it
+//                 starts - before any network game: a variant would never be read);
 //   *_career.*    the own conversion's (the career step - career_source.ts careerFromSource - runs after this one and
 //                 writes them against the level's own files).
 //
@@ -41,6 +43,7 @@ import { killCommands } from "./nodes.ts";
 import * as ports from "./ported_levels.ts";
 import { checksum, Name, nameText, QbFile, type QbValue, tokens } from "./qb.ts";
 import { addNames, encodeValue } from "./qb_write.ts";
+import { mergeStreams, readStreamPack, writeStreamPack } from "./stream_pack.ts";
 
 // A game file's network variant: `_network` before the file name's first dot ("levels/foun/foun.col.xbx" ->
 // "levels/foun/foun_network.col.xbx"). The engine's rule too (engine/file/data_overlay.cpp).
@@ -167,6 +170,7 @@ export interface LayerCounts {
 const RECORDS =
     /^(levels\.json|peds\.json|left_out_tests\.json|\.?thug2-converter-output|careers\/|zfight\/|[^/]*\.log$)/i;
 const CAREER = /_career(\.[^/]*)$/i;
+const STREAMS = /^streams\/([^/]+)\/pcm\.(wad|dat)$/i;
 
 const read = (folder: string, rel: string): Buffer => fs.readFileSync(path.join(folder, rel));
 function put(folder: string, rel: string, data: Buffer): void {
@@ -185,8 +189,12 @@ export function applyNetworkLayer(out: string, own: string, report: string[]): L
     // (a file named as another's network variant would be read in its place)
     for (const rel of [...outFiles.values(), ...ownFiles.values()])
         if (isNetworkName(rel)) throw new Error(`${rel}: a conversion's own file has a network variant's name`);
+    for (const game of new Set([...ownFiles.values()].flatMap((f) => STREAMS.exec(f)?.[1] ?? []))) {
+        const [a, b] = [out, own].map((f) => readStreamPack(path.join(f, "streams", game)));
+        writeStreamPack(out, game, mergeStreams(a!, b!));
+    }
     for (const [key, rel] of ownFiles) {
-        if (RECORDS.test(rel)) continue;
+        if (RECORDS.test(rel) || STREAMS.test(rel)) continue;
         const mine = read(own, rel);
         const there = outFiles.get(key);
         if (there === undefined) {
@@ -382,6 +390,14 @@ export function auditNetwork(out: string, network: string): NetworkAudit {
     for (const rel of walk(network)) {
         if (RECORDS.test(rel) || isNetworkName(rel) || CAREER.test(rel)) continue;
         audit.files++;
+        const pack = STREAMS.exec(rel);
+        if (pack) {
+            // (one pack for every mode: it has the network conversion's streams, and may have more)
+            const [have, need] = [out, network].map((f) => readStreamPack(path.join(f, "streams", pack[1]!)));
+            const got = new Map(have!.map((s) => [s.checksum, s.data]));
+            if (!need!.every((s) => got.get(s.checksum)?.equals(s.data))) audit.differ.push(rel);
+            continue;
+        }
         const want = fs.readFileSync(networkFile(network, rel)!);
         const file = networkFile(out, rel);
         const got = file === null ? null : fs.readFileSync(file);

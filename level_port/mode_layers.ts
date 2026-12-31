@@ -125,6 +125,8 @@ export function mergeEntry(
         if (JSON.stringify(a) === JSON.stringify(b)) continue;
         if ((SCRIPT_FIELDS as readonly string[]).includes(field)) {
             const mine = b === undefined ? null : String(b);
+            // (one name in two spellings: a script is found by its checksum)
+            if (a !== undefined && mine !== null && checksum(String(a)) === checksum(mine)) continue;
             if (a === undefined) {
                 // (a script only the own conversion has: a network game's does nothing, as without the field)
                 out.entry[field] = mine;

@@ -90,6 +90,13 @@ test("mergeEntry: one level structure, its scripts defined in both forms", () =>
     );
     assert.deepEqual(m.network, [["s", null]]);
     assert.deepEqual(m.extra, ["y"]);
+    // (one name in two spellings - THAW's skatepark_Goals, THUGPRO's skatepark_goals - is one script)
+    const spelt = mergeEntry(
+        { level: "foo", goals_script: "foo_goals" },
+        { level: "foo", goals_script: "foo_Goals" },
+        { network: () => true, own: () => true },
+    );
+    assert.deepEqual([spelt.entry.goals_script, spelt.own, spelt.network], ["foo_goals", [], []]);
     assert.throws(() => mergeEntry({ level: "foo", level_num: 1 }, { level: "foo", level_num: 2 }, none), /level_num/);
     assert.throws(
         () => mergeEntry({ level: "foo", setup_script: "a" }, { level: "foo" }, { ...none, own: () => true }),

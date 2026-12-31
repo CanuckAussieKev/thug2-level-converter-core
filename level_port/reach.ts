@@ -24,6 +24,7 @@ import * as fs from "node:fs";
 import { Float } from "../lib/numbers.ts";
 import { GEOMETRY_KEYS, geometryForms, isPrefixKey, type PrefixRule } from "./prefix_rule.ts";
 import { AllArgs, Arg, checksum, Expr, Local, Name, type QbValue, Struct, StructScript, Vector } from "./qb.ts";
+import { namesGlobalFlag } from "./script_port.ts";
 
 // A token of a script body: its kind and payload (script_port's Tok, qb.Statement's pairs).
 export interface TokLike {
@@ -96,6 +97,7 @@ export interface Reach {
     maybe: Map<string, string>; // unresolved constant parts (lower case) -> why
     maybeNodes: Map<number, string>;
     maybeDefs: Map<number, string>;
+    flags: Set<number>; // (round PORTGAP 5) the names reached code gives global flag commands (Refs.flags)
 }
 
 const KEY = 0x07;
@@ -197,6 +199,10 @@ export interface Refs {
     // (round TWIN7) the whole format texts of its built names (FormatText ChecksumName=...): THUG1's car_begin_driving_run
     // builds "%l_KillVehicles" with the level's prefix
     built: string[];
+    // (round PORTGAP 5) the names that are what they name, kept as they are whether or not a global of the name is there:
+    // those given to global flag commands (`SetGlobalFlag flag=<name>` - script_port.ts namesGlobalFlag) and the events
+    // EX_...
+    flags: number[];
 }
 
 // (a branch another level takes: `if <command> <name>` where `skip(command, name)` - THPS3's `if CareerLevelIs
@@ -207,7 +213,7 @@ const ELSES = new Set([0x26, 0x27, 0x48]);
 const ENDIF = 0x28;
 
 export function bodyRefs(body: readonly TokLike[], names: ReadonlyMap<number, string>, skipBranch?: BranchSkip): Refs {
-    const out: Refs = { names: [], prefixes: [], maybe: [], built: [] };
+    const out: Refs = { names: [], prefixes: [], maybe: [], built: [], flags: [] };
     let depth = 0;
     let skipping = -1; // (the depth of the branch being left out)
     let formatText = false;
@@ -256,6 +262,12 @@ export function bodyRefs(body: readonly TokLike[], names: ReadonlyMap<number, st
             if (key === CHECKSUM_NAME) checksumName = true;
             if (body[k + 1]?.t === KEY) return; // (a key)
             if (body[k - 1]?.t === PARAM) return; // (a parameter: <name>)
+            const flag = namesGlobalFlag(k, (i) => {
+                const x = body[i];
+                return x === undefined ? null : { t: x.t, name: x.t === NAME ? u32(x.p) : null };
+            });
+            // (and THPS3's / THPS4's exception numbers EX_...: THUG2's events are names - scopeReferences leaves them names)
+            if (flag || /^EX_/i.test(names.get(key) ?? "")) out.flags.push(key);
             if (body[k - 1]?.t === KEY && body[k - 2]?.t === NAME && ID_KEYS.has(u32(body[k - 2]!.p))) return; // (an id)
             if (body[k - 1]?.t === KEY && body[k - 2]?.t === NAME && MODEL_KEYS.has(u32(body[k - 2]!.p))) return; // (a model)
             if (body[k - 1]?.t === NAME && PARAM_NAME_COMMANDS.has(u32(body[k - 1]!.p))) return; // (a parameter's name)
@@ -310,7 +322,7 @@ export function valueRefs(v: QbValue, names: ReadonlyMap<number, string>, out: R
     return out;
 }
 
-const emptyRefs = (): Refs => ({ names: [], prefixes: [], maybe: [], built: [] });
+const emptyRefs = (): Refs => ({ names: [], prefixes: [], maybe: [], built: [], flags: [] });
 
 // A node's references: its fields' (not its own name, class or type), and its Links (indices: `links`).
 export function nodeRefs(n: NodeEntry, names: ReadonlyMap<number, string>): Refs & { links: number[] } {
@@ -345,6 +357,7 @@ export function walk(side: Side): Reach {
         maybe: new Map(),
         maybeNodes: new Map(),
         maybeDefs: new Map(),
+        flags: new Set(),
     };
     const byKey = new Map<number, NodeEntry[]>();
     for (const n of side.nodes) {
@@ -358,6 +371,7 @@ export function walk(side: Side): Reach {
 
     const reachRefs = (refs: Refs, why: string): void => {
         for (const k of refs.names) reachName(k, why);
+        for (const k of refs.flags) r.flags.add(k);
         for (const [text, key] of refs.prefixes) for (const f of prefixForms(text, key)) reachPrefix(f, why);
         for (const m of refs.maybe) if (m !== "" && !r.maybe.has(m)) r.maybe.set(m, why);
     };
@@ -492,7 +506,8 @@ export type Aliases = (text: string) => string[];
 
 export const defaultAliases =
     (game: string): Aliases =>
-    (text) => [text, `${game}_${text}`, `${game}_global_${text}`];
+    // (round PORTGAP 5: and a career copy's own constant, both renames: `thps4_global_thps4_alc_HighScore_Desc`)
+    (text) => [text, `${game}_${text}`, `${game}_global_${text}`, `${game}_global_${game}_${text}`];
 
 export interface Compared {
     findings: Finding[];
@@ -622,6 +637,8 @@ export function compare(
         const ks = candidates(k);
         const reachedOwn = anyReached((r) => ks.some((c) => r.defs.has(c)));
         if (reachedOwn) continue;
+        // (round PORTGAP 5: a flag the port names by the source's own name - the name is the flag, its number unread)
+        if (d.kind === "global" && anyReached((r) => ks.some((c) => r.flags.has(c)))) continue;
         const reachedHost = anyReached((r) => ks.some((c) => r.hostDefs.has(c)));
         const portDefines = ports.some((r) => ks.some((c) => r.side.defs.has(c)));
         const hostDefines = ports.some((r) => ks.some((c) => r.side.host?.(c) !== undefined));

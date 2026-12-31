@@ -205,3 +205,18 @@ test("worksOnOwnElement: what works on the element whose event it handles (round
         "toggled",
     ]);
 });
+
+test("sourceMenus: a menu, its openers on any path, never a script nothing runs or a dialog box (D-197)", () => {
+    const game = defs({
+        make_shop: [MENU, "CreateScreenElement type = VMenu id = shop"],
+        create_dialog_box: [MENU, "CreateScreenElement type = VMenu id = dialog"],
+        initial_menus: [MENU, "Something ; make_shop"],
+        launch_shop: [MENU, "set_cam ; initial_menus"],
+        set_cam: [MENU, "PlayCam"],
+        Shop_Startup: [MENU, "Randomize ; launch_shop"],
+        Tape_Got: [MENU, "PlaySound ; ask_movie"],
+        ask_movie: [MENU, "create_dialog_box"],
+        Trigger: [MENU, "Tape_Got ; set_cam"],
+    });
+    assert.deepEqual(named(menus.sourceMenus(game.bodies).keys()), ["initial_menus", "launch_shop", "make_shop"]);
+});

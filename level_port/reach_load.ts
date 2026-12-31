@@ -256,6 +256,21 @@ export function careerLayer(staging: string, id: string): Definitions | null {
     return d;
 }
 
+// The names of the state globals a staging's levels.json declares (Manifest.state_globals), read once per folder.
+const stateGlobalsRead = new Map<string, string[]>();
+export function stateGlobals(staging: string): string[] {
+    let out = stateGlobalsRead.get(staging);
+    if (out === undefined) {
+        const file = path.join(staging, "levels.json");
+        const manifest = fs.existsSync(file)
+            ? (JSON.parse(fs.readFileSync(file, "utf-8")) as { state_globals?: Record<string, string> })
+            : {};
+        out = Object.keys(manifest.state_globals ?? {});
+        stateGlobalsRead.set(staging, out);
+    }
+    return out;
+}
+
 export interface PortOptions {
     staging: string; // the convert's output folder
     level: string; // the converted level's name (its folder under levels\)
@@ -286,6 +301,13 @@ export function portSides(o: PortOptions): Side[] {
         for (const f of more) if (fs.existsSync(f)) files.push([f, path.basename(f).toLowerCase()]);
         const qbs = new Map<string, QbFile | null>();
         for (const [f, label] of files) qbs.set(label, d.add(fs.readFileSync(f), label, true));
+        // (round PORTGAP 6) the source game's state its scripts change, declared once for every level in the levels'
+        // start-up file (ported_levels.ts Manifest.state_globals), in no level's .qb
+        for (const name of stateGlobals(o.staging)) {
+            const k = checksum(name);
+            if (!d.names.has(k)) d.names.set(k, name);
+            if (!d.defs.has(k)) d.defs.set(k, { kind: "global", file: "levels.qb" });
+        }
         for (const [k, v] of host.names) if (!d.names.has(k)) d.names.set(k, v);
         const arrayName = `${o.level}_NodeArray`;
         const levelArray = qbs.get(`${o.level}.qb`)?.get(arrayName);

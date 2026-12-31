@@ -11,6 +11,7 @@ import {
     bodyRefs,
     compare,
     type Definition,
+    defaultAliases,
     gate,
     listKept,
     nodeEntries,
@@ -262,6 +263,29 @@ test("a gate takes THUG2's scripts archive either way it is there: packed, or an
 });
 
 // (round TWIN7) a name built at run time: FormatText ChecksumName's whole format text, and the names it can build
+test("compare: a career copy's own constant and a flag kept by its name are the source's, reached (round PORTGAP 5)", () => {
+    // (THPS4's alc_HighScore_Desc: `thps4_global_thps4_alc_HighScore_Desc` in the port; THPS3's `SetGlobalFlag
+    // flag=SKATESHOP_JUST_GOT_GOAL`: the flag's own name, the port's copy of its number named by nothing)
+    const source = side("source", { Goal: "Cmd a_Desc SetGlobalFlag FLAG_X lost_Desc" }, [], ["Goal"]);
+    const port = side("port", { Goal: "Cmd thps4_global_thps4_a_Desc SetGlobalFlag FLAG_X" }, [], ["Goal"]);
+    const global = (s: Side, name: string): void => {
+        s.names instanceof Map && s.names.set(checksum(name), name);
+        s.defs instanceof Map && s.defs.set(checksum(name), { kind: "global", file: "g.qb", value: 1 });
+    };
+    for (const n of ["a_Desc", "FLAG_X", "lost_Desc"]) global(source, n);
+    for (const n of ["thps4_global_thps4_a_Desc", "thps4_global_FLAG_X", "thps4_global_lost_Desc"]) global(port, n);
+    // (`flag=FLAG_X`: the helper writes words only)
+    const u = (t: string): Uint8Array => new Uint8Array(new Uint32Array([checksum(t)]).buffer);
+    const body = port.defs.get(checksum("Goal"))!.body as TokLike[];
+    const at = body.findIndex((t) => t.t === 0x16 && Buffer.from(t.p).equals(Buffer.from(u("FLAG_X"))));
+    body.splice(at, 0, { t: 0x16, p: u("flag") }, { t: 0x07, p: new Uint8Array() });
+    const found = compare(walk(source), [walk(port)], defaultAliases("thps4"), () => true).findings;
+    assert.deepEqual(
+        found.map((f) => f.name),
+        ["lost_Desc"],
+    );
+});
+
 test("bodyRefs: FormatText ChecksumName's whole format texts", () => {
     const n = (text: string): TokLike => ({ t: 0x16, p: Buffer.from(new Uint32Array([checksum(text)]).buffer) });
     const key: TokLike = { t: 0x07, p: new Uint8Array() };

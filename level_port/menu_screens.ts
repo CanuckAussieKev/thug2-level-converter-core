@@ -436,3 +436,40 @@ export function addedRenames(
         Object.defineProperty(out, s, Object.getOwnPropertyDescriptor(base!, s)!);
     return out;
 }
+
+// (round PORTGAP 6, port decision D-197 - the user, 2026-12-31: a source game's own menus stay out of free skate;
+// careers keep theirs) The dialog boxes are no menus here: a message or a question the level's script waits on the
+// answer of, shown by THUG2's own dialog box (THUG2 defines them all).
+export const DIALOG_BOXES: ReadonlySet<number> = new Set(
+    ["create_dialog_box", "create_snazzy_dialog_box", "create_error_box"].map(checksum),
+);
+
+// A source game's menus (`bodies`: its scripts), each with why: the scripts that make a menu, and every script that runs
+// one of them on any path - its opener (the cameras, textures and locks an opener sets up are the menu's, and nothing
+// would undo them without it: THUG1's launch_boardshop_menu, launch_pre_cas_menu). A script no script of the game
+// mentions is started by the engine, a level's structure or a node: the level's own, never a menu (THUG1's
+// cas_bedroom_Startup keeps all it does but the opener's call), unless it makes the menu itself.
+export function sourceMenus(bodies: ReadonlyMap<number, readonly Tok[]>): Map<number, string> {
+    const why = new Map<number, string>();
+    const callers = new Map<number, Set<number>>();
+    const mentioned = new Set<number>();
+    for (const [n, body] of bodies) {
+        for (const m of mentions(body)) if (m !== n) mentioned.add(m);
+        for (const m of runNames(body)) {
+            const by = callers.get(m) ?? new Set();
+            by.add(n);
+            callers.set(m, by);
+        }
+        if (!DIALOG_BOXES.has(n) && statements(body).some(makesMenu)) why.set(n, "makes a menu");
+    }
+    const todo = [...why.keys()];
+    while (todo.length) {
+        const n = todo.pop()!;
+        for (const c of callers.get(n) ?? []) {
+            if (why.has(c) || DIALOG_BOXES.has(c) || !mentioned.has(c)) continue;
+            why.set(c, `runs #${n.toString(16).padStart(8, "0")}`);
+            todo.push(c);
+        }
+    }
+    return why;
+}

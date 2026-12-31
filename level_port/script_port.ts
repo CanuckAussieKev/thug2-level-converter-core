@@ -1126,7 +1126,7 @@ const FLAG_ARGUMENT_WINDOW = 8;
 
 // Whether the name at token k is the flag= of a global flag command on its line. `at` gives a token's type and, for a
 // name, its checksum (null: no token there).
-function namesGlobalFlag(k: number, at: (i: number) => { t: number; name: number | null } | null): boolean {
+export function namesGlobalFlag(k: number, at: (i: number) => { t: number; name: number | null } | null): boolean {
     if (at(k - 1)?.t !== 0x07 || at(k - 2)?.name !== FLAG_KEY) return false;
     for (let i = k - 3; i >= 0 && i >= k - FLAG_ARGUMENT_WINDOW; i--) {
         const tok = at(i);
@@ -1874,6 +1874,9 @@ export interface TranslatorOptions {
     created?: { names: Iterable<number>; prefixes: Iterable<string> } | undefined;
     // more of LEFT_OUT / RENAMES (another game's)
     leftOut?: Iterable<string>;
+    // (round PORTGAP 6, D-197) the source game's menus (menu_screens.ts sourceMenus): not brought, their calls left out
+    // - a free-skate level's translation; a career gives none
+    menus?: ReadonlyMap<number, string> | undefined;
     renames?: Readonly<Record<string, string>> | null;
     // the converted level's objects `name:command` statements (token 0x42) may address - {node name checksum:
     // [context, created at start]} (THPS4's: checked as run by that object, kept only when it's there or a kept
@@ -1977,6 +1980,7 @@ const KILL_COMMANDS_KEPT: ReadonlySet<string> = new Set(["killskater", "sk3_kill
 
 export class Translator {
     readonly extraLeftOut: Set<string>;
+    readonly menus: ReadonlyMap<number, string>; // (TranslatorOptions.menus)
     readonly leftOutPrefixes: string[];
     readonly objectCalls: boolean;
     readonly objects: Map<number, ObjectContext>;
@@ -2104,6 +2108,7 @@ export class Translator {
         // nodeNames: the converted level's nodes; allNodeNames: the other game's level's. The options: see
         // TranslatorOptions.
         this.extraLeftOut = new Set([...(options.leftOut ?? [])].map((n) => n.toLowerCase()));
+        this.menus = options.menus ?? new Map();
         this.leftOutPrefixes = [...(options.leftOutPrefixes ?? [])].map((p) => p.toLowerCase());
         this.shownPrefixes = [...(options.shownPrefixes ?? [])].map((p) => p.toLowerCase());
         this.objectCalls = options.objects !== undefined && options.objects !== null;
@@ -2669,7 +2674,7 @@ export class Translator {
     }
 
     canBring(name: number): boolean {
-        if (!this.isThps3Script(name)) return false;
+        if (!this.isThps3Script(name) || this.menus.has(name)) return false;
         const label = this.where.get(name)!.label;
         if (this.translatable(label) || this.objectScriptFiles.has(label)) return true;
         // (round PUSHPED) a skater state of the source game's skater files, or a script of them one reaches
@@ -3222,6 +3227,10 @@ export class Translator {
                 if (discover) for (const context of contexts) this.require(name, context);
             }
         } else if (this.isThps3Script(name)) {
+            if (this.menus.has(name)) {
+                this.note(`a menu of the source game's, a career's only (D-197): ${this.text(name)}`);
+                return null;
+            }
             if (!this.canBring(name)) {
                 this.note(`THPS3 script not brought: ${this.text(name)} (${this.where.get(name)!.label})`);
                 return null;

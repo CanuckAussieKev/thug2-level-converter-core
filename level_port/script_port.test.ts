@@ -1965,6 +1965,13 @@ test('a global holding a local string is written as any other, in NeverScript\'s
     const tricks = scopingTranslator({ Trick_Own: trick as qb.QbValue }, {});
     tricks.usedGlobals.add(checksum("Trick_Own"));
     assert.match(tricks.globalsNs(), /^Trick_Own = \{/);
+    // (so does a skater part's list: `part=cad_graphic` is the appearance's part)
+    const choice = new qb.Struct([
+        [new qb.Name(checksum("desc_id")), new qb.Name(checksum("None"))],
+        [new qb.Name(checksum("frontend_desc")), new qb.Local("None")],
+    ]);
+    const parts = scopingTranslator({ own_graphic: [choice] as qb.QbValue }, {});
+    assert.equal(parts.scopeOf(checksum("own_graphic")), null);
 });
 
 test("a trick handed on by name is the source's, its animations the source skater's under trickClip's names (round T3TUT3)", () => {

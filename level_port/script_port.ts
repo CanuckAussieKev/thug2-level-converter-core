@@ -2394,6 +2394,9 @@ export class Translator {
             // (a trick structure is known by its name, the trick set's - round T3TUT3: but one a brought skater script is
             // handed, trickClip, a copy with its local strings plain: trickClipsValue)
             (!(hasLocal(value) && value instanceof qb.Struct && isTrick(value)) || this.handedTrick(value)) &&
+            // (a skater part's list keeps its name, the part's: `part=board`, the skater's appearance and the game's
+            // Create-a-Skater all know it by that name - isPartList)
+            !isPartList(value) &&
             valueText(value) !== "?" &&
             // (a global THUG2 has too: the game's own copy only when the two differ or the source's scripts change it -
             // the same constant stays THUG2's, which THUG2's own scripts may change: its music option ALWAYSPLAYMUSIC)
@@ -4581,6 +4584,14 @@ function isTrick(value: qb.Struct): boolean {
     const keys = new Set(value.entries.map(([k]) => k?.value));
     return keys.has(TRICK_PARAMS) && TRICK_RUNS.some((k) => keys.has(k));
 }
+
+// A skater part's list (Create-a-Skater's `board`, `deck_graphic`, `hat_logo`...): an array of the part's choices, each
+// a structure with the choice's desc_id.
+const DESC_ID = checksum("desc_id");
+export const isPartList = (value: qb.QbValue): boolean =>
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((v) => v instanceof qb.Struct && v.entries.some(([k]) => k?.value === DESC_ID));
 
 function hasLocal(value: qb.QbValue): boolean {
     if (value instanceof qb.Local) return true;

@@ -2227,3 +2227,56 @@ test("scopeNodes: a node's parameter naming a global by its declared name, not t
     assert.equal((params.entries[0]![1] as qb.Name).value, checksum("thps4_global_ALC_FLAG01"));
     assert.ok(tr.usedGlobals.has(checksum("ALC_FLAG01")));
 });
+
+test("AttachToSkater: what a script runs after it is checked as the skater's, until AttachToSkater End (round TWINTH29)", () => {
+    // (THPS3's judges.qb placing_screen: `AttachToSkater ... SparksOn ... AttachToSkater End` - THPS3.exe 0x00425100 makes
+    // the script's object the skater; a script with no object runs no skater member)
+    const EOL_TOK = tok(0x01);
+    const s = Object.create(sp.Source.prototype) as sp.Source;
+    Object.assign(s, {
+        label: "judges.qb",
+        names: new Map(),
+        scripts: new Map(
+            (
+                [
+                    [
+                        "Placing",
+                        [
+                            name("SparksOn"),
+                            EOL_TOK,
+                            name("AttachToSkater"),
+                            EOL_TOK,
+                            name("SparksOff"),
+                            EOL_TOK,
+                            name("AttachToSkater"),
+                            name("End"),
+                            EOL_TOK,
+                            name("SparksOn"),
+                        ],
+                    ],
+                ] as [string, sp.Tok[]][]
+            ).map(([n, body]) => [checksum(n), [EOL_TOK, ...body, EOL_TOK]]),
+        ),
+        globals: new Map(),
+    });
+    const [members, tableMembers] = sp.Thug2.memberTable();
+    const thug2 = fakeThug2();
+    Object.assign(thug2, {
+        cfuncs: new Set([...CFUNC_NAMES, "AttachToSkater"].map(checksum)),
+        members,
+        tableMembers,
+        scripts: new Set(),
+        globals: new Set(),
+        anims: new Set(),
+        uses: new Map(),
+        needs: new Map(),
+    });
+    const words = ["Placing", "SparksOn", "SparksOff", "AttachToSkater", "End"];
+    const tr = new sp.Translator([s], thug2, () => true, [], [], new Map(words.map((w) => [checksum(w), w])), {});
+    const out = tr.run([[checksum("Placing"), sp.NONE]]);
+    const has = (word: string): boolean =>
+        out.get(checksum("Placing"))!.includes(Buffer.concat([Buffer.from([0x16]), pack("<I", checksum(word))]));
+    assert.equal(has("AttachToSkater"), true);
+    assert.equal(has("SparksOff"), true); // (attached: the skater's member)
+    assert.equal(has("SparksOn"), false); // (before and after: no object)
+});

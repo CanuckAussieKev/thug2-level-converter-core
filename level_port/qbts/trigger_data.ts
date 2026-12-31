@@ -65,6 +65,13 @@ export const ADDED_C_FUNCTIONS = [
     "SpawnLevelScript",
     "IntroScriptFinished",
     "RunningReplay", // (round T3TUT4: THPS4's / THUG1's - false, THUG2 plays no replays)
+    // (round TWINTH29: THPS3's / THPS4's own commands - src/game/skate/source_commands.cpp)
+    "AttachToSkater",
+    "StreamIsAvailable",
+    "DebugFn",
+    "StartRecordingAfresh",
+    "ReplayRecordSimpleScriptCall",
+    "GoalManager_AwardMinigameCash",
     "Career100_Apply",
     "Career100_Available",
     "Career_Has",

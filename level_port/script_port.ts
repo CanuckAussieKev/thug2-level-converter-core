@@ -3827,7 +3827,13 @@ export class Translator {
         // The script as THUG2 bytes (0x23 name ... 0x24).
         this.translating = name;
         const body = this.where.get(name)!.scripts.get(name)!;
-        const contexts = this.contexts.get(name)!;
+        const own = this.contexts.get(name)!;
+        // (round TWINTH29) THPS3's AttachToSkater makes the running script's object the skater until AttachToSkater End
+        // (THPS3.exe 0x00425100: the script's +0x38C, which its member calls go to) - what it runs meanwhile is checked as
+        // run by the skater (the engine's AttachToSkater does the same: game/skate/source_commands.cpp). Its competition
+        // scripts do it around their skater commands (comp_scripts.qb Comp_Wait_RunStart_setup, judges.qb placing_screen).
+        let contexts: ReadonlySet<Context> = own;
+        const ATTACH = checksum("AttachToSkater");
         const items: Item[] = [];
         const stmts = statements(body);
         const skaterIds = this.objects.size ? this.skaterIdLocals(stmts) : null;
@@ -3965,6 +3971,10 @@ export class Translator {
                     loops.fill(true);
                     return;
                 }
+                if (content[0]?.t === 0x16 && content[0].name() === ATTACH)
+                    contexts = content.some((t) => t.t === 0x16 && t.name() === checksum("End"))
+                        ? own
+                        : new Set([SKATER]);
                 if (this.guard !== null) {
                     // (a member of one of the level's objects: only while it is alive. A node's object: `IsAlive
                     // name=<node>`. An object the script was handed (`<ObjID>:member`): `ObjectExists id=<ObjID>` -

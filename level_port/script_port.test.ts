@@ -1976,6 +1976,20 @@ test('a global holding a local string is written as any other, in NeverScript\'s
     assert.equal(parts.globalsNs(), ""); // (Create-a-Skater's, not the level's)
 });
 
+test("a carried global naming a ped's profile brings the structure; one THUG2 has is read there (round NETSCOPE)", () => {
+    const struct = (...entries: [string, qb.QbValue][]): qb.Struct =>
+        new qb.Struct(entries.map(([k, v]) => [new qb.Name(checksum(k)), v]));
+    const ref = (s: string): qb.Name => new qb.Name(checksum(s));
+    const goals = [struct(["profile", ref("own_ped")]), struct(["profile", ref("their_ped")])];
+    const ped = struct(["body", 1]);
+    const tr = scopingTranslator({ goals, own_ped: ped, their_ped: ped }, { their_ped: 1 });
+    tr.usedGlobals.add(checksum("goals"));
+    const text = tr.globalsNs();
+    assert.match(text, /^thps4_global_own_ped = \{/m);
+    assert.match(text, /=thps4_global_own_ped$/m);
+    assert.doesNotMatch(text, /thps4_global_their_ped/);
+});
+
 test("a trick handed on by name is the source's, its animations the source skater's under trickClip's names (round T3TUT3)", () => {
     // (THPS3's tutorials: `SpawnSkaterScript Remap_Trickslot Params={Slot=SpAir_L_R_Circle Trick=Trick_ChristAir}` -
     // THUG2's Trick_ChristAir is an array of extra grabs, THPS3's a GrabTrick)

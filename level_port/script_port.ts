@@ -4399,6 +4399,7 @@ export class Translator {
     globalsNs(): string {
         // The THPS3 globals the scripts use (THUG2 hasn't them), as NeverScript text.
         const lines: string[] = [];
+        this.carriedProfiles();
         const used = sortedNumbers(new Set([...this.usedGlobals, ...this.keptLists]));
         this.declared = new Set(used);
         // (round PORTGAP 4: a declared global's value naming another declared one - a particle structure's
@@ -4448,6 +4449,30 @@ export class Translator {
             }
         }
         return lines.join("\n") + (lines.length ? "\n" : "");
+    }
+
+    // (round NETSCOPE) A carried global naming a ped's profile (`profile=<structure>`: Project 8's
+    // story_mode_goal_info, a goal's peds) brings the source's structure: without it the level's data names a profile
+    // nothing defines. Not one THUG2 or a start-up file defines (that is the one read).
+    private carriedProfiles(): void {
+        const key = checksum("profile");
+        const todo = [...this.usedGlobals, ...this.keptLists];
+        const visit = (v: qb.QbValue): void => {
+            if (Array.isArray(v)) for (const x of v) visit(x);
+            if (!(v instanceof qb.Struct)) return;
+            for (const [k, x] of v.entries) {
+                visit(x);
+                if (k?.value !== key || !(x instanceof qb.Name) || this.usedGlobals.has(x.value)) continue;
+                if (!(this.globals.get(x.value) instanceof qb.Struct)) continue;
+                if (this.thug2.globalValue(x.value) !== undefined || this.thug2.startUpDefines(x.value)) continue;
+                this.usedGlobals.add(x.value);
+                todo.push(x.value);
+            }
+        };
+        while (todo.length) {
+            const v = this.globals.get(todo.pop()!);
+            if (v !== undefined) visit(v);
+        }
     }
 
     // A global's value with the renames made to its names (renamedValue) - and (round T3TUT3) its strings in THUG2's

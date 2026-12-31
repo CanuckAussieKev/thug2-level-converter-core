@@ -4413,6 +4413,9 @@ export class Translator {
         }
         for (const value of used) {
             const was = this.globals.get(value)!;
+            // (a skater part's list is Create-a-Skater's, not a level's: a career's set has its game's while the career
+            // runs - a level's own of the name would take its place, and be gone with the level)
+            if (isPartList(was)) continue;
             // (round T3TUT3: a brought trick of the source's plays its skater's animations, its text plain - trickClipsValue)
             const v = this.handedTrick(was) && this.scopeOf(value) !== null ? this.trickClipsValue(was) : was;
             // (a global THUG2 has too, by name: the game's own copy - scopeOf - with the source's value)

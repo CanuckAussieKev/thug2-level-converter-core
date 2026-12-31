@@ -1972,6 +1972,8 @@ test('a global holding a local string is written as any other, in NeverScript\'s
     ]);
     const parts = scopingTranslator({ own_graphic: [choice] as qb.QbValue }, {});
     assert.equal(parts.scopeOf(checksum("own_graphic")), null);
+    parts.usedGlobals.add(checksum("own_graphic"));
+    assert.equal(parts.globalsNs(), ""); // (Create-a-Skater's, not the level's)
 });
 
 test("a trick handed on by name is the source's, its animations the source skater's under trickClip's names (round T3TUT3)", () => {

@@ -1949,6 +1949,24 @@ test("text: every string the translation writes in THUG2's writing - its scripts
     assert.ok(plain.textTok(str("hi")).p.equals(str("hi").p));
 });
 
+test('a global holding a local string is written as any other, in NeverScript\'s %"..." form (round NETSCOPE)', () => {
+    // (THUG1's board shop: boardshop_deck_options, a list of structures whose text is a local string - left out before,
+    // its pages were empty. ns.exe -c reads the form as token 0x1C, -d writes it.)
+    assert.equal(qb.toNs(new qb.Local('Mc%Twist "x" it\'s \\ y'), new Map()), '%"Mc%Twist \\"x\\" it\'s \\\\ y"');
+    const text = new qb.Struct([[new qb.Name(checksum("text")), new qb.Local("Decks")]]);
+    const tr = scopingTranslator({ deck_options: [text] as qb.QbValue }, {});
+    tr.usedGlobals.add(checksum("deck_options"));
+    assert.match(tr.globalsNs(), /^thps4_global_deck_options = \[\n\s+\{\n\s+\S+=%"Decks"\n/);
+    // (a trick structure keeps its name: the trick set's)
+    const trick = new qb.Struct([
+        [new qb.Name(checksum("Scr")), new qb.Name(checksum("GrabTrick"))],
+        [new qb.Name(checksum("Params")), text],
+    ]);
+    const tricks = scopingTranslator({ Trick_Own: trick as qb.QbValue }, {});
+    tricks.usedGlobals.add(checksum("Trick_Own"));
+    assert.match(tricks.globalsNs(), /^Trick_Own = \{/);
+});
+
 test("a trick handed on by name is the source's, its animations the source skater's under trickClip's names (round T3TUT3)", () => {
     // (THPS3's tutorials: `SpawnSkaterScript Remap_Trickslot Params={Slot=SpAir_L_R_Circle Trick=Trick_ChristAir}` -
     // THUG2's Trick_ChristAir is an array of extra grabs, THPS3's a GrabTrick)

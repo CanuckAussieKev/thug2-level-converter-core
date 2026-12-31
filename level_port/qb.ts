@@ -506,7 +506,7 @@ export function toNs(value: QbValue, names: ReadonlyMap<number, string>, indent 
     if (typeof value === "number") return Number.isInteger(value) ? String(value) : fmtFloat(value);
     if (value instanceof Float) return fmtFloat(value.value);
     if (typeof value === "string") return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
-    if (value instanceof Local) return `'${value.text.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
+    if (value instanceof Local) return `%"${value.text.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`; // (NeverScript's form)
     if (value instanceof Vector) return `(${value.values.map(fmtFloat).join(", ")})`;
     if (Array.isArray(value)) {
         if (!value.length) return "[]";

@@ -293,6 +293,9 @@ export const LEFT_OUT: ReadonlySet<string> = new Set(
         "AwardStatPoint",
         "LaunchPanelMessage",
         "LaunchLocalPanelMessage",
+        // (nothing is lost: THPS3's own shows nothing. Its panel ignores the lines while its console is off - 0x0045B180
+        // tests +0x5C -, the panel is made with it on, 0x0045A364, and the start-up turns it off once, 0x0040ACA3 ->
+        // 0x0045AC90; only the script command ToggleConsole turns it on again, and no THPS3 script calls it)
         "LaunchConsoleMessage",
         "LoadStreamHeader",
         "AddMusicTrack",
@@ -2388,9 +2391,9 @@ export class Translator {
             // (the overlay's start-up files' names are the port's own definitions of the source's - Thug2.startGlobals)
             !this.thug2.startGlobals.has(name) &&
             !this.thug2.startScripts.has(name) &&
-            // (round T3TUT3: a trick a brought skater script is handed - trickClip - is written with its local strings
-            // plain: trickClipsValue)
-            (!hasLocal(value) || this.handedTrick(value)) &&
+            // (a trick structure is known by its name, the trick set's - round T3TUT3: but one a brought skater script is
+            // handed, trickClip, a copy with its local strings plain: trickClipsValue)
+            (!(hasLocal(value) && value instanceof qb.Struct && isTrick(value)) || this.handedTrick(value)) &&
             valueText(value) !== "?" &&
             // (a global THUG2 has too: the game's own copy only when the two differ or the source's scripts change it -
             // the same constant stays THUG2's, which THUG2's own scripts may change: its music option ALWAYSPLAYMUSIC)
@@ -4409,10 +4412,6 @@ export class Translator {
             const was = this.globals.get(value)!;
             // (round T3TUT3: a brought trick of the source's plays its skater's animations, its text plain - trickClipsValue)
             const v = this.handedTrick(was) && this.scopeOf(value) !== null ? this.trickClipsValue(was) : was;
-            if (hasLocal(v)) {
-                // (NeverScript doesn't read 'local strings': THPS4's trick structures' names)
-                continue;
-            }
             // (a global THUG2 has too, by name: the game's own copy - scopeOf - with the source's value)
             const scoped = this.scopeOf(value);
             // (round STARTNAMES) never a name the game's start-up files define - a script or a global, THUG2's or the
@@ -4561,6 +4560,7 @@ function scopedValue(v: qb.QbValue, scoped: ReadonlyMap<number, number>): qb.QbV
 // (round T3TUT3) A value with its strings rewritten by `text` (TranslatorOptions.text).
 export function textValue(v: qb.QbValue, text: (text: string) => string): qb.QbValue {
     if (typeof v === "string") return text(v);
+    if (v instanceof qb.Local) return new qb.Local(text(v.text));
     if (v instanceof qb.Struct) return new qb.Struct(v.entries.map(([k, x]) => [k, textValue(x, text)]));
     if (Array.isArray(v)) return v.map((x) => textValue(x, text));
     return v;

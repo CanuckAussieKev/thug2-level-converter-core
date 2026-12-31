@@ -220,3 +220,17 @@ test("sourceMenus: a menu, its openers on any path, never a script nothing runs 
     });
     assert.deepEqual(named(menus.sourceMenus(game.bodies).keys()), ["initial_menus", "launch_shop", "make_shop"]);
 });
+
+test("sourceMenus: a name that is only a value runs nothing - no chain through a goal's kind, a default or a callback", () => {
+    const game = defs({
+        make_shop: [MENU, "CreateScreenElement type = VMenu id = shop"],
+        load_shop: [MENU, "make_shop"],
+        tricks: [MENU, "SetLights level = load_shop"], // (a default's value)
+        add_goal: [MENU, "AddGoal { type = tricks } ; Add params = { exit = make_shop }"], // (a kind, a callback)
+        goals: [MENU, "add_goal ; tricks"],
+        opens: [MENU, "SpawnScript load_shop"], // (a script-running command's script is run)
+        user: [MENU, "opens"],
+        root: [MENU, "user ; goals"],
+    });
+    assert.deepEqual(named(menus.sourceMenus(game.bodies).keys()), ["load_shop", "make_shop", "opens", "user"]);
+});

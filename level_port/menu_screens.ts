@@ -28,7 +28,7 @@
 import * as path from "node:path";
 import * as prx from "./prx.ts";
 import { checksum } from "./qb.ts";
-import { EOL, Source, statements, type Tok } from "./script_port.ts";
+import { argsOf, EOL, RANDOMS, SCRIPT_COMMANDS, Source, scriptArgument, statements, type Tok } from "./script_port.ts";
 
 // A game's scripts as the rule reads them: each script's body, the file defining it (the first file that does), the
 // names its files spell.
@@ -444,6 +444,45 @@ export const DIALOG_BOXES: ReadonlySet<number> = new Set(
     ["create_dialog_box", "create_snazzy_dialog_box", "create_error_box"].map(checksum),
 );
 
+// The scripts a body runs itself: the command of each of its statements, conditions and calls inside expressions, and
+// the script a script-running command (SCRIPT_COMMANDS: SpawnScript, goto...) is given. A name that is only a value - a
+// goal's kind (`type = Grind`), a default (`level = load_Default`), a screen's callback - is none.
+const COMMANDS_BY_NAME = new Map([...SCRIPT_COMMANDS.keys()].map((c) => [checksum(c), c]));
+const BEFORE_COMMAND = new Set([0x0e, 0x25, 0x26, 0x2e, 0x32, 0x33, 0x39, 0x42, 0x47, 0x48]); // (`(` if else jump or and not : if else)
+export function ranScripts(body: readonly Tok[]): Set<number> {
+    const out = new Set<number>();
+    for (const st of statements(body)) {
+        let depth = 0; // (inside a structure or an array: values)
+        st.forEach((t, k) => {
+            if (OPEN.includes(t.t)) depth += 1;
+            else if (CLOSE.includes(t.t)) depth -= 1;
+            if (t.t !== 0x16 || depth > 0 || st[k + 1]?.t === KEY || st[k + 1]?.t === 0x42) return;
+            const before = st[k - 1];
+            if (
+                before !== undefined &&
+                !EOL.includes(before.t) &&
+                !BEFORE_COMMAND.has(before.t) &&
+                !RANDOMS.includes(before.t)
+            )
+                return;
+            const name = t.name()!;
+            out.add(name);
+            const command = COMMANDS_BY_NAME.get(name);
+            if (command === undefined) return;
+            const args = argsOf(st.slice(k + 1).filter((x) => !EOL.includes(x.t)));
+            const at = scriptArgument(
+                command,
+                args.length,
+                (i) => args[i]![0] === null,
+                (i) => args[i]![1].name(),
+            );
+            const script = at < 0 ? null : args[at]![1].name();
+            if (script !== null) out.add(script);
+        });
+    }
+    return out;
+}
+
 // A source game's menus (`bodies`: its scripts), each with why: the scripts that make a menu, and every script that runs
 // one of them on any path - its opener (the cameras, textures and locks an opener sets up are the menu's, and nothing
 // would undo them without it: THUG1's launch_boardshop_menu, launch_pre_cas_menu). A script no script of the game
@@ -455,7 +494,7 @@ export function sourceMenus(bodies: ReadonlyMap<number, readonly Tok[]>): Map<nu
     const mentioned = new Set<number>();
     for (const [n, body] of bodies) {
         for (const m of mentions(body)) if (m !== n) mentioned.add(m);
-        for (const m of runNames(body)) {
+        for (const m of ranScripts(body)) {
             const by = callers.get(m) ?? new Set();
             by.add(n);
             callers.set(m, by);

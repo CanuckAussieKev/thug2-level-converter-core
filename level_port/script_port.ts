@@ -1111,6 +1111,31 @@ function startupValue(tok: Tok): qb.QbValue | null {
 
 export const scopedGlobalName = (game: string, name: string): string => `${game}_global_${name}`;
 
+// (round PORTGAP 5) The global flag commands: THUG2's (one table of flag words - its numbers are THUG2's) and a ported
+// career's (its flags kept by name: the level list, the menus and the save name them so). The name given as their flag=
+// says which flag it is, not a number to read: never the source game's own copy of the constant (scopeGlobals), which
+// would be another flag - THUG1's SKATER_UNLOCKED_IRONMAN set under a name nothing else reads, THPS4's BLOOD_OFF (117)
+// another option of THUG2's (461), a flag THUG2 hasn't (Proving Ground's doors) whatever THUG2 keeps at that number.
+const GLOBAL_FLAG_COMMANDS: ReadonlySet<number> = new Set(
+    ["SetGlobalFlag", "UnSetGlobalFlag", "GetGlobalFlag"]
+        .concat(["PortedCareer_SetFlag", "PortedCareer_UnSetFlag", "PortedCareer_GetFlag"])
+        .map(checksum),
+);
+const FLAG_KEY = checksum("flag");
+const FLAG_ARGUMENT_WINDOW = 8;
+
+// Whether the name at token k is the flag= of a global flag command on its line. `at` gives a token's type and, for a
+// name, its checksum (null: no token there).
+function namesGlobalFlag(k: number, at: (i: number) => { t: number; name: number | null } | null): boolean {
+    if (at(k - 1)?.t !== 0x07 || at(k - 2)?.name !== FLAG_KEY) return false;
+    for (let i = k - 3; i >= 0 && i >= k - FLAG_ARGUMENT_WINDOW; i--) {
+        const tok = at(i);
+        if (tok === null || EOL.includes(tok.t)) return false;
+        if (tok.name !== null && GLOBAL_FLAG_COMMANDS.has(tok.name)) return true;
+    }
+    return false;
+}
+
 // (commands whose first argument is a script they run on the object)
 const HANDS_TO_SCRIPT: ReadonlySet<number> = new Set(
     ["goto", "GotoPreserveParams", "Obj_SpawnScript", "Obj_SwitchScript"].map(checksum),
@@ -2586,7 +2611,12 @@ export class Translator {
                     before?.t !== 0x42 &&
                     before?.t !== 0x39 &&
                     this.argumentGlobal(name);
-                if (scoped !== null && (key || handed || value || (expression && !argument))) {
+                // (round PORTGAP 5: a global flag's name is the flag itself - namesGlobalFlag)
+                const flag = namesGlobalFlag(k, (i) => {
+                    const t = tokens[i] ?? null;
+                    return t === null ? null : { t: t.t, name: t.t === 0x16 ? u32(t.p) : null };
+                });
+                if (scoped !== null && !flag && (key || handed || value || (expression && !argument))) {
                     this.usedGlobals.add(name);
                     out[k] = { ...item, tok: nameTok(scoped, tok.i) };
                 }
@@ -4496,6 +4526,12 @@ export function scopeCompiledNames(
         const changed = before === 0x16 && toks[i - 1]![2].readUInt32LE(0) === CHANGE && next === 0x07;
         if (!changed && (next === 0x07 || next === 0x42 || before === 0x2d || before === 0x42 || before === 0x23))
             continue;
+        // (round PORTGAP 5: a global flag's name is the flag itself)
+        const flag = namesGlobalFlag(i, (j) => {
+            const x = toks[j];
+            return x === undefined ? null : { t: x[1], name: x[1] === 0x16 ? x[2].readUInt32LE(0) : null };
+        });
+        if (flag) continue;
         const to = scope(p.readUInt32LE(0), changed || before === 0x07);
         if (to !== undefined) out.writeUInt32LE(to, offset + 1);
     }

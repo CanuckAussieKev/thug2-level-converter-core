@@ -660,6 +660,33 @@ test("scopeReferences: an argument naming a global THUG2 hasn't is renamed with 
     assert.ok(after.includes("an_id"));
 });
 
+test("scopeReferences: a global flag command's flag= is the flag's name, never the source's number (round PORTGAP 5)", () => {
+    // (THUG1's `SetGlobalFlag flag=SKATER_UNLOCKED_IRONMAN` - a career's flag, kept by its name -, THPS4's `if
+    // (GetGlobalFlag flag=BLOOD_OFF)` - 117 there, 461 in THUG2 -, a career's `PortedCareer_SetFlag career=thps3 flag=X`)
+    const flags = { MINE: 3, BLOOD_OFF: 117 };
+    const line = (...words: (string | number)[]): sp.Tok[] => [
+        ...words.map((w) => (typeof w === "number" ? tok(w) : name(w))),
+        tok(EOL),
+    ];
+    const tr = scopingTranslator(flags, { BLOOD_OFF: 461 });
+    const items = asItems([
+        ...line("SetGlobalFlag", "flag", 0x07, "MINE"),
+        ...line("change", "x", 0x07, 0x0e, "GetGlobalFlag", "flag", 0x07, "BLOOD_OFF", 0x0f),
+        ...line("PortedCareer_SetFlag", "career", 0x07, "thps3", "flag", 0x07, "MINE"),
+    ]);
+    const after = spelled(tr, tr.scopeReferences(items) as { tok: sp.Tok }[]);
+    assert.equal(after.filter((w) => w === "MINE").length, 2);
+    assert.ok(after.includes("BLOOD_OFF"));
+    assert.ok(!after.some((w) => w.includes("_global_")));
+    // (a level flag's flag= is a number, read through: the source's)
+    const level = asItems(line("SetFlag", "flag", 0x07, "MINE"));
+    assert.ok(
+        spelled(tr, tr.scopeReferences([...asItems([tok(EOL)]), ...level]) as { tok: sp.Tok }[]).includes(
+            "thps4_global_MINE",
+        ),
+    );
+});
+
 test("scopeReferences: a default parameter naming a global, an array's element (round PORTGAP 4)", () => {
     // (THPS3's `script GameStart DefaultGoalParams`; its skate shop's `Obj_FlagSet [FLAG_SKATESHOP_MAUL ...]`)
     const tr = scopingTranslator({ DefaultGoalParams: new qb.Struct([]), CANCEL_X: 1 }, {});
@@ -2210,6 +2237,15 @@ test("scopeCompiled: a brought compiled script names the source's globals as the
     // (`change SI_FLAG = 2`: the global)
     const change = Buffer.concat([n("change"), n("SI_FLAG"), Buffer.from([0x07, 0x17, 2, 0, 0, 0, 0x01])]);
     assert.equal(tr.scopeCompiled(change).readUInt32LE(6), checksum("thps4_global_SI_FLAG"));
+    // (round PORTGAP 5: a global flag's name is the flag itself)
+    const global = Buffer.concat([
+        n("GetGlobalFlag"),
+        n("flag"),
+        Buffer.from([0x07]),
+        n("SI_FLAG"),
+        Buffer.from([0x01]),
+    ]);
+    assert.deepEqual(tr.scopeCompiled(global), global);
 });
 
 test("scopeNodes: a node's parameter naming a global by its declared name, not the node's Name (round PORTGAP 4)", () => {
